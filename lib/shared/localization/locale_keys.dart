@@ -1975,6 +1975,26 @@ abstract final class LocaleKeys {
   static const editingImportedSkipped = 'screenplay.editing.importedSkipped';
   static const editingSpecHint = 'screenplay.editing.specHint';
   static const editingResizeTimeline = 'screenplay.editing.resizeTimeline';
+  static const editingLighting = 'screenplay.editing.lighting';
+  static const editingLightingTime = 'screenplay.editing.lightingTime';
+  static const editingLightingGenerate = 'screenplay.editing.lightingGenerate';
+  static const editingLightingUse = 'screenplay.editing.lightingUse';
+  static const editingLightingApply = 'screenplay.editing.lightingApply';
+  static const editingLightingApplied = 'screenplay.editing.lightingApplied';
+  static const editingLightingCharacter =
+      'screenplay.editing.lightingCharacter';
+  static const editingLightingKey = 'screenplay.editing.lightingKey';
+  static const editingLightingFill = 'screenplay.editing.lightingFill';
+  static const editingLightingRim = 'screenplay.editing.lightingRim';
+  static const editingLightingCharacterTemp =
+      'screenplay.editing.lightingCharacterTemp';
+  static const editingLightingEnvTemp = 'screenplay.editing.lightingEnvTemp';
+  static const editingLightingPrompt = 'screenplay.editing.lightingPrompt';
+  static const editingLightingEmpty = 'screenplay.editing.lightingEmpty';
+  static const editingLightingNoScene = 'screenplay.editing.lightingNoScene';
+  static const editingLightingFailed = 'screenplay.editing.lightingFailed';
+  static const editingLightingSave = 'screenplay.editing.lightingSave';
+  static const editingLightingSelected = 'screenplay.editing.lightingSelected';
   // ── common ────────────────────────────────────────
   static const commonMoveUp = 'common.move_up';
   static const commonMoveDown = 'common.move_down';

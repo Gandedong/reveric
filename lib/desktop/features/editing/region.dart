@@ -40,6 +40,7 @@ import '../screenplay/chrome.dart';
 import 'assets.dart';
 import 'controller.dart';
 import 'export_dialog.dart';
+import 'light_panel.dart';
 import 'host.dart';
 import 'inspector.dart';
 import 'preview.dart';
@@ -196,6 +197,7 @@ class _EditingWorkspace extends HookWidget {
       }, [host, session, editingId]),
     );
     final timelineHeight = useState(368.0);
+    final lightOpen = useState(false);
     final doc = session.document;
     // 空时间线没有可看的属性，可写模式打开时直接落在素材页。
     useEffect(() {
@@ -431,6 +433,11 @@ class _EditingWorkspace extends HookWidget {
                     ),
                   ),
                   if (!host.readOnly) ...[
+                    RevericIconButton(
+                      icon: RevericIcons.light_mode_outlined,
+                      tooltip: context.t(LocaleKeys.editingLighting),
+                      onPressed: () => lightOpen.value = !lightOpen.value,
+                    ),
                     Container(width: 1, height: 18, color: colors.borderSubtle),
                     RevericButton.primary(
                       icon: RevericIcons.download_simple,
@@ -474,6 +481,14 @@ class _EditingWorkspace extends HookWidget {
                             Expanded(
                               child: Row(
                                 children: [
+                                  if (lightOpen.value)
+                                    EditingLightPanel(
+                                      controller: controller,
+                                      novelId: host.novelId!,
+                                      path: host.databasePath!,
+                                      episodeId: host.episodeId,
+                                      onClose: () => lightOpen.value = false,
+                                    ),
                                   Expanded(
                                     child: EditingPreview(
                                       controller: controller,
