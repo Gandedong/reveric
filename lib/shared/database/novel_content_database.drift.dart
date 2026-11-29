@@ -22949,6 +22949,1220 @@ class ProductionClipsCompanion extends UpdateCompanion<ProductionClipRow> {
   }
 }
 
+class $SceneEnvironmentsTable extends SceneEnvironments
+    with TableInfo<$SceneEnvironmentsTable, SceneEnvironmentRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SceneEnvironmentsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sceneIdMeta = const VerificationMeta(
+    'sceneId',
+  );
+  @override
+  late final GeneratedColumn<String> sceneId = GeneratedColumn<String>(
+    'scene_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _kindMeta = const VerificationMeta('kind');
+  @override
+  late final GeneratedColumn<String> kind = GeneratedColumn<String>(
+    'kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('time'),
+  );
+  static const VerificationMeta _labelMeta = const VerificationMeta('label');
+  @override
+  late final GeneratedColumn<String> label = GeneratedColumn<String>(
+    'label',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _descriptionMeta = const VerificationMeta(
+    'description',
+  );
+  @override
+  late final GeneratedColumn<String> description = GeneratedColumn<String>(
+    'description',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _sortOrderMeta = const VerificationMeta(
+    'sortOrder',
+  );
+  @override
+  late final GeneratedColumn<int> sortOrder = GeneratedColumn<int>(
+    'sort_order',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+    clientDefault: () => DateTime.now(),
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+    clientDefault: () => DateTime.now(),
+  );
+  static const VerificationMeta _deletedAtMeta = const VerificationMeta(
+    'deletedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> deletedAt = GeneratedColumn<DateTime>(
+    'deleted_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+    $customConstraints: 'NOT NULL DEFAULT 0',
+    defaultValue: const CustomExpression('0'),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    sceneId,
+    kind,
+    label,
+    description,
+    sortOrder,
+    createdAt,
+    updatedAt,
+    deletedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'scene_environments';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SceneEnvironmentRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('scene_id')) {
+      context.handle(
+        _sceneIdMeta,
+        sceneId.isAcceptableOrUnknown(data['scene_id']!, _sceneIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sceneIdMeta);
+    }
+    if (data.containsKey('kind')) {
+      context.handle(
+        _kindMeta,
+        kind.isAcceptableOrUnknown(data['kind']!, _kindMeta),
+      );
+    }
+    if (data.containsKey('label')) {
+      context.handle(
+        _labelMeta,
+        label.isAcceptableOrUnknown(data['label']!, _labelMeta),
+      );
+    }
+    if (data.containsKey('description')) {
+      context.handle(
+        _descriptionMeta,
+        description.isAcceptableOrUnknown(
+          data['description']!,
+          _descriptionMeta,
+        ),
+      );
+    }
+    if (data.containsKey('sort_order')) {
+      context.handle(
+        _sortOrderMeta,
+        sortOrder.isAcceptableOrUnknown(data['sort_order']!, _sortOrderMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    }
+    if (data.containsKey('deleted_at')) {
+      context.handle(
+        _deletedAtMeta,
+        deletedAt.isAcceptableOrUnknown(data['deleted_at']!, _deletedAtMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  SceneEnvironmentRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SceneEnvironmentRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      sceneId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}scene_id'],
+      )!,
+      kind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}kind'],
+      )!,
+      label: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}label'],
+      )!,
+      description: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}description'],
+      )!,
+      sortOrder: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sort_order'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}created_at'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      )!,
+      deletedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}deleted_at'],
+      )!,
+    );
+  }
+
+  @override
+  $SceneEnvironmentsTable createAlias(String alias) {
+    return $SceneEnvironmentsTable(attachedDatabase, alias);
+  }
+}
+
+class SceneEnvironmentRow extends DataClass
+    implements Insertable<SceneEnvironmentRow> {
+  final String id;
+  final String sceneId;
+  final String kind;
+  final String label;
+  final String description;
+  final int sortOrder;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  final DateTime deletedAt;
+  const SceneEnvironmentRow({
+    required this.id,
+    required this.sceneId,
+    required this.kind,
+    required this.label,
+    required this.description,
+    required this.sortOrder,
+    required this.createdAt,
+    required this.updatedAt,
+    required this.deletedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['scene_id'] = Variable<String>(sceneId);
+    map['kind'] = Variable<String>(kind);
+    map['label'] = Variable<String>(label);
+    map['description'] = Variable<String>(description);
+    map['sort_order'] = Variable<int>(sortOrder);
+    map['created_at'] = Variable<DateTime>(createdAt);
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    map['deleted_at'] = Variable<DateTime>(deletedAt);
+    return map;
+  }
+
+  SceneEnvironmentsCompanion toCompanion(bool nullToAbsent) {
+    return SceneEnvironmentsCompanion(
+      id: Value(id),
+      sceneId: Value(sceneId),
+      kind: Value(kind),
+      label: Value(label),
+      description: Value(description),
+      sortOrder: Value(sortOrder),
+      createdAt: Value(createdAt),
+      updatedAt: Value(updatedAt),
+      deletedAt: Value(deletedAt),
+    );
+  }
+
+  factory SceneEnvironmentRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SceneEnvironmentRow(
+      id: serializer.fromJson<String>(json['id']),
+      sceneId: serializer.fromJson<String>(json['sceneId']),
+      kind: serializer.fromJson<String>(json['kind']),
+      label: serializer.fromJson<String>(json['label']),
+      description: serializer.fromJson<String>(json['description']),
+      sortOrder: serializer.fromJson<int>(json['sortOrder']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+      deletedAt: serializer.fromJson<DateTime>(json['deletedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'sceneId': serializer.toJson<String>(sceneId),
+      'kind': serializer.toJson<String>(kind),
+      'label': serializer.toJson<String>(label),
+      'description': serializer.toJson<String>(description),
+      'sortOrder': serializer.toJson<int>(sortOrder),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+      'deletedAt': serializer.toJson<DateTime>(deletedAt),
+    };
+  }
+
+  SceneEnvironmentRow copyWith({
+    String? id,
+    String? sceneId,
+    String? kind,
+    String? label,
+    String? description,
+    int? sortOrder,
+    DateTime? createdAt,
+    DateTime? updatedAt,
+    DateTime? deletedAt,
+  }) => SceneEnvironmentRow(
+    id: id ?? this.id,
+    sceneId: sceneId ?? this.sceneId,
+    kind: kind ?? this.kind,
+    label: label ?? this.label,
+    description: description ?? this.description,
+    sortOrder: sortOrder ?? this.sortOrder,
+    createdAt: createdAt ?? this.createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+    deletedAt: deletedAt ?? this.deletedAt,
+  );
+  SceneEnvironmentRow copyWithCompanion(SceneEnvironmentsCompanion data) {
+    return SceneEnvironmentRow(
+      id: data.id.present ? data.id.value : this.id,
+      sceneId: data.sceneId.present ? data.sceneId.value : this.sceneId,
+      kind: data.kind.present ? data.kind.value : this.kind,
+      label: data.label.present ? data.label.value : this.label,
+      description: data.description.present
+          ? data.description.value
+          : this.description,
+      sortOrder: data.sortOrder.present ? data.sortOrder.value : this.sortOrder,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SceneEnvironmentRow(')
+          ..write('id: $id, ')
+          ..write('sceneId: $sceneId, ')
+          ..write('kind: $kind, ')
+          ..write('label: $label, ')
+          ..write('description: $description, ')
+          ..write('sortOrder: $sortOrder, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    sceneId,
+    kind,
+    label,
+    description,
+    sortOrder,
+    createdAt,
+    updatedAt,
+    deletedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SceneEnvironmentRow &&
+          other.id == this.id &&
+          other.sceneId == this.sceneId &&
+          other.kind == this.kind &&
+          other.label == this.label &&
+          other.description == this.description &&
+          other.sortOrder == this.sortOrder &&
+          other.createdAt == this.createdAt &&
+          other.updatedAt == this.updatedAt &&
+          other.deletedAt == this.deletedAt);
+}
+
+class SceneEnvironmentsCompanion extends UpdateCompanion<SceneEnvironmentRow> {
+  final Value<String> id;
+  final Value<String> sceneId;
+  final Value<String> kind;
+  final Value<String> label;
+  final Value<String> description;
+  final Value<int> sortOrder;
+  final Value<DateTime> createdAt;
+  final Value<DateTime> updatedAt;
+  final Value<DateTime> deletedAt;
+  final Value<int> rowid;
+  const SceneEnvironmentsCompanion({
+    this.id = const Value.absent(),
+    this.sceneId = const Value.absent(),
+    this.kind = const Value.absent(),
+    this.label = const Value.absent(),
+    this.description = const Value.absent(),
+    this.sortOrder = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.deletedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  SceneEnvironmentsCompanion.insert({
+    required String id,
+    required String sceneId,
+    this.kind = const Value.absent(),
+    this.label = const Value.absent(),
+    this.description = const Value.absent(),
+    this.sortOrder = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.deletedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       sceneId = Value(sceneId);
+  static Insertable<SceneEnvironmentRow> custom({
+    Expression<String>? id,
+    Expression<String>? sceneId,
+    Expression<String>? kind,
+    Expression<String>? label,
+    Expression<String>? description,
+    Expression<int>? sortOrder,
+    Expression<DateTime>? createdAt,
+    Expression<DateTime>? updatedAt,
+    Expression<DateTime>? deletedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (sceneId != null) 'scene_id': sceneId,
+      if (kind != null) 'kind': kind,
+      if (label != null) 'label': label,
+      if (description != null) 'description': description,
+      if (sortOrder != null) 'sort_order': sortOrder,
+      if (createdAt != null) 'created_at': createdAt,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (deletedAt != null) 'deleted_at': deletedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  SceneEnvironmentsCompanion copyWith({
+    Value<String>? id,
+    Value<String>? sceneId,
+    Value<String>? kind,
+    Value<String>? label,
+    Value<String>? description,
+    Value<int>? sortOrder,
+    Value<DateTime>? createdAt,
+    Value<DateTime>? updatedAt,
+    Value<DateTime>? deletedAt,
+    Value<int>? rowid,
+  }) {
+    return SceneEnvironmentsCompanion(
+      id: id ?? this.id,
+      sceneId: sceneId ?? this.sceneId,
+      kind: kind ?? this.kind,
+      label: label ?? this.label,
+      description: description ?? this.description,
+      sortOrder: sortOrder ?? this.sortOrder,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      deletedAt: deletedAt ?? this.deletedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (sceneId.present) {
+      map['scene_id'] = Variable<String>(sceneId.value);
+    }
+    if (kind.present) {
+      map['kind'] = Variable<String>(kind.value);
+    }
+    if (label.present) {
+      map['label'] = Variable<String>(label.value);
+    }
+    if (description.present) {
+      map['description'] = Variable<String>(description.value);
+    }
+    if (sortOrder.present) {
+      map['sort_order'] = Variable<int>(sortOrder.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (deletedAt.present) {
+      map['deleted_at'] = Variable<DateTime>(deletedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SceneEnvironmentsCompanion(')
+          ..write('id: $id, ')
+          ..write('sceneId: $sceneId, ')
+          ..write('kind: $kind, ')
+          ..write('label: $label, ')
+          ..write('description: $description, ')
+          ..write('sortOrder: $sortOrder, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $SceneEnvironmentImagesTable extends SceneEnvironmentImages
+    with TableInfo<$SceneEnvironmentImagesTable, SceneEnvironmentImageRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SceneEnvironmentImagesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _environmentIdMeta = const VerificationMeta(
+    'environmentId',
+  );
+  @override
+  late final GeneratedColumn<String> environmentId = GeneratedColumn<String>(
+    'environment_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _assetIdMeta = const VerificationMeta(
+    'assetId',
+  );
+  @override
+  late final GeneratedColumn<String> assetId = GeneratedColumn<String>(
+    'asset_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _promptMeta = const VerificationMeta('prompt');
+  @override
+  late final GeneratedColumn<String> prompt = GeneratedColumn<String>(
+    'prompt',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _parentImageIdMeta = const VerificationMeta(
+    'parentImageId',
+  );
+  @override
+  late final GeneratedColumn<String> parentImageId = GeneratedColumn<String>(
+    'parent_image_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _lightsMeta = const VerificationMeta('lights');
+  @override
+  late final GeneratedColumn<String> lights = GeneratedColumn<String>(
+    'lights',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('{}'),
+  );
+  static const VerificationMeta _selectedMeta = const VerificationMeta(
+    'selected',
+  );
+  @override
+  late final GeneratedColumn<bool> selected = GeneratedColumn<bool>(
+    'selected',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("selected" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _sortOrderMeta = const VerificationMeta(
+    'sortOrder',
+  );
+  @override
+  late final GeneratedColumn<int> sortOrder = GeneratedColumn<int>(
+    'sort_order',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+    clientDefault: () => DateTime.now(),
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+    clientDefault: () => DateTime.now(),
+  );
+  static const VerificationMeta _deletedAtMeta = const VerificationMeta(
+    'deletedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> deletedAt = GeneratedColumn<DateTime>(
+    'deleted_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+    $customConstraints: 'NOT NULL DEFAULT 0',
+    defaultValue: const CustomExpression('0'),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    environmentId,
+    assetId,
+    prompt,
+    parentImageId,
+    lights,
+    selected,
+    sortOrder,
+    createdAt,
+    updatedAt,
+    deletedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'scene_environment_images';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SceneEnvironmentImageRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('environment_id')) {
+      context.handle(
+        _environmentIdMeta,
+        environmentId.isAcceptableOrUnknown(
+          data['environment_id']!,
+          _environmentIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_environmentIdMeta);
+    }
+    if (data.containsKey('asset_id')) {
+      context.handle(
+        _assetIdMeta,
+        assetId.isAcceptableOrUnknown(data['asset_id']!, _assetIdMeta),
+      );
+    }
+    if (data.containsKey('prompt')) {
+      context.handle(
+        _promptMeta,
+        prompt.isAcceptableOrUnknown(data['prompt']!, _promptMeta),
+      );
+    }
+    if (data.containsKey('parent_image_id')) {
+      context.handle(
+        _parentImageIdMeta,
+        parentImageId.isAcceptableOrUnknown(
+          data['parent_image_id']!,
+          _parentImageIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('lights')) {
+      context.handle(
+        _lightsMeta,
+        lights.isAcceptableOrUnknown(data['lights']!, _lightsMeta),
+      );
+    }
+    if (data.containsKey('selected')) {
+      context.handle(
+        _selectedMeta,
+        selected.isAcceptableOrUnknown(data['selected']!, _selectedMeta),
+      );
+    }
+    if (data.containsKey('sort_order')) {
+      context.handle(
+        _sortOrderMeta,
+        sortOrder.isAcceptableOrUnknown(data['sort_order']!, _sortOrderMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    }
+    if (data.containsKey('deleted_at')) {
+      context.handle(
+        _deletedAtMeta,
+        deletedAt.isAcceptableOrUnknown(data['deleted_at']!, _deletedAtMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  SceneEnvironmentImageRow map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SceneEnvironmentImageRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      environmentId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}environment_id'],
+      )!,
+      assetId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}asset_id'],
+      ),
+      prompt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}prompt'],
+      )!,
+      parentImageId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}parent_image_id'],
+      ),
+      lights: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}lights'],
+      )!,
+      selected: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}selected'],
+      )!,
+      sortOrder: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sort_order'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}created_at'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      )!,
+      deletedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}deleted_at'],
+      )!,
+    );
+  }
+
+  @override
+  $SceneEnvironmentImagesTable createAlias(String alias) {
+    return $SceneEnvironmentImagesTable(attachedDatabase, alias);
+  }
+}
+
+class SceneEnvironmentImageRow extends DataClass
+    implements Insertable<SceneEnvironmentImageRow> {
+  final String id;
+  final String environmentId;
+  final String? assetId;
+  final String prompt;
+  final String? parentImageId;
+
+  /// 环境光与人物光分开保存；JSON 由 SceneEnvironmentLight 解析。
+  final String lights;
+  final bool selected;
+  final int sortOrder;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  final DateTime deletedAt;
+  const SceneEnvironmentImageRow({
+    required this.id,
+    required this.environmentId,
+    this.assetId,
+    required this.prompt,
+    this.parentImageId,
+    required this.lights,
+    required this.selected,
+    required this.sortOrder,
+    required this.createdAt,
+    required this.updatedAt,
+    required this.deletedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['environment_id'] = Variable<String>(environmentId);
+    if (!nullToAbsent || assetId != null) {
+      map['asset_id'] = Variable<String>(assetId);
+    }
+    map['prompt'] = Variable<String>(prompt);
+    if (!nullToAbsent || parentImageId != null) {
+      map['parent_image_id'] = Variable<String>(parentImageId);
+    }
+    map['lights'] = Variable<String>(lights);
+    map['selected'] = Variable<bool>(selected);
+    map['sort_order'] = Variable<int>(sortOrder);
+    map['created_at'] = Variable<DateTime>(createdAt);
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    map['deleted_at'] = Variable<DateTime>(deletedAt);
+    return map;
+  }
+
+  SceneEnvironmentImagesCompanion toCompanion(bool nullToAbsent) {
+    return SceneEnvironmentImagesCompanion(
+      id: Value(id),
+      environmentId: Value(environmentId),
+      assetId: assetId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(assetId),
+      prompt: Value(prompt),
+      parentImageId: parentImageId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(parentImageId),
+      lights: Value(lights),
+      selected: Value(selected),
+      sortOrder: Value(sortOrder),
+      createdAt: Value(createdAt),
+      updatedAt: Value(updatedAt),
+      deletedAt: Value(deletedAt),
+    );
+  }
+
+  factory SceneEnvironmentImageRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SceneEnvironmentImageRow(
+      id: serializer.fromJson<String>(json['id']),
+      environmentId: serializer.fromJson<String>(json['environmentId']),
+      assetId: serializer.fromJson<String?>(json['assetId']),
+      prompt: serializer.fromJson<String>(json['prompt']),
+      parentImageId: serializer.fromJson<String?>(json['parentImageId']),
+      lights: serializer.fromJson<String>(json['lights']),
+      selected: serializer.fromJson<bool>(json['selected']),
+      sortOrder: serializer.fromJson<int>(json['sortOrder']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+      deletedAt: serializer.fromJson<DateTime>(json['deletedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'environmentId': serializer.toJson<String>(environmentId),
+      'assetId': serializer.toJson<String?>(assetId),
+      'prompt': serializer.toJson<String>(prompt),
+      'parentImageId': serializer.toJson<String?>(parentImageId),
+      'lights': serializer.toJson<String>(lights),
+      'selected': serializer.toJson<bool>(selected),
+      'sortOrder': serializer.toJson<int>(sortOrder),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+      'deletedAt': serializer.toJson<DateTime>(deletedAt),
+    };
+  }
+
+  SceneEnvironmentImageRow copyWith({
+    String? id,
+    String? environmentId,
+    Value<String?> assetId = const Value.absent(),
+    String? prompt,
+    Value<String?> parentImageId = const Value.absent(),
+    String? lights,
+    bool? selected,
+    int? sortOrder,
+    DateTime? createdAt,
+    DateTime? updatedAt,
+    DateTime? deletedAt,
+  }) => SceneEnvironmentImageRow(
+    id: id ?? this.id,
+    environmentId: environmentId ?? this.environmentId,
+    assetId: assetId.present ? assetId.value : this.assetId,
+    prompt: prompt ?? this.prompt,
+    parentImageId: parentImageId.present
+        ? parentImageId.value
+        : this.parentImageId,
+    lights: lights ?? this.lights,
+    selected: selected ?? this.selected,
+    sortOrder: sortOrder ?? this.sortOrder,
+    createdAt: createdAt ?? this.createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+    deletedAt: deletedAt ?? this.deletedAt,
+  );
+  SceneEnvironmentImageRow copyWithCompanion(
+    SceneEnvironmentImagesCompanion data,
+  ) {
+    return SceneEnvironmentImageRow(
+      id: data.id.present ? data.id.value : this.id,
+      environmentId: data.environmentId.present
+          ? data.environmentId.value
+          : this.environmentId,
+      assetId: data.assetId.present ? data.assetId.value : this.assetId,
+      prompt: data.prompt.present ? data.prompt.value : this.prompt,
+      parentImageId: data.parentImageId.present
+          ? data.parentImageId.value
+          : this.parentImageId,
+      lights: data.lights.present ? data.lights.value : this.lights,
+      selected: data.selected.present ? data.selected.value : this.selected,
+      sortOrder: data.sortOrder.present ? data.sortOrder.value : this.sortOrder,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SceneEnvironmentImageRow(')
+          ..write('id: $id, ')
+          ..write('environmentId: $environmentId, ')
+          ..write('assetId: $assetId, ')
+          ..write('prompt: $prompt, ')
+          ..write('parentImageId: $parentImageId, ')
+          ..write('lights: $lights, ')
+          ..write('selected: $selected, ')
+          ..write('sortOrder: $sortOrder, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    environmentId,
+    assetId,
+    prompt,
+    parentImageId,
+    lights,
+    selected,
+    sortOrder,
+    createdAt,
+    updatedAt,
+    deletedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SceneEnvironmentImageRow &&
+          other.id == this.id &&
+          other.environmentId == this.environmentId &&
+          other.assetId == this.assetId &&
+          other.prompt == this.prompt &&
+          other.parentImageId == this.parentImageId &&
+          other.lights == this.lights &&
+          other.selected == this.selected &&
+          other.sortOrder == this.sortOrder &&
+          other.createdAt == this.createdAt &&
+          other.updatedAt == this.updatedAt &&
+          other.deletedAt == this.deletedAt);
+}
+
+class SceneEnvironmentImagesCompanion
+    extends UpdateCompanion<SceneEnvironmentImageRow> {
+  final Value<String> id;
+  final Value<String> environmentId;
+  final Value<String?> assetId;
+  final Value<String> prompt;
+  final Value<String?> parentImageId;
+  final Value<String> lights;
+  final Value<bool> selected;
+  final Value<int> sortOrder;
+  final Value<DateTime> createdAt;
+  final Value<DateTime> updatedAt;
+  final Value<DateTime> deletedAt;
+  final Value<int> rowid;
+  const SceneEnvironmentImagesCompanion({
+    this.id = const Value.absent(),
+    this.environmentId = const Value.absent(),
+    this.assetId = const Value.absent(),
+    this.prompt = const Value.absent(),
+    this.parentImageId = const Value.absent(),
+    this.lights = const Value.absent(),
+    this.selected = const Value.absent(),
+    this.sortOrder = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.deletedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  SceneEnvironmentImagesCompanion.insert({
+    required String id,
+    required String environmentId,
+    this.assetId = const Value.absent(),
+    this.prompt = const Value.absent(),
+    this.parentImageId = const Value.absent(),
+    this.lights = const Value.absent(),
+    this.selected = const Value.absent(),
+    this.sortOrder = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.deletedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       environmentId = Value(environmentId);
+  static Insertable<SceneEnvironmentImageRow> custom({
+    Expression<String>? id,
+    Expression<String>? environmentId,
+    Expression<String>? assetId,
+    Expression<String>? prompt,
+    Expression<String>? parentImageId,
+    Expression<String>? lights,
+    Expression<bool>? selected,
+    Expression<int>? sortOrder,
+    Expression<DateTime>? createdAt,
+    Expression<DateTime>? updatedAt,
+    Expression<DateTime>? deletedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (environmentId != null) 'environment_id': environmentId,
+      if (assetId != null) 'asset_id': assetId,
+      if (prompt != null) 'prompt': prompt,
+      if (parentImageId != null) 'parent_image_id': parentImageId,
+      if (lights != null) 'lights': lights,
+      if (selected != null) 'selected': selected,
+      if (sortOrder != null) 'sort_order': sortOrder,
+      if (createdAt != null) 'created_at': createdAt,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (deletedAt != null) 'deleted_at': deletedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  SceneEnvironmentImagesCompanion copyWith({
+    Value<String>? id,
+    Value<String>? environmentId,
+    Value<String?>? assetId,
+    Value<String>? prompt,
+    Value<String?>? parentImageId,
+    Value<String>? lights,
+    Value<bool>? selected,
+    Value<int>? sortOrder,
+    Value<DateTime>? createdAt,
+    Value<DateTime>? updatedAt,
+    Value<DateTime>? deletedAt,
+    Value<int>? rowid,
+  }) {
+    return SceneEnvironmentImagesCompanion(
+      id: id ?? this.id,
+      environmentId: environmentId ?? this.environmentId,
+      assetId: assetId ?? this.assetId,
+      prompt: prompt ?? this.prompt,
+      parentImageId: parentImageId ?? this.parentImageId,
+      lights: lights ?? this.lights,
+      selected: selected ?? this.selected,
+      sortOrder: sortOrder ?? this.sortOrder,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      deletedAt: deletedAt ?? this.deletedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (environmentId.present) {
+      map['environment_id'] = Variable<String>(environmentId.value);
+    }
+    if (assetId.present) {
+      map['asset_id'] = Variable<String>(assetId.value);
+    }
+    if (prompt.present) {
+      map['prompt'] = Variable<String>(prompt.value);
+    }
+    if (parentImageId.present) {
+      map['parent_image_id'] = Variable<String>(parentImageId.value);
+    }
+    if (lights.present) {
+      map['lights'] = Variable<String>(lights.value);
+    }
+    if (selected.present) {
+      map['selected'] = Variable<bool>(selected.value);
+    }
+    if (sortOrder.present) {
+      map['sort_order'] = Variable<int>(sortOrder.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (deletedAt.present) {
+      map['deleted_at'] = Variable<DateTime>(deletedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SceneEnvironmentImagesCompanion(')
+          ..write('id: $id, ')
+          ..write('environmentId: $environmentId, ')
+          ..write('assetId: $assetId, ')
+          ..write('prompt: $prompt, ')
+          ..write('parentImageId: $parentImageId, ')
+          ..write('lights: $lights, ')
+          ..write('selected: $selected, ')
+          ..write('sortOrder: $sortOrder, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$NovelContentDatabase extends GeneratedDatabase {
   _$NovelContentDatabase(QueryExecutor e) : super(e);
   $NovelContentDatabaseManager get managers =>
@@ -23002,6 +24216,10 @@ abstract class _$NovelContentDatabase extends GeneratedDatabase {
   late final $ProductionClipsTable productionClips = $ProductionClipsTable(
     this,
   );
+  late final $SceneEnvironmentsTable sceneEnvironments =
+      $SceneEnvironmentsTable(this);
+  late final $SceneEnvironmentImagesTable sceneEnvironmentImages =
+      $SceneEnvironmentImagesTable(this);
   late final CharacterProfileDao characterProfileDao = CharacterProfileDao(
     this as NovelContentDatabase,
   );
@@ -23035,6 +24253,9 @@ abstract class _$NovelContentDatabase extends GeneratedDatabase {
   late final OutlineDao outlineDao = OutlineDao(this as NovelContentDatabase);
   late final CanvasDao canvasDao = CanvasDao(this as NovelContentDatabase);
   late final ScreenplayDao screenplayDao = ScreenplayDao(
+    this as NovelContentDatabase,
+  );
+  late final SceneEnvironmentDao sceneEnvironmentDao = SceneEnvironmentDao(
     this as NovelContentDatabase,
   );
   late final EditingDao editingDao = EditingDao(this as NovelContentDatabase);
@@ -23076,6 +24297,8 @@ abstract class _$NovelContentDatabase extends GeneratedDatabase {
     screenplaySceneCharacters,
     screenplaySceneElements,
     productionClips,
+    sceneEnvironments,
+    sceneEnvironmentImages,
   ];
 }
 
@@ -34743,6 +35966,657 @@ typedef $$ProductionClipsTableProcessedTableManager =
       ProductionClipRow,
       PrefetchHooks Function()
     >;
+typedef $$SceneEnvironmentsTableCreateCompanionBuilder =
+    SceneEnvironmentsCompanion Function({
+      required String id,
+      required String sceneId,
+      Value<String> kind,
+      Value<String> label,
+      Value<String> description,
+      Value<int> sortOrder,
+      Value<DateTime> createdAt,
+      Value<DateTime> updatedAt,
+      Value<DateTime> deletedAt,
+      Value<int> rowid,
+    });
+typedef $$SceneEnvironmentsTableUpdateCompanionBuilder =
+    SceneEnvironmentsCompanion Function({
+      Value<String> id,
+      Value<String> sceneId,
+      Value<String> kind,
+      Value<String> label,
+      Value<String> description,
+      Value<int> sortOrder,
+      Value<DateTime> createdAt,
+      Value<DateTime> updatedAt,
+      Value<DateTime> deletedAt,
+      Value<int> rowid,
+    });
+
+class $$SceneEnvironmentsTableFilterComposer
+    extends Composer<_$NovelContentDatabase, $SceneEnvironmentsTable> {
+  $$SceneEnvironmentsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sceneId => $composableBuilder(
+    column: $table.sceneId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get label => $composableBuilder(
+    column: $table.label,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get description => $composableBuilder(
+    column: $table.description,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sortOrder => $composableBuilder(
+    column: $table.sortOrder,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$SceneEnvironmentsTableOrderingComposer
+    extends Composer<_$NovelContentDatabase, $SceneEnvironmentsTable> {
+  $$SceneEnvironmentsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sceneId => $composableBuilder(
+    column: $table.sceneId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get label => $composableBuilder(
+    column: $table.label,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get description => $composableBuilder(
+    column: $table.description,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get sortOrder => $composableBuilder(
+    column: $table.sortOrder,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$SceneEnvironmentsTableAnnotationComposer
+    extends Composer<_$NovelContentDatabase, $SceneEnvironmentsTable> {
+  $$SceneEnvironmentsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get sceneId =>
+      $composableBuilder(column: $table.sceneId, builder: (column) => column);
+
+  GeneratedColumn<String> get kind =>
+      $composableBuilder(column: $table.kind, builder: (column) => column);
+
+  GeneratedColumn<String> get label =>
+      $composableBuilder(column: $table.label, builder: (column) => column);
+
+  GeneratedColumn<String> get description => $composableBuilder(
+    column: $table.description,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get sortOrder =>
+      $composableBuilder(column: $table.sortOrder, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get deletedAt =>
+      $composableBuilder(column: $table.deletedAt, builder: (column) => column);
+}
+
+class $$SceneEnvironmentsTableTableManager
+    extends
+        RootTableManager<
+          _$NovelContentDatabase,
+          $SceneEnvironmentsTable,
+          SceneEnvironmentRow,
+          $$SceneEnvironmentsTableFilterComposer,
+          $$SceneEnvironmentsTableOrderingComposer,
+          $$SceneEnvironmentsTableAnnotationComposer,
+          $$SceneEnvironmentsTableCreateCompanionBuilder,
+          $$SceneEnvironmentsTableUpdateCompanionBuilder,
+          (
+            SceneEnvironmentRow,
+            BaseReferences<
+              _$NovelContentDatabase,
+              $SceneEnvironmentsTable,
+              SceneEnvironmentRow
+            >,
+          ),
+          SceneEnvironmentRow,
+          PrefetchHooks Function()
+        > {
+  $$SceneEnvironmentsTableTableManager(
+    _$NovelContentDatabase db,
+    $SceneEnvironmentsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SceneEnvironmentsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SceneEnvironmentsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$SceneEnvironmentsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> sceneId = const Value.absent(),
+                Value<String> kind = const Value.absent(),
+                Value<String> label = const Value.absent(),
+                Value<String> description = const Value.absent(),
+                Value<int> sortOrder = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<DateTime> deletedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SceneEnvironmentsCompanion(
+                id: id,
+                sceneId: sceneId,
+                kind: kind,
+                label: label,
+                description: description,
+                sortOrder: sortOrder,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                deletedAt: deletedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String sceneId,
+                Value<String> kind = const Value.absent(),
+                Value<String> label = const Value.absent(),
+                Value<String> description = const Value.absent(),
+                Value<int> sortOrder = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<DateTime> deletedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SceneEnvironmentsCompanion.insert(
+                id: id,
+                sceneId: sceneId,
+                kind: kind,
+                label: label,
+                description: description,
+                sortOrder: sortOrder,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                deletedAt: deletedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$SceneEnvironmentsTable, SceneEnvironmentRow>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$NovelContentDatabase,
+                    $SceneEnvironmentsTable,
+                    SceneEnvironmentRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$SceneEnvironmentsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$NovelContentDatabase,
+      $SceneEnvironmentsTable,
+      SceneEnvironmentRow,
+      $$SceneEnvironmentsTableFilterComposer,
+      $$SceneEnvironmentsTableOrderingComposer,
+      $$SceneEnvironmentsTableAnnotationComposer,
+      $$SceneEnvironmentsTableCreateCompanionBuilder,
+      $$SceneEnvironmentsTableUpdateCompanionBuilder,
+      (
+        SceneEnvironmentRow,
+        BaseReferences<
+          _$NovelContentDatabase,
+          $SceneEnvironmentsTable,
+          SceneEnvironmentRow
+        >,
+      ),
+      SceneEnvironmentRow,
+      PrefetchHooks Function()
+    >;
+typedef $$SceneEnvironmentImagesTableCreateCompanionBuilder =
+    SceneEnvironmentImagesCompanion Function({
+      required String id,
+      required String environmentId,
+      Value<String?> assetId,
+      Value<String> prompt,
+      Value<String?> parentImageId,
+      Value<String> lights,
+      Value<bool> selected,
+      Value<int> sortOrder,
+      Value<DateTime> createdAt,
+      Value<DateTime> updatedAt,
+      Value<DateTime> deletedAt,
+      Value<int> rowid,
+    });
+typedef $$SceneEnvironmentImagesTableUpdateCompanionBuilder =
+    SceneEnvironmentImagesCompanion Function({
+      Value<String> id,
+      Value<String> environmentId,
+      Value<String?> assetId,
+      Value<String> prompt,
+      Value<String?> parentImageId,
+      Value<String> lights,
+      Value<bool> selected,
+      Value<int> sortOrder,
+      Value<DateTime> createdAt,
+      Value<DateTime> updatedAt,
+      Value<DateTime> deletedAt,
+      Value<int> rowid,
+    });
+
+class $$SceneEnvironmentImagesTableFilterComposer
+    extends Composer<_$NovelContentDatabase, $SceneEnvironmentImagesTable> {
+  $$SceneEnvironmentImagesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get environmentId => $composableBuilder(
+    column: $table.environmentId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get assetId => $composableBuilder(
+    column: $table.assetId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get prompt => $composableBuilder(
+    column: $table.prompt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get parentImageId => $composableBuilder(
+    column: $table.parentImageId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get lights => $composableBuilder(
+    column: $table.lights,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get selected => $composableBuilder(
+    column: $table.selected,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sortOrder => $composableBuilder(
+    column: $table.sortOrder,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$SceneEnvironmentImagesTableOrderingComposer
+    extends Composer<_$NovelContentDatabase, $SceneEnvironmentImagesTable> {
+  $$SceneEnvironmentImagesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get environmentId => $composableBuilder(
+    column: $table.environmentId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get assetId => $composableBuilder(
+    column: $table.assetId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get prompt => $composableBuilder(
+    column: $table.prompt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get parentImageId => $composableBuilder(
+    column: $table.parentImageId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get lights => $composableBuilder(
+    column: $table.lights,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get selected => $composableBuilder(
+    column: $table.selected,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get sortOrder => $composableBuilder(
+    column: $table.sortOrder,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$SceneEnvironmentImagesTableAnnotationComposer
+    extends Composer<_$NovelContentDatabase, $SceneEnvironmentImagesTable> {
+  $$SceneEnvironmentImagesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get environmentId => $composableBuilder(
+    column: $table.environmentId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get assetId =>
+      $composableBuilder(column: $table.assetId, builder: (column) => column);
+
+  GeneratedColumn<String> get prompt =>
+      $composableBuilder(column: $table.prompt, builder: (column) => column);
+
+  GeneratedColumn<String> get parentImageId => $composableBuilder(
+    column: $table.parentImageId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get lights =>
+      $composableBuilder(column: $table.lights, builder: (column) => column);
+
+  GeneratedColumn<bool> get selected =>
+      $composableBuilder(column: $table.selected, builder: (column) => column);
+
+  GeneratedColumn<int> get sortOrder =>
+      $composableBuilder(column: $table.sortOrder, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get deletedAt =>
+      $composableBuilder(column: $table.deletedAt, builder: (column) => column);
+}
+
+class $$SceneEnvironmentImagesTableTableManager
+    extends
+        RootTableManager<
+          _$NovelContentDatabase,
+          $SceneEnvironmentImagesTable,
+          SceneEnvironmentImageRow,
+          $$SceneEnvironmentImagesTableFilterComposer,
+          $$SceneEnvironmentImagesTableOrderingComposer,
+          $$SceneEnvironmentImagesTableAnnotationComposer,
+          $$SceneEnvironmentImagesTableCreateCompanionBuilder,
+          $$SceneEnvironmentImagesTableUpdateCompanionBuilder,
+          (
+            SceneEnvironmentImageRow,
+            BaseReferences<
+              _$NovelContentDatabase,
+              $SceneEnvironmentImagesTable,
+              SceneEnvironmentImageRow
+            >,
+          ),
+          SceneEnvironmentImageRow,
+          PrefetchHooks Function()
+        > {
+  $$SceneEnvironmentImagesTableTableManager(
+    _$NovelContentDatabase db,
+    $SceneEnvironmentImagesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SceneEnvironmentImagesTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$SceneEnvironmentImagesTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$SceneEnvironmentImagesTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> environmentId = const Value.absent(),
+                Value<String?> assetId = const Value.absent(),
+                Value<String> prompt = const Value.absent(),
+                Value<String?> parentImageId = const Value.absent(),
+                Value<String> lights = const Value.absent(),
+                Value<bool> selected = const Value.absent(),
+                Value<int> sortOrder = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<DateTime> deletedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SceneEnvironmentImagesCompanion(
+                id: id,
+                environmentId: environmentId,
+                assetId: assetId,
+                prompt: prompt,
+                parentImageId: parentImageId,
+                lights: lights,
+                selected: selected,
+                sortOrder: sortOrder,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                deletedAt: deletedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String environmentId,
+                Value<String?> assetId = const Value.absent(),
+                Value<String> prompt = const Value.absent(),
+                Value<String?> parentImageId = const Value.absent(),
+                Value<String> lights = const Value.absent(),
+                Value<bool> selected = const Value.absent(),
+                Value<int> sortOrder = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<DateTime> deletedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SceneEnvironmentImagesCompanion.insert(
+                id: id,
+                environmentId: environmentId,
+                assetId: assetId,
+                prompt: prompt,
+                parentImageId: parentImageId,
+                lights: lights,
+                selected: selected,
+                sortOrder: sortOrder,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                deletedAt: deletedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $SceneEnvironmentImagesTable,
+                    SceneEnvironmentImageRow
+                  >(table),
+                  BaseReferences<
+                    _$NovelContentDatabase,
+                    $SceneEnvironmentImagesTable,
+                    SceneEnvironmentImageRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$SceneEnvironmentImagesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$NovelContentDatabase,
+      $SceneEnvironmentImagesTable,
+      SceneEnvironmentImageRow,
+      $$SceneEnvironmentImagesTableFilterComposer,
+      $$SceneEnvironmentImagesTableOrderingComposer,
+      $$SceneEnvironmentImagesTableAnnotationComposer,
+      $$SceneEnvironmentImagesTableCreateCompanionBuilder,
+      $$SceneEnvironmentImagesTableUpdateCompanionBuilder,
+      (
+        SceneEnvironmentImageRow,
+        BaseReferences<
+          _$NovelContentDatabase,
+          $SceneEnvironmentImagesTable,
+          SceneEnvironmentImageRow
+        >,
+      ),
+      SceneEnvironmentImageRow,
+      PrefetchHooks Function()
+    >;
 
 class $NovelContentDatabaseManager {
   final _$NovelContentDatabase _db;
@@ -34819,4 +36693,11 @@ class $NovelContentDatabaseManager {
       );
   $$ProductionClipsTableTableManager get productionClips =>
       $$ProductionClipsTableTableManager(_db, _db.productionClips);
+  $$SceneEnvironmentsTableTableManager get sceneEnvironments =>
+      $$SceneEnvironmentsTableTableManager(_db, _db.sceneEnvironments);
+  $$SceneEnvironmentImagesTableTableManager get sceneEnvironmentImages =>
+      $$SceneEnvironmentImagesTableTableManager(
+        _db,
+        _db.sceneEnvironmentImages,
+      );
 }

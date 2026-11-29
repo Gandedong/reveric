@@ -67,6 +67,7 @@ import 'novel_content_daos/novel_state_dao.dart';
 import 'novel_content_daos/novel_state_snapshot_dao.dart';
 import 'novel_content_daos/outline_dao.dart';
 import 'novel_content_daos/screenplay_dao.dart';
+import 'novel_content_daos/scene_environment_dao.dart';
 import 'novel_content_daos/editing_dao.dart';
 import 'novel_content_daos/working_change_dao.dart';
 import 'novel_content_database_indexes.dart';
@@ -1517,6 +1518,46 @@ class ProductionClips extends Table {
   Set<Column<Object>> get primaryKey => {id};
 }
 
+@DataClassName('SceneEnvironmentRow')
+class SceneEnvironments extends Table {
+  TextColumn get id => text()();
+  TextColumn get sceneId => text()();
+  TextColumn get kind => text().withDefault(const Constant('time'))();
+  TextColumn get label => text().withDefault(const Constant(''))();
+  TextColumn get description => text().withDefault(const Constant(''))();
+  IntColumn get sortOrder => integer().withDefault(const Constant(0))();
+  DateTimeColumn get createdAt =>
+      dateTime().clientDefault(() => DateTime.now())();
+  DateTimeColumn get updatedAt =>
+      dateTime().clientDefault(() => DateTime.now())();
+  DateTimeColumn get deletedAt =>
+      dateTime().customConstraint('NOT NULL DEFAULT 0')();
+  @override
+  Set<Column<Object>> get primaryKey => {id};
+}
+
+@DataClassName('SceneEnvironmentImageRow')
+class SceneEnvironmentImages extends Table {
+  TextColumn get id => text()();
+  TextColumn get environmentId => text()();
+  TextColumn get assetId => text().nullable()();
+  TextColumn get prompt => text().withDefault(const Constant(''))();
+  TextColumn get parentImageId => text().nullable()();
+
+  /// 环境光与人物光分开保存；JSON 由 SceneEnvironmentLight 解析。
+  TextColumn get lights => text().withDefault(const Constant('{}'))();
+  BoolColumn get selected => boolean().withDefault(const Constant(false))();
+  IntColumn get sortOrder => integer().withDefault(const Constant(0))();
+  DateTimeColumn get createdAt =>
+      dateTime().clientDefault(() => DateTime.now())();
+  DateTimeColumn get updatedAt =>
+      dateTime().clientDefault(() => DateTime.now())();
+  DateTimeColumn get deletedAt =>
+      dateTime().customConstraint('NOT NULL DEFAULT 0')();
+  @override
+  Set<Column<Object>> get primaryKey => {id};
+}
+
 @DriftDatabase(
   tables: [
     CharacterProfiles,
@@ -1552,6 +1593,8 @@ class ProductionClips extends Table {
     ScreenplaySceneCharacters,
     ScreenplaySceneElements,
     ProductionClips,
+    SceneEnvironments,
+    SceneEnvironmentImages,
   ],
   daos: [
     CharacterProfileDao,
@@ -1569,6 +1612,7 @@ class ProductionClips extends Table {
     OutlineDao,
     CanvasDao,
     ScreenplayDao,
+    SceneEnvironmentDao,
     EditingDao,
   ],
 )
@@ -1635,7 +1679,7 @@ class NovelContentDatabase extends _$NovelContentDatabase {
 
   late final chapterDao = ChapterDao(this);
 
-  static const currentSchemaVersion = 2;
+  static const currentSchemaVersion = 3;
 
   @override
   int get schemaVersion => currentSchemaVersion;
@@ -1648,6 +1692,10 @@ class NovelContentDatabase extends _$NovelContentDatabase {
           productionClips,
           productionClips.generateAudio,
         );
+      }
+      if (from < 3) {
+        await migrator.createTable(sceneEnvironments);
+        await migrator.createTable(sceneEnvironmentImages);
       }
     },
     onCreate: (migrator) async {
