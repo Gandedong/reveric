@@ -10,7 +10,7 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -42,6 +42,7 @@ import 'package:reveric/shared/utils/storage_paths.dart';
 import 'package:reveric/shared/widgets/guide/trigger.dart';
 import 'package:reveric/shared/widgets/settings/object_storage_form.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:reveric/shared/localization/app_localization.dart';
 
 const config = ObjectStorageConfig(
   endpoint: 'https://s3.example.com',
@@ -141,6 +142,7 @@ void main() {
       expect(SettingsPage.navigableSections, shared);
       expect(SettingsNavigationHost.desktopNavigableSections, {
         ...shared,
+        'shortcuts',
         'storage',
         'remote',
       });
@@ -201,7 +203,7 @@ void main() {
               child: Builder(
                 builder: (context) => MaterialApp(
                   navigatorKey: navigatorKey,
-                  localizationsDelegates: context.localizationDelegates,
+                  localizationsDelegates: context.revericLocalizationDelegates,
                   supportedLocales: context.supportedLocales,
                   locale: context.locale,
                   theme: RevericThemeData.reveric.toThemeData(),
@@ -294,13 +296,15 @@ void main() {
             matching: find.byType(Scrollable),
           );
           await tester.scrollUntilVisible(
-            find.text('AI Providers'),
+            find.byKey(const ValueKey('mobile_model_settings_entry')),
             160,
             scrollable: aiTabScroll,
           );
-          expect(find.text('Models'), findsOneWidget);
-          expect(find.text('Model Settings'), findsOneWidget);
-          await tester.tap(find.text('AI Providers'));
+          expect(find.text('Models'), findsNWidgets(2));
+          expect(find.text('AI Usage'), findsOneWidget);
+          await tester.tap(
+            find.byKey(const ValueKey('mobile_model_settings_entry')),
+          );
           await tester.pumpAndSettle();
           expect(find.byType(AiProvidersSection), findsOneWidget);
           expect(

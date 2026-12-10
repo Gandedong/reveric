@@ -15,7 +15,7 @@
 //   .agents/rules/widget-decomposition.md
 //   .agents/rules/hooks.md
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -109,7 +109,11 @@ class StoryProgressPanel extends HookConsumerWidget {
                 onClose: () => editing.value = false,
               )
             else
-              _SnapshotBodyCard(content: snapshot.content),
+              _SnapshotBodyCard(
+                // 新快照从独立的选区开始，避免沿用上一份 Markdown 的选区索引。
+                key: ValueKey((path, snapshot.id)),
+                content: snapshot.content,
+              ),
           ],
         ],
       ),
@@ -318,7 +322,7 @@ class _StoryProgressHeader extends StatelessWidget {
 }
 
 class _SnapshotBodyCard extends StatelessWidget {
-  const _SnapshotBodyCard({required this.content});
+  const _SnapshotBodyCard({super.key, required this.content});
 
   final String content;
 

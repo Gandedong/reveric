@@ -7,18 +7,23 @@
 //   assets/translations/zh-CN/settings.json
 import 'dart:async';
 
+import 'package:drift/native.dart';
 import 'package:easy_localization/easy_localization.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:reveric/shared/localization/merging_asset_loader.dart';
 import 'package:reveric/shared/app_config.dart' show appVersion;
 import 'package:reveric/shared/providers/update_providers.dart';
+import 'package:reveric/shared/database/app_database.dart';
+import 'package:reveric/shared/providers/novel_providers.dart'
+    show appDatabaseProvider;
 import 'package:reveric/shared/services/update.dart';
 import 'package:reveric/shared/theme/theme.dart';
 import 'package:reveric/shared/widgets/update/reminder.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:reveric/shared/localization/app_localization.dart';
 
 class _Source implements UpdateSource {
   _Source([this.pending]);
@@ -34,22 +39,28 @@ class _Source implements UpdateSource {
       );
 }
 
+late AppDatabase _database;
+
 Widget _wrap({
   required VoidCallback onView,
   bool mobile = false,
   _Source? source,
+  Locale locale = const Locale('en'),
 }) {
   return ProviderScope(
-    overrides: [updateSourceProvider.overrideWithValue(source ?? _Source())],
+    overrides: [
+      updateSourceProvider.overrideWithValue(source ?? _Source()),
+      appDatabaseProvider.overrideWithValue(_database),
+    ],
     child: EasyLocalization(
-      supportedLocales: const [Locale('en')],
+      supportedLocales: const [Locale('en'), Locale('zh', 'CN')],
       path: 'assets/translations',
       assetLoader: const MergingAssetLoader(),
       fallbackLocale: const Locale('en'),
-      startLocale: const Locale('en'),
+      startLocale: locale,
       child: Builder(
         builder: (context) => MaterialApp(
-          localizationsDelegates: context.localizationDelegates,
+          localizationsDelegates: context.revericLocalizationDelegates,
           supportedLocales: context.supportedLocales,
           locale: context.locale,
           theme: RevericThemeData.reveric.toThemeData(),
@@ -76,10 +87,12 @@ void main() {
     await EasyLocalization.ensureInitialized();
   });
   setUp(() {
+    _database = AppDatabase.forTest(NativeDatabase.memory());
     // AssetBundle 缓存的 Future 不跨 testWidgets 的 FakeAsync zone 复用。
     rootBundle.clear();
     SharedPreferences.setMockInitialValues({});
   });
+  tearDown(() => _database.close());
 
   testWidgets(
     'preview works without a new release, repeats and does not mark history',
@@ -107,8 +120,12 @@ void main() {
         container.read(latestReleaseProvider).value,
         isA<UpdateUpToDate>(),
       );
-      final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getStringList(LatestRelease.notifiedVersionsKey), isNull);
+      expect(
+        await _database.appStateDao.getAllByPrefix(
+          LatestRelease.notifiedVersionPrefix,
+        ),
+        isEmpty,
+      );
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
     },
@@ -184,4 +201,50 @@ void main() {
       await tester.pumpAndSettle();
     },
   );
+
+  for (final mobile in [false, true]) {
+    testWidgets(
+      'reminder shows localized curated summary when changelog exists (mobile=$mobile)',
+      (tester) async {
+        tester.view.physicalSize = Size(mobile ? 390 : 1000, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final source = _Source(
+          Future.value(
+            const UpdateAvailable(
+              UpdateInfo(
+                version: '9.4.0',
+                downloadUrl: 'https://example.com/update.zip',
+                changelog: ReleaseChangelog(
+                  summary: LocalizedChangelogText(
+                    zh: '新增精选更新摘要提示',
+                    en: 'Curated release summary',
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.pumpWidget(
+          _wrap(
+            onView: () {},
+            mobile: mobile,
+            source: source,
+            locale: const Locale('zh', 'CN'),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('新版本 v9.4.0 已发布'), findsOneWidget);
+        expect(find.text('新增精选更新摘要提示'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+      },
+    );
+  }
 }

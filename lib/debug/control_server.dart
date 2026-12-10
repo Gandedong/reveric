@@ -1,12 +1,12 @@
-// 职责: 调试用本地控制端点 —— 让外部脚本 / DSH 插件在应用内执行批量任务。
-//       仅 debug 构建启动；只监听 loopback，带一次性 token。
+// 职责: 调试用本地控制端点 —— 让外部脚本与 DSH 插件在应用内执行批量任务与验收检查。
 // 关联文件:
 //   lib/main.dart
 //   lib/shared/providers/ai_providers.dart
 //   lib/shared/providers/novel_providers.dart
-//   lib/shared/models/cover_style.dart
+//   lib/shared/services/ai/headless_session_turn.dart
 //   lib/shared/services/ai/image.dart
 // 遵循的 Rules:
+//   .agents/rules/code-style.md
 //   .agents/rules/error-handling.md
 //   .agents/rules/service-naming.md
 import 'dart:async';
@@ -15,36 +15,40 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:drift/drift.dart'
+    show BooleanExpressionOperators, Value, Variable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart' show MaterialPageRoute;
 import 'package:path/path.dart' as p;
 
-import 'package:drift/drift.dart' show Value, Variable;
-
+import '../desktop/pages/workspace_editor_page.dart';
 import '../shared/database/app_database.dart';
 import '../shared/database/novel_content_database.dart'
     show CharacterProfile, ItemsCompanion, NovelContentDatabase;
 import '../shared/logger/app_logger.dart';
 import '../shared/models/ai_chat_models.dart';
-import '../shared/models/screenplay_element.dart';
 import '../shared/models/asset_purpose.dart';
-import '../shared/models/subject_photo.dart';
 import '../shared/models/narration.dart';
+import '../shared/models/screenplay_element.dart';
+import '../shared/models/subject_photo.dart';
 import '../shared/providers/ai_providers.dart';
-import '../shared/providers/production_audio.dart';
-import '../shared/providers/video_tasks.dart';
-import '../shared/providers/storyboard.dart';
-import '../shared/providers/production_media.dart';
 import '../shared/providers/novel_providers.dart';
+import '../shared/providers/production_audio.dart';
+import '../shared/providers/production_media.dart';
 import '../shared/providers/screenplay_providers.dart';
+import '../shared/providers/storyboard.dart';
+import '../shared/providers/video_tasks.dart';
 import '../shared/services/ai/headless_session_turn.dart';
 import '../shared/services/ai/image.dart';
 import '../shared/services/novel_content.dart';
 import '../shared/services/production/canvas_service.dart';
+import '../shared/services/production/ffmpeg_runner.dart'
+    show MediaCancellation;
 import '../shared/services/production/generate_orchestrator.dart';
-import '../shared/services/production/ffmpeg_runner.dart';
 import '../shared/services/screenplay/narration_service.dart';
 import '../shared/services/screenplay_metrics.dart';
 import '../shared/services/storyboard/service.dart';
+import '../shared/services/system_tray_service.dart';
 import '../shared/utils/storage_paths.dart';
 
 final _log = AppLogger.forModule('DebugControl');
@@ -52,6 +56,7 @@ final _log = AppLogger.forModule('DebugControl');
 /// 端点描述文件：外部工具从这里读取端口与 token。
 const _descriptorDirectory = 'debug';
 const _descriptorFile = 'control.json';
+const _previousDescriptorFile = 'control.prev.json';
 
 /// 批量生图的数量上限：每次请求最多生成这么多张，避免一次调用烧掉大量额度。
 const _maxBatchSize = 20;
@@ -71,18 +76,23 @@ class DebugControlServer {
   HttpServer? _server;
   String _token = '';
   final String _startedAt = DateTime.now().toUtc().toIso8601String();
-  final Map<String, Map<String, dynamic>> _jobs = <String, Map<String, dynamic>>{};
+  final Map<String, Map<String, dynamic>> _jobs =
+      <String, Map<String, dynamic>>{};
   int _jobSequence = 0;
 
   /// 异步 agent 回合期间持有的会话订阅，避免 autoDispose 提前回收。
   final Map<String, ProviderSubscription<AiChatSessionState>> _agentKeepAlive =
       <String, ProviderSubscription<AiChatSessionState>>{};
 
+  final _asyncSeedIds = <String, String>{};
+
   bool get isRunning => _server != null;
   int get port => _server?.port ?? 0;
 
   Future<void> _start() async {
-    if (_server != null) return;
+    if (_server != null) {
+      return;
+    }
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.autoCompress = true;
     _token = _randomToken();
@@ -104,33 +114,122 @@ class DebugControlServer {
     if (await file.exists()) {
       await file.delete();
     }
+    await _cleanupSharedDshDescriptor();
   }
 
-  /// 描述文件里带齐端口、token 与 pid；插件据此访问，无需用户手工传参。
+  /// 描述文件里带齐端口、token、pid 与实际存储根；插件据此访问并核对隔离目录。
   Future<Map<String, Object?>> descriptor() async => {
-        'version': 1,
-        'port': port,
-        'token': _token,
-        'pid': pid,
-        'startedAt': _startedAt,
-      };
+    'version': 1,
+    'port': port,
+    'token': _token,
+    'pid': pid,
+    'startedAt': _startedAt,
+    'supportRoot': RevericPaths.supportRoot,
+    'fileWorkspaceRoot': RevericPaths.fileWorkspaceRoot,
+  };
 
   Future<File> _writeDescriptor() async {
+    final payload = const JsonEncoder.withIndent(
+      '  ',
+    ).convert(await descriptor());
     final file = _descriptorPath();
     await file.parent.create(recursive: true);
-    await file.writeAsString(
-      const JsonEncoder.withIndent('  ').convert(await descriptor()),
-    );
+    await file.writeAsString(payload);
+    await _writeSharedDshDescriptor(payload);
     return file;
   }
 
   File _descriptorPath() => File(
+    p.join(RevericPaths.supportRoot, _descriptorDirectory, _descriptorFile),
+  );
+
+  /// DSH 插件默认读取 %APPDATA%\ai.reveric.debug\Reveric\debug\control.json；
+  /// 当调试构建使用独立数据目录时，同步更新该发现文件，绝不触碰原目录下的任何数据库或媒体。
+  File? _sharedDshDescriptorPath() {
+    if (Platform.isWindows) {
+      final appData = Platform.environment['APPDATA'];
+      if (appData == null || appData.isEmpty) {
+        return null;
+      }
+      return File(
         p.join(
-          RevericPaths.supportRoot,
+          appData,
+          'ai.reveric.debug',
+          'Reveric',
           _descriptorDirectory,
           _descriptorFile,
         ),
       );
+    }
+    if (Platform.isMacOS) {
+      final home = Platform.environment['HOME'];
+      if (home == null || home.isEmpty) {
+        return null;
+      }
+      return File(
+        p.join(
+          home,
+          'Library',
+          'Application Support',
+          'ai.reveric.debug',
+          'Reveric',
+          _descriptorDirectory,
+          _descriptorFile,
+        ),
+      );
+    }
+    return null;
+  }
+
+  Future<void> _writeSharedDshDescriptor(String payload) async {
+    final shared = _sharedDshDescriptorPath();
+    if (shared == null || p.equals(shared.path, _descriptorPath().path)) {
+      return;
+    }
+    try {
+      await shared.parent.create(recursive: true);
+      if (await shared.exists()) {
+        final existingText = await shared.readAsString();
+        final existingJson = jsonDecode(existingText);
+        if (existingJson is Map<String, dynamic> &&
+            existingJson['pid'] != pid) {
+          final prev = File(
+            p.join(shared.parent.path, _previousDescriptorFile),
+          );
+          await prev.writeAsString(existingText);
+        }
+      }
+      await shared.writeAsString(payload);
+    } catch (error, stackTrace) {
+      _log.warning(
+        'failed to sync shared DSH descriptor: $error\n$stackTrace',
+      );
+    }
+  }
+
+  Future<void> _cleanupSharedDshDescriptor() async {
+    final shared = _sharedDshDescriptorPath();
+    if (shared == null ||
+        p.equals(shared.path, _descriptorPath().path) ||
+        !await shared.exists()) {
+      return;
+    }
+    try {
+      final decoded = jsonDecode(await shared.readAsString());
+      if (decoded is! Map<String, dynamic> || decoded['pid'] != pid) {
+        return;
+      }
+      final prev = File(p.join(shared.parent.path, _previousDescriptorFile));
+      if (await prev.exists()) {
+        await shared.writeAsString(await prev.readAsString());
+        await prev.delete();
+      } else {
+        await shared.delete();
+      }
+    } catch (error) {
+      _log.warning('failed to cleanup shared DSH descriptor: $error');
+    }
+  }
 
   String _randomToken() {
     final random = Random.secure();
@@ -154,8 +253,22 @@ class DebugControlServer {
         case '/status':
           await _writeJson(response, HttpStatus.ok, await _status());
           return;
+        case '/media/check':
+          await _writeJson(
+            response,
+            HttpStatus.ok,
+            await _checkMedia(request),
+          );
+          return;
+        case '/ui/open-work':
+          await _writeJson(response, HttpStatus.ok, await _openWorkInUi(body));
+          return;
         case '/characters':
-          await _writeJson(response, HttpStatus.ok, await _characters(request));
+          await _writeJson(
+            response,
+            HttpStatus.ok,
+            await _characters(request),
+          );
           return;
         case '/avatar':
           await _writeJson(response, HttpStatus.ok, await _avatar(body));
@@ -176,7 +289,11 @@ class DebugControlServer {
           await _writeJson(response, HttpStatus.ok, await _importAudio(body));
           return;
         case '/production/generate-video':
-          await _writeJson(response, HttpStatus.ok, await _generateVideo(body));
+          await _writeJson(
+            response,
+            HttpStatus.ok,
+            await _generateVideo(body),
+          );
           return;
         case '/production/shots':
           await _writeJson(response, HttpStatus.ok, await _createShots(body));
@@ -185,7 +302,11 @@ class DebugControlServer {
           await _writeJson(response, HttpStatus.ok, await _clipImage(body));
           return;
         case '/screenplay/check':
-          await _writeJson(response, HttpStatus.ok, await _checkScreenplay(body));
+          await _writeJson(
+            response,
+            HttpStatus.ok,
+            await _checkScreenplay(body),
+          );
           return;
         case '/screenplay/replace-text':
           await _writeJson(
@@ -206,7 +327,9 @@ class DebugControlServer {
           }
           return;
         case '/jobs':
-          await _writeJson(response, HttpStatus.ok, {'jobs': _jobs.values.toList()});
+          await _writeJson(response, HttpStatus.ok, {
+            'jobs': _jobs.values.toList(),
+          });
           return;
         default:
           if (path.startsWith('/jobs/')) {
@@ -225,12 +348,16 @@ class DebugControlServer {
           });
       }
     } on _ControlError catch (error) {
-      await _writeJson(response, HttpStatus.badRequest, {
+      await _writeJson(response, error.status, {
         'error': error.code,
         'message': error.message,
       });
     } catch (error, stackTrace) {
-      _log.error('request failed ${request.uri}', error: error, stackTrace: stackTrace);
+      _log.error(
+        'request failed ${request.uri}',
+        error: error,
+        stackTrace: stackTrace,
+      );
       await _writeJson(response, HttpStatus.internalServerError, {
         'error': 'internal_error',
         'message': '$error',
@@ -244,9 +371,13 @@ class DebugControlServer {
   }
 
   Future<Map<String, dynamic>> _readJsonBody(HttpRequest request) async {
-    if (request.method == 'GET') return const {};
+    if (request.method == 'GET') {
+      return const {};
+    }
     final content = await utf8.decoder.bind(request).join();
-    if (content.trim().isEmpty) return const {};
+    if (content.trim().isEmpty) {
+      return const {};
+    }
     final decoded = jsonDecode(content);
     if (decoded is! Map<String, dynamic>) {
       throw const FormatException('Request body must be a JSON object');
@@ -270,9 +401,15 @@ class DebugControlServer {
   Future<Map<String, dynamic>> _status() async {
     final database = _container.read(appDatabaseProvider);
     final rows = await database.select(database.novels).get();
-    final imageModelConfigured = _container.read(isImageGenerationConfiguredProvider);
+    final imageModelConfigured = _container.read(
+      isImageGenerationConfiguredProvider,
+    );
     return {
       'version': 1,
+      'pid': pid,
+      'supportRoot': RevericPaths.supportRoot,
+      'fileWorkspaceRoot': RevericPaths.fileWorkspaceRoot,
+      'appDatabaseSchemaVersion': database.schemaVersion,
       'workCount': rows.length,
       'imageModelConfigured': imageModelConfigured,
       'works': [
@@ -283,6 +420,9 @@ class DebugControlServer {
             'contentKind': row.contentKind,
             'wordCount': row.wordCount,
             'databasePath': row.contentDatabasePath,
+            'resolvedDatabasePath': row.contentDatabasePath == null
+                ? null
+                : RevericPaths.resolveDatabasePath(row.contentDatabasePath!),
             'updatedAt': row.updatedAt.toIso8601String(),
           },
       ],
@@ -291,10 +431,108 @@ class DebugControlServer {
     };
   }
 
+  /// 只读核验作品已有媒体：确认路径全部解析在当前隔离工作区内且字节可读。
+  Future<Map<String, dynamic>> _checkMedia(HttpRequest request) async {
+    final workId = request.uri.queryParameters['workId'] ?? '';
+    final work = await _requireWork(workId);
+    final database = _container.read(appDatabaseProvider);
+    final rows = await (database.select(
+      database.assets,
+    )..where((t) => t.novelId.equals(workId) & t.deletedAt.equals(notDeletedSentinel))).get();
+    var readable = 0;
+    var missing = 0;
+    var outsideWorkspace = 0;
+    final sampleResolved = <String>[];
+    final missingIds = <String>[];
+    final workspaceRoot = p.normalize(RevericPaths.fileWorkspaceRoot);
+    for (final row in rows) {
+      final stored = row.path;
+      if (stored == null || stored.isEmpty) {
+        continue;
+      }
+      final resolved = RevericPaths.resolveStored(stored);
+      if (resolved == null) {
+        missing += 1;
+        if (missingIds.length < 10) {
+          missingIds.add(row.id);
+        }
+        continue;
+      }
+      if (!p.isWithin(workspaceRoot, p.normalize(resolved))) {
+        outsideWorkspace += 1;
+      }
+      final raf = await File(resolved).open();
+      try {
+        final header = await raf.read(16);
+        if (header.isNotEmpty) {
+          readable += 1;
+          if (sampleResolved.length < 5) {
+            sampleResolved.add(resolved);
+          }
+        } else {
+          missing += 1;
+          if (missingIds.length < 10) {
+            missingIds.add(row.id);
+          }
+        }
+      } finally {
+        await raf.close();
+      }
+    }
+    return {
+      'workId': work.id,
+      'title': work.title,
+      'fileWorkspaceRoot': workspaceRoot,
+      'totalActiveAssets': rows.length,
+      'readable': readable,
+      'missing': missing,
+      'outsideWorkspace': outsideWorkspace,
+      'sampleResolvedPaths': sampleResolved,
+      'missingAssetIds': missingIds,
+    };
+  }
+
+  /// 在桌面界面打开指定作品，供确认路径隔离后触发界面加载验收。
+  Future<Map<String, dynamic>> _openWorkInUi(Map<String, dynamic> body) async {
+    final workId = _stringOption(body, 'workId');
+    final work = await _requireWork(workId);
+    final navigator = SystemTrayService().navigatorKey.currentState;
+    if (navigator == null || !navigator.mounted) {
+      throw const _ControlError(
+        'navigator_unavailable',
+        'Navigator state is not mounted yet',
+        HttpStatus.serviceUnavailable,
+      );
+    }
+    unawaited(
+      navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => WorkspaceEditorPage(novelId: work.id),
+        ),
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    final contentDb = _container.read(
+      novelContentDatabaseProvider(work.databasePath),
+    );
+    final versionRow = await contentDb
+        .customSelect('PRAGMA user_version')
+        .getSingle();
+    return {
+      'opened': true,
+      'workId': work.id,
+      'title': work.title,
+      'resolvedDatabasePath': contentDb.filePath,
+      'contentSchemaVersion': versionRow.data.values.first,
+    };
+  }
+
   Future<Map<String, dynamic>> _characters(HttpRequest request) async {
     final workId = request.uri.queryParameters['workId'] ?? '';
     final work = await _requireWork(workId);
-    final characters = await (_contentService(work.databasePath)).getCharacterProfiles();
+    final characters = await (_contentService(
+      work.databasePath,
+    )).getCharacterProfiles();
     return {
       'workId': work.id,
       'title': work.title,
@@ -321,19 +559,30 @@ class DebugControlServer {
     final service = _contentService(work.databasePath);
     final character = await service.getCharacterProfileById(characterId);
     if (character == null) {
-      throw _ControlError('character_not_found', 'No character $characterId in $workId');
+      throw _ControlError(
+        'character_not_found',
+        'No character $characterId in $workId',
+      );
     }
     final style = _resolveStyle(body);
     final prompt = _stringOption(body, 'prompt', fallback: '').trim().isEmpty
         ? _buildAvatarPrompt(character, style)
         : _stringOption(body, 'prompt');
     if (dryRun) {
-      return {'dryRun': true, 'workId': workId, 'characterId': characterId, 'prompt': prompt};
+      return {
+        'dryRun': true,
+        'workId': workId,
+        'characterId': characterId,
+        'prompt': prompt,
+      };
     }
     final result = await _generateImage(workId, prompt);
     final assetId = result.assetId;
     if (assetId == null || assetId.isEmpty) {
-      throw _ControlError('asset_missing', 'Image generation returned no registered asset');
+      throw const _ControlError(
+        'asset_missing',
+        'Image generation returned no registered asset',
+      );
     }
     if (body['apply'] != false) {
       await service.updateCharacterAvatarAndPhotos(
@@ -355,23 +604,37 @@ class DebugControlServer {
     final workId = _stringOption(body, 'workId');
     final dryRun = body['dryRun'] == true;
     final apply = body['apply'] != false;
-    final limit = _intOption(body, 'limit', fallback: _maxBatchSize, min: 1, max: _maxBatchSize);
+    final limit = _intOption(
+      body,
+      'limit',
+      fallback: _maxBatchSize,
+      min: 1,
+      max: _maxBatchSize,
+    );
     final work = await _requireWork(workId);
     final service = _contentService(work.databasePath);
     final style = _resolveStyle(body);
 
-    final requested = (body['characterIds'] as List?)?.whereType<String>().toList() ??
+    final requested =
+        (body['characterIds'] as List?)?.whereType<String>().toList() ??
         (body['names'] as List?)?.whereType<String>().toList() ??
         const <String>[];
     final profiles = await service.getCharacterProfiles();
     final selected = <CharacterProfile>[];
     if (requested.isEmpty) {
-      selected.addAll(profiles.where((c) => (c.avatarAssetId ?? '').isEmpty));
+      selected.addAll(
+        profiles.where((c) => (c.avatarAssetId ?? '').isEmpty),
+      );
     } else {
       for (final key in requested) {
-        final match = profiles.where((c) => c.id == key || c.name == key).toList();
+        final match = profiles
+            .where((c) => c.id == key || c.name == key)
+            .toList();
         if (match.isEmpty) {
-          throw _ControlError('character_not_found', 'No character named $key in $workId');
+          throw _ControlError(
+            'character_not_found',
+            'No character named $key in $workId',
+          );
         }
         selected.add(match.first);
       }
@@ -383,7 +646,8 @@ class DebugControlServer {
       );
     }
 
-    final jobId = 'job_${++_jobSequence}_${DateTime.now().millisecondsSinceEpoch}';
+    final jobId =
+        'job_${++_jobSequence}_${DateTime.now().millisecondsSinceEpoch}';
     final job = <String, dynamic>{
       'id': jobId,
       'workId': workId,
@@ -410,7 +674,10 @@ class DebugControlServer {
         final result = await _generateImage(workId, prompt);
         final assetId = result.assetId;
         if (assetId == null || assetId.isEmpty) {
-          throw _ControlError('asset_missing', 'No registered asset for ${character.name}');
+          throw _ControlError(
+            'asset_missing',
+            'No registered asset for ${character.name}',
+          );
         }
         if (apply) {
           await service.updateCharacterAvatarAndPhotos(
@@ -467,13 +734,55 @@ class DebugControlServer {
       'title',
       fallback: '调试端点 · ${work.title}',
     );
-    final started = await startHeadlessRun(
-      _container,
-      novelId: workId,
-      seed: mode == 'write' ? message : '$_readOnlySeedPrefix$message',
-      title: title,
-      metadata: const {'source': 'debug_control_endpoint'},
-    );
+    final requestedId = _stringOption(body, 'sessionId').trim();
+    final seed = mode == 'write' ? message : '$_readOnlySeedPrefix$message';
+    if (requestedId.isNotEmpty) {
+      final db = _container.read(appDatabaseProvider);
+      final session = await (db.select(
+        db.aiChatSessions,
+      )..where((row) => row.id.equals(requestedId))).getSingleOrNull();
+      if (session == null) {
+        throw _ControlError(
+          'session_not_found',
+          'No session $requestedId',
+          HttpStatus.notFound,
+        );
+      }
+      if (session.novelId != workId) {
+        throw _ControlError(
+          'session_work_mismatch',
+          'Session does not belong to $workId',
+        );
+      }
+      if (session.deletedAt != notDeletedSentinel) {
+        throw _ControlError(
+          'session_deleted',
+          'Session $requestedId was deleted',
+          HttpStatus.gone,
+        );
+      }
+    }
+    final started = requestedId.isEmpty
+        ? await startHeadlessRun(
+            _container,
+            novelId: workId,
+            seed: seed,
+            title: title,
+            metadata: const {'source': 'debug_control_endpoint'},
+          )
+        : await startHeadlessSessionContinuation(
+            _container,
+            novelId: workId,
+            sessionId: requestedId,
+            seed: seed,
+          );
+    if (started.outcome == HeadlessRunOutcome.alreadyRunning) {
+      throw _ControlError(
+        'session_busy',
+        'Session $requestedId is running',
+        HttpStatus.conflict,
+      );
+    }
     final sessionId = started.sessionId;
     if (sessionId == null || started.outcome != HeadlessRunOutcome.started) {
       return {
@@ -486,6 +795,9 @@ class DebugControlServer {
     // 异步模式：立即返回 sessionId，调用方用 GET /agent/turn?sessionId= 轮询。
     // 长回合（读剧本、改分镜）动辄数分钟，同步等待容易被调用方读超时掐断。
     if (_boolOption(body, 'async', fallback: false)) {
+      if (started.seedMessageId case final id?) {
+        _asyncSeedIds[sessionId] = id;
+      }
       _agentKeepAlive.putIfAbsent(
         sessionId,
         () => _container.listen(aiChatSessionProvider(sessionId), (_, _) {}),
@@ -502,25 +814,23 @@ class DebugControlServer {
     }
 
     // 会话 provider 是 autoDispose：先持订阅，保证轮询与取结果期间不被回收。
-    final keepAlive = _container.listen(aiChatSessionProvider(sessionId), (_, _) {});
+    final keepAlive = _container.listen(
+      aiChatSessionProvider(sessionId),
+      (_, _) {},
+    );
     try {
       final deadline = DateTime.now().add(Duration(seconds: timeoutSeconds));
       while (DateTime.now().isBefore(deadline)) {
         final runtime = _container.read(aiChatRuntimeProvider(sessionId));
-        if (!runtime.isRequestInFlight) break;
+        if (!runtime.isRequestInFlight) {
+          break;
+        }
         await Future<void>.delayed(const Duration(milliseconds: 800));
       }
       final timedOut = DateTime.now().isAfter(deadline);
       final session = _container.read(aiChatSessionProvider(sessionId));
       final messages = session.messages;
-      String? reply;
-      for (final message in messages.reversed) {
-        if (message.role == AiMessageRole.assistant &&
-            message.content.trim().isNotEmpty) {
-          reply = message.content;
-          break;
-        }
-      }
+      final reply = _turnReply(messages, started.seedMessageId);
       return {
         'dispatched': true,
         'mode': mode,
@@ -533,6 +843,22 @@ class DebugControlServer {
     } finally {
       keepAlive.close();
     }
+  }
+
+  String? _turnReply(List<AiMessage> messages, String? seedId) {
+    final start = seedId == null
+        ? -1
+        : messages.indexWhere((m) => m.id == seedId);
+    if (seedId != null && start < 0) {
+      return null;
+    }
+    for (var i = messages.length - 1; i > start; i--) {
+      final m = messages[i];
+      if (m.role == AiMessageRole.assistant && m.content.trim().isNotEmpty) {
+        return m.content;
+      }
+    }
+    return null;
   }
 
   /// 查询异步 agent 回合的状态与结果；回合结束后释放 keep-alive 订阅。
@@ -551,16 +877,10 @@ class DebugControlServer {
       final runtime = _container.read(aiChatRuntimeProvider(sessionId));
       final session = _container.read(aiChatSessionProvider(sessionId));
       final messages = session.messages;
-      String? reply;
-      for (final message in messages.reversed) {
-        if (message.role == AiMessageRole.assistant &&
-            message.content.trim().isNotEmpty) {
-          reply = message.content;
-          break;
-        }
-      }
+      final reply = _turnReply(messages, _asyncSeedIds[sessionId]);
       final running = runtime.isRequestInFlight;
       if (!running) {
+        _asyncSeedIds.remove(sessionId);
         _agentKeepAlive.remove(sessionId)?.close();
       }
       return {
@@ -578,7 +898,9 @@ class DebugControlServer {
   static const _backupDirectoryName = 'backups';
 
   /// 只读体检：场次结构、元素顺序、统计一致性、出场名单覆盖。
-  Future<Map<String, dynamic>> _checkScreenplay(Map<String, dynamic> body) async {
+  Future<Map<String, dynamic>> _checkScreenplay(
+    Map<String, dynamic> body,
+  ) async {
     final workId = _stringOption(body, 'workId');
     final work = await _requireWork(workId);
     final database = _container.read(
@@ -592,15 +914,19 @@ class DebugControlServer {
       final episodeId = episode['id'] as String;
       final number = episode['episode_number'] as int;
       final scenes = await database.screenplayDao.getSceneRows(episodeId);
-      final elements = await database.screenplayDao.getDocumentElements(episodeId);
+      final elements = await database.screenplayDao.getDocumentElements(
+        episodeId,
+      );
 
       // 同一集内 sort_order 重复：元素表用 (episode_id, sort_order) 唯一索引。
-      final duplicates = await database.customSelect(
-        'SELECT sort_order, COUNT(*) AS c FROM screenplay_scene_elements '
-        'WHERE episode_id = ? AND deleted_at = 0 '
-        'GROUP BY sort_order HAVING c > 1',
-        variables: [Variable.withString(episodeId)],
-      ).get();
+      final duplicates = await database
+          .customSelect(
+            'SELECT sort_order, COUNT(*) AS c FROM screenplay_scene_elements '
+            'WHERE episode_id = ? AND deleted_at = 0 '
+            'GROUP BY sort_order HAVING c > 1',
+            variables: [Variable.withString(episodeId)],
+          )
+          .get();
       for (final row in duplicates) {
         issues.add({
           'episode': number,
@@ -613,7 +939,9 @@ class DebugControlServer {
       final byScene = <String, List<ScreenplayElement>>{};
       for (final element in elements) {
         final sceneId = element.sceneId;
-        if (sceneId == null) continue;
+        if (sceneId == null) {
+          continue;
+        }
         byScene.putIfAbsent(sceneId, () => []).add(element);
       }
 
@@ -621,13 +949,20 @@ class DebugControlServer {
       var metricMismatches = 0;
       var castMisses = 0;
       for (final scene in scenes) {
-        final sceneElements = byScene[scene.id] ?? const <ScreenplayElement>[];
-        final body = sceneElements
-            .where((element) => element.type != ScreenplayElementType.scene_heading)
+        final sceneElements =
+            byScene[scene.id] ?? const <ScreenplayElement>[];
+        final sceneBody = sceneElements
+            .where(
+              (element) => element.type != ScreenplayElementType.scene_heading,
+            )
             .toList();
-        if (body.isEmpty) {
+        if (sceneBody.isEmpty) {
           emptyScenes += 1;
-          issues.add({'episode': number, 'kind': 'empty_scene', 'sceneId': scene.id});
+          issues.add({
+            'episode': number,
+            'kind': 'empty_scene',
+            'sceneId': scene.id,
+          });
         }
         final headings = sceneElements.where(
           (element) => element.type == ScreenplayElementType.scene_heading,
@@ -640,7 +975,7 @@ class DebugControlServer {
             'count': headings.length,
           });
         }
-        final metrics = ScreenplayMetrics.calculate(body);
+        final metrics = ScreenplayMetrics.calculate(sceneBody);
         if (metrics.pageEighths != scene.pageEighths ||
             metrics.dialogueLineCount != scene.dialogueLineCount ||
             metrics.wordCount != scene.wordCount) {
@@ -665,7 +1000,7 @@ class DebugControlServer {
         final cast = await database.screenplayDao.getSceneCharacters(scene.id);
         final castIds = cast.map((row) => row.characterId).toSet();
         var active = false;
-        for (final element in body) {
+        for (final element in sceneBody) {
           switch (element.type) {
             case ScreenplayElementType.character:
               active = true;
@@ -689,7 +1024,9 @@ class DebugControlServer {
                   'elementId': element.id,
                 });
               }
-              if (element.type == ScreenplayElementType.dialogue) active = false;
+              if (element.type == ScreenplayElementType.dialogue) {
+                active = false;
+              }
             default:
               active = false;
           }
@@ -732,7 +1069,9 @@ class DebugControlServer {
     final database = _container.read(
       novelContentDatabaseProvider(work.databasePath),
     );
-    final service = _container.read(screenplayServiceProvider(work.databasePath));
+    final service = _container.read(
+      screenplayServiceProvider(work.databasePath),
+    );
     final episodes = await _selectEpisodes(database, body);
 
     final matches = <Map<String, dynamic>>[];
@@ -751,7 +1090,9 @@ class DebugControlServer {
         var changed = false;
         final updated = <ScreenplayElement>[];
         for (final element in sceneElements) {
-          if (element.type == ScreenplayElementType.scene_heading) continue;
+          if (element.type == ScreenplayElementType.scene_heading) {
+            continue;
+          }
           final text = element.text;
           if (text.contains(find)) {
             changed = true;
@@ -793,7 +1134,10 @@ class DebugControlServer {
 
     final backup = await _backupDatabase(database, workId);
     for (final item in pending) {
-      await service.writeElements(sceneId: item.sceneId, elements: item.elements);
+      await service.writeElements(
+        sceneId: item.sceneId,
+        elements: item.elements,
+      );
     }
     result['backup'] = backup;
     result['writtenScenes'] = pending.length;
@@ -822,12 +1166,25 @@ class DebugControlServer {
         .replaceAll(':', '')
         .replaceAll('.', '');
     final directory = Directory(
-      p.join(RevericPaths.supportRoot, _descriptorDirectory, _backupDirectoryName),
+      p.join(
+        RevericPaths.supportRoot,
+        _descriptorDirectory,
+        _backupDirectoryName,
+      ),
     );
     await directory.create(recursive: true);
     final file = p.join(directory.path, '$workId-$stamp.sqlite');
     final escaped = file.replaceAll("'", "''");
-    await database.customStatement("VACUUM INTO '$escaped'");
+    try {
+      await database.customStatement("VACUUM INTO '$escaped'");
+    } catch (error, stackTrace) {
+      _log.error(
+        '[DB] table=novel_content_database operation=VACUUM_INTO id=$workId',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      rethrow;
+    }
     return file;
   }
 
@@ -839,10 +1196,12 @@ class DebugControlServer {
         ?.map((value) => value is int ? value : int.tryParse('$value'))
         .whereType<int>()
         .toList();
-    final rows = await database.customSelect(
-      'SELECT id, episode_number, title FROM screenplay_episodes '
-      'WHERE deleted_at = 0 ORDER BY episode_number',
-    ).get();
+    final rows = await database
+        .customSelect(
+          'SELECT id, episode_number, title FROM screenplay_episodes '
+          'WHERE deleted_at = 0 ORDER BY episode_number',
+        )
+        .get();
     final episodes = [
       for (final row in rows)
         {
@@ -879,24 +1238,36 @@ class DebugControlServer {
     final database = _container.read(
       novelContentDatabaseProvider(work.databasePath),
     );
-    final clip = await database.customSelect(
-      "SELECT c.id, c.title, c.character_id, c.location_id, c.ratio, "
-      "(SELECT id FROM canvas_nodes n WHERE n.ref_id = c.id "
-      " AND n.ref_type = 'production_clip' AND n.deleted_at = 0 LIMIT 1) AS node_id "
-      "FROM production_clips c WHERE c.id = ? AND c.deleted_at = 0",
-      variables: [Variable.withString(clipId)],
-    ).getSingleOrNull();
+    final clip = await database
+        .customSelect(
+          'SELECT c.id, c.title, c.character_id, c.location_id, c.ratio, '
+          '(SELECT id FROM canvas_nodes n WHERE n.ref_id = c.id '
+          " AND n.ref_type = 'production_clip' AND n.deleted_at = 0 LIMIT 1) AS node_id "
+          'FROM production_clips c WHERE c.id = ? AND c.deleted_at = 0',
+          variables: [Variable.withString(clipId)],
+        )
+        .getSingleOrNull();
     if (clip == null) {
       throw _ControlError('clip_not_found', 'No production clip $clipId');
     }
     final nodeId = clip.read<String?>('node_id');
     final characterId = clip.read<String?>('character_id');
     final locationId = clip.read<String?>('location_id');
-    final ratio = _stringOption(body, 'ratio', fallback: clip.read<String?>('ratio') ?? '1:1');
+    final ratio = _stringOption(
+      body,
+      'ratio',
+      fallback: clip.read<String?>('ratio') ?? '1:1',
+    );
     final style = _resolveStyle(body);
 
-    String? referenceAssetId = _stringOption(body, 'referenceAssetId', fallback: '');
-    if (referenceAssetId.isEmpty) referenceAssetId = null;
+    String? referenceAssetId = _stringOption(
+      body,
+      'referenceAssetId',
+      fallback: '',
+    );
+    if (referenceAssetId.isEmpty) {
+      referenceAssetId = null;
+    }
 
     final buffer = StringBuffer();
     final given = _stringOption(body, 'prompt');
@@ -912,7 +1283,9 @@ class DebugControlServer {
       // 传 useReference=true 再强制用头像做参考。
       if (referenceAssetId == null && body['useReference'] == true) {
         final avatar = character.avatarAssetId;
-        if (avatar != null && avatar.isNotEmpty) referenceAssetId = avatar;
+        if (avatar != null && avatar.isNotEmpty) {
+          referenceAssetId = avatar;
+        }
       }
       final appearance = _sentence(character.appearance.split('\n').first);
       final identity = _sentence(character.identity);
@@ -920,20 +1293,26 @@ class DebugControlServer {
         ..write('「${character.name}」角色参考图，与项目中的角色头像为同一人物，')
         ..write('保持脸型、发型、发色与常穿服装一致。')
         ..write(appearance);
-      if (identity.isNotEmpty) buffer.write('身份：$identity');
+      if (identity.isNotEmpty) {
+        buffer.write('身份：$identity');
+      }
       buffer.write('半身到膝上定妆参考照，纯深灰背景，柔和三点布光，画面干净。');
     } else if (locationId != null) {
-      final row = await database.customSelect(
-        'SELECT name, description FROM locations WHERE id = ? AND deleted_at = 0',
-        variables: [Variable.withString(locationId)],
-      ).getSingleOrNull();
+      final row = await database
+          .customSelect(
+            'SELECT name, description FROM locations WHERE id = ? AND deleted_at = 0',
+            variables: [Variable.withString(locationId)],
+          )
+          .getSingleOrNull();
       if (row == null) {
         throw _ControlError('location_not_found', 'No location $locationId');
       }
       final name = row.read<String>('name');
       final description = _sentence(row.read<String?>('description') ?? '');
       buffer.write('「$name」场景空镜参考图：无人物的环境全景，电影级布景与真实材质细节。');
-      if (description.isNotEmpty) buffer.write(description);
+      if (description.isNotEmpty) {
+        buffer.write(description);
+      }
       buffer.write('画面干净，柔和自然光，留出人物站位空间。');
     } else {
       throw _ControlError(
@@ -964,7 +1343,10 @@ class DebugControlServer {
     );
     final assetId = result.assetId;
     if (assetId == null || assetId.isEmpty) {
-      throw const _ControlError('asset_missing', 'Image generation returned no registered asset');
+      throw const _ControlError(
+        'asset_missing',
+        'Image generation returned no registered asset',
+      );
     }
     var adopted = false;
     if (apply && nodeId != null) {
@@ -1024,7 +1406,9 @@ class DebugControlServer {
             ),
           );
     providerId = provider.id;
-    if (modelId.isEmpty) modelId = _audioModelsOf(provider).first;
+    if (modelId.isEmpty) {
+      modelId = _audioModelsOf(provider).first;
+    }
     final service = NarrationService(
       database: database,
       invoke: _container.read(productionAudioInvokeProvider),
@@ -1062,7 +1446,6 @@ class DebugControlServer {
     };
   }
 
-
   List<String> _audioModelsOf(AiProvider row) => row.audioModels;
 
   /// 解析 WAV 头得到毫秒时长；非 WAV 返回 null。
@@ -1087,7 +1470,9 @@ class DebugControlServer {
           offset + 20,
         ).getUint32(0, Endian.little);
       } else if (_asciiEquals(bytes, offset, 'data')) {
-        if (byteRate == 0) return null;
+        if (byteRate == 0) {
+          return null;
+        }
         final available = bytes.length - (offset + 8);
         final dataSize = size < available ? size : available;
         return (dataSize * 1000 / byteRate).round();
@@ -1098,9 +1483,13 @@ class DebugControlServer {
   }
 
   bool _asciiEquals(Uint8List bytes, int offset, String expected) {
-    if (offset + expected.length > bytes.length) return false;
+    if (offset + expected.length > bytes.length) {
+      return false;
+    }
     for (var i = 0; i < expected.length; i++) {
-      if (bytes[offset + i] != expected.codeUnitAt(i)) return false;
+      if (bytes[offset + i] != expected.codeUnitAt(i)) {
+        return false;
+      }
     }
     return true;
   }
@@ -1119,7 +1508,9 @@ class DebugControlServer {
     );
     final created = <Map<String, dynamic>>[];
     for (final raw in shots) {
-      if (raw is! Map) continue;
+      if (raw is! Map) {
+        continue;
+      }
       final shot = Map<String, dynamic>.from(raw);
       final sceneId = _stringOption(shot, 'sceneId');
       if (sceneId.isEmpty) {
@@ -1171,10 +1562,12 @@ class DebugControlServer {
     final database = _container.read(
       novelContentDatabaseProvider(work.databasePath),
     );
-    final existing = await database.customSelect(
-      "SELECT id FROM items WHERE title = ? AND deleted_at = 0 LIMIT 1",
-      variables: [Variable.withString(title)],
-    ).getSingleOrNull();
+    final existing = await database
+        .customSelect(
+          'SELECT id FROM items WHERE title = ? AND deleted_at = 0 LIMIT 1',
+          variables: [Variable.withString(title)],
+        )
+        .getSingleOrNull();
     var itemId = existing?.read<String>('id');
     final fullPrompt = prompt.isEmpty
         ? '「$title」道具参考图：$content。单独静物，简洁深灰背景，柔和侧光，材质细节清晰。${_resolveStyle(body)}'
@@ -1189,19 +1582,31 @@ class DebugControlServer {
     }
     if (itemId == null) {
       itemId = 'itm_${_randomToken().substring(0, 10)}';
-      await database.into(database.items).insert(
-        ItemsCompanion.insert(
-          id: itemId,
-          type: 'item',
-          title: title,
-          content: Value(content),
-        ),
-      );
+      try {
+        await database.into(database.items).insert(
+          ItemsCompanion.insert(
+            id: itemId,
+            type: 'item',
+            title: title,
+            content: Value(content),
+          ),
+        );
+      } catch (error, stackTrace) {
+        _log.error(
+          '[DB] table=items operation=INSERT id=$itemId',
+          error: error,
+          stackTrace: stackTrace,
+        );
+        rethrow;
+      }
     }
     final result = await _generateImage(workId, fullPrompt, ratio: '1:1');
     final assetId = result.assetId;
     if (assetId == null || assetId.isEmpty) {
-      throw const _ControlError('asset_missing', 'Image generation returned no registered asset');
+      throw const _ControlError(
+        'asset_missing',
+        'Image generation returned no registered asset',
+      );
     }
     final row = await (database.select(
       database.items,
@@ -1210,9 +1615,20 @@ class DebugControlServer {
       ...row.photos ?? const <SubjectPhoto>[],
       SubjectPhoto(assetId: assetId, name: title),
     ];
-    await (database.update(database.items)
-          ..where((table) => table.id.equals(itemId!)))
-        .write(ItemsCompanion(photos: Value(photos)));
+    try {
+      await (database.update(
+        database.items,
+      )..where((table) => table.id.equals(itemId!))).write(
+        ItemsCompanion(photos: Value(photos)),
+      );
+    } catch (error, stackTrace) {
+      _log.error(
+        '[DB] table=items operation=UPDATE id=$itemId',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      rethrow;
+    }
     return {
       'itemId': itemId,
       'title': title,
@@ -1244,7 +1660,9 @@ class DebugControlServer {
     );
     final created = <Map<String, dynamic>>[];
     for (final raw in items) {
-      if (raw is! Map) continue;
+      if (raw is! Map) {
+        continue;
+      }
       final entry = Map<String, dynamic>.from(raw);
       final path = _stringOption(entry, 'path');
       final name = _stringOption(entry, 'name');
@@ -1284,10 +1702,12 @@ class DebugControlServer {
     final database = _container.read(
       novelContentDatabaseProvider(work.databasePath),
     );
-    final item = await database.customSelect(
-      'SELECT id, title, photos FROM items WHERE id = ? AND deleted_at = 0',
-      variables: [Variable.withString(itemId)],
-    ).getSingleOrNull();
+    final item = await database
+        .customSelect(
+          'SELECT id, title, photos FROM items WHERE id = ? AND deleted_at = 0',
+          variables: [Variable.withString(itemId)],
+        )
+        .getSingleOrNull();
     if (item == null) {
       throw _ControlError('item_not_found', 'No compendium item $itemId');
     }
@@ -1305,10 +1725,7 @@ class DebugControlServer {
       final assetId = (photos.first as Map)['asset_id'] as String?;
       if (assetId != null && assetId.isNotEmpty) {
         final production = ProductionCanvasService(
-          StoryboardService(
-            database,
-            contentKind: work.contentKind,
-          ),
+          StoryboardService(database, contentKind: work.contentKind),
           _container.read(mediaLibraryServiceProvider),
           workId,
         );
@@ -1354,7 +1771,9 @@ class DebugControlServer {
     GenerationTask? task;
     while (DateTime.now().isBefore(deadline)) {
       task = await appDb.generationTaskDao.getById(taskId);
-      if (task != null && task.status.isTerminal) break;
+      if (task != null && task.status.isTerminal) {
+        break;
+      }
       await Future<void>.delayed(const Duration(seconds: 3));
     }
     task ??= await appDb.generationTaskDao.getById(taskId);
@@ -1374,7 +1793,9 @@ class DebugControlServer {
         appDb.assets,
       )..where((t) => t.id.equals(done.resultAssetId!))).getSingleOrNull();
       if (asset?.path != null) {
-        path = _container.read(mediaLibraryServiceProvider).resolvePath(asset!.path!);
+        path = _container
+            .read(mediaLibraryServiceProvider)
+            .resolvePath(asset!.path!);
       }
     }
     return {
@@ -1392,7 +1813,6 @@ class DebugControlServer {
   // ---------------------------------------------------------------- 内部工具
 
   /// 3D 半写实 CG 的完整风格文本；与 `cover_style.dart` 里的预设保持一致。
-  /// 这里内联一份，保证本文件可以单独拷进任意 0.10.x 检出即编译通过。
   static const _cg3dStylePrompt =
       '3D 半写实 CG 三维动画风格，非真人实拍。影视级三维渲染：皮肤有克制的次表面散射与统一色调，'
       '头发分束建模、边缘干净，布料与金属有真实高光但整体收得住；柔和三点布光，浅景深，明暗层次干净；'
@@ -1401,7 +1821,9 @@ class DebugControlServer {
 
   String _resolveStyle(Map<String, dynamic> body) {
     final style = _stringOption(body, 'style', fallback: 'cg3d').trim();
-    if (style.isEmpty) return _cg3dStylePrompt;
+    if (style.isEmpty) {
+      return _cg3dStylePrompt;
+    }
     return switch (style) {
       'cg3d' || '3d' => _cg3dStylePrompt,
       'cinematic' => '电影感',
@@ -1431,9 +1853,15 @@ class DebugControlServer {
     final buffer = StringBuffer()
       ..write('$head$gender${character.name}，头肩特写半身头像，')
       ..write('正面略侧四分之三角度看向镜头。');
-    if (appearance.isNotEmpty) buffer.write(appearance);
-    if (identity.isNotEmpty) buffer.write('身份：$identity');
-    if (personality.isNotEmpty) buffer.write('气质：$personality');
+    if (appearance.isNotEmpty) {
+      buffer.write(appearance);
+    }
+    if (identity.isNotEmpty) {
+      buffer.write('身份：$identity');
+    }
+    if (personality.isNotEmpty) {
+      buffer.write('气质：$personality');
+    }
     buffer.write('背景为简洁的冷调纯色墙面，柔和虚化。构图仅头部与肩部，不要全身。');
     buffer.write(style);
     return buffer.toString();
@@ -1442,7 +1870,9 @@ class DebugControlServer {
   /// 收尾成一句：去掉重复的句末标点，非空时补一个「。」。
   String _sentence(String value) {
     final text = value.trim();
-    if (text.isEmpty) return '';
+    if (text.isEmpty) {
+      return '';
+    }
     final stripped = text.replaceFirst(RegExp(r'[。．.]+$'), '');
     return '$stripped。';
   }
@@ -1497,12 +1927,15 @@ class DebugControlServer {
   /// 把作品资产解析成本机绝对路径，供图生图参考使用。
   Future<String> _assetFilePath(String assetId) async {
     final database = _container.read(appDatabaseProvider);
-    final row = await (database.select(database.assets)
-          ..where((table) => table.id.equals(assetId)))
-        .getSingleOrNull();
+    final row = await (database.select(
+      database.assets,
+    )..where((table) => table.id.equals(assetId))).getSingleOrNull();
     final stored = row?.path;
     if (stored == null || stored.isEmpty) {
-      throw _ControlError('asset_file_missing', 'Asset $assetId has no local file');
+      throw _ControlError(
+        'asset_file_missing',
+        'Asset $assetId has no local file',
+      );
     }
     final resolved = RevericPaths.resolveStored(stored);
     if (resolved == null) {
@@ -1513,18 +1946,21 @@ class DebugControlServer {
 
   Future<_WorkRef> _requireWork(String workId) async {
     if (workId.isEmpty) {
-      throw _ControlError('work_required', 'workId is required');
+      throw const _ControlError('work_required', 'workId is required');
     }
     final database = _container.read(appDatabaseProvider);
-    final row = await (database.select(database.novels)
-          ..where((table) => table.id.equals(workId)))
-        .getSingleOrNull();
+    final row = await (database.select(
+      database.novels,
+    )..where((table) => table.id.equals(workId))).getSingleOrNull();
     if (row == null) {
       throw _ControlError('work_not_found', 'No work $workId');
     }
     final databasePath = row.contentDatabasePath;
     if (databasePath == null || databasePath.isEmpty) {
-      throw _ControlError('work_has_no_content', 'Work $workId has no content database');
+      throw _ControlError(
+        'work_has_no_content',
+        'Work $workId has no content database',
+      );
     }
     return _WorkRef(
       id: row.id,
@@ -1555,7 +1991,9 @@ class DebugControlServer {
   }) {
     final value = body[key];
     final parsed = value is int ? value : int.tryParse('$value');
-    if (parsed == null) return fallback;
+    if (parsed == null) {
+      return fallback;
+    }
     return parsed.clamp(min, max);
   }
 
@@ -1585,7 +2023,13 @@ class _WorkRef {
 
 /// 端点业务错误：带稳定 error code，方便外部脚本判断。
 class _ControlError implements Exception {
-  const _ControlError(this.code, this.message);
+  const _ControlError(
+    this.code,
+    this.message, [
+    this.status = HttpStatus.badRequest,
+  ]);
+
+  final int status;
 
   final String code;
   final String message;

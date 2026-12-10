@@ -4,13 +4,20 @@
 //   lib/shared/widgets/settings/provider_overview.dart
 //   lib/shared/widgets/settings/ai_providers_section.dart
 //   lib/shared/widgets/settings/mobile_provider_list.dart
+//   lib/shared/localization/locale_keys.dart
+//   assets/translations/en/provider.json
+//   assets/translations/zh-CN/provider.json
 
 import 'package:flutter/widgets.dart';
 
+import '../../../localization/app_localization.dart';
+import '../../../localization/locale_keys.dart';
 import 'api88.dart';
 import 'apikey.dart';
+import 'compshare.dart';
 import 'infistar.dart';
 import 'metaso.dart';
+import 'noonoo.dart';
 import 'token91.dart';
 
 /// 供应商专属展示；未登记的供应商使用通用的能力摘要与描述。
@@ -26,8 +33,26 @@ class ProviderShowcase {
 
 const providerShowcases = <String, ProviderShowcase>{
   'metaso': metasoShowcase,
+  'compshare': compshareShowcase,
   'api88': api88Showcase,
   'token91': token91Showcase,
   'apikey': apikeyShowcase,
+  'noonoo': noonooShowcase,
   'infistar': infistarShowcase,
 };
+
+/// 供应商列表中的促销标语；未登记时回退到能力摘要。
+const providerListTaglines = <String, String Function(BuildContext context)>{
+  'bach': _bachListTagline,
+  'purefox': _purefoxListTagline,
+  'purefox_media': _purefoxMediaListTagline,
+};
+
+String _bachListTagline(BuildContext context) =>
+    context.t(LocaleKeys.providerBachListTagline);
+
+String _purefoxListTagline(BuildContext context) =>
+    context.t(LocaleKeys.providerPurefoxPromoListTagline);
+
+String _purefoxMediaListTagline(BuildContext context) =>
+    context.t(LocaleKeys.providerPurefoxMediaPromoListTagline);

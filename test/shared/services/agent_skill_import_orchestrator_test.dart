@@ -1,14 +1,16 @@
-// 职责: 验证远程技能下载、分支定位、附件保留、大小限制及取消行为。
+// 职责: 验证远程技能下载、分支定位、大文件解压、附件保留与取消行为。
 // 关联文件:
 //   lib/shared/services/agent_skill_import_orchestrator.dart
 //   lib/shared/services/agent_skill_import_source.dart
 
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:archive/archive.dart';
+import 'package:archive/archive_io.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:reveric/shared/services/agent_skill_import_orchestrator.dart';
 import 'package:reveric/shared/services/agent_skill_import_source.dart';
 import 'package:reveric/shared/services/agent_skill_transfer.dart';
@@ -74,12 +76,22 @@ void main() {
   late Dio client;
   late List<Uri> requests;
   late CancelToken token;
-  setUp(() {
+  late Directory cache;
+  late AgentSkillImportOrchestrator repositoryImport;
+  setUp(() async {
+    cache = await Directory.systemTemp.createTemp('skill_archive_test_');
+    repositoryImport = AgentSkillImportOrchestrator(
+      temporaryDirectory: () async => cache,
+    );
     requests = [];
     token = CancelToken();
     client = Dio();
   });
-  tearDown(() => client.close(force: true));
+  tearDown(() async {
+    client.close(force: true);
+    await repositoryImport.close();
+    await cache.delete(recursive: true);
+  });
 
   void respond(ResponseBody Function(RequestOptions) response) {
     client.httpClientAdapter = _Adapter((options) {
@@ -91,12 +103,26 @@ void main() {
   Future<List<AgentSkillImportCandidate>> scan(
     String url, {
     Set<String> existing = const {},
-  }) => AgentSkillImportOrchestrator().discover(
+    Future<Dio> Function()? openPackageClient,
+  }) => repositoryImport.discover(
     source: AgentSkillImportSource.parse(url),
     existingNames: existing,
     client: client,
     cancelToken: token,
+    openPackageClient: openPackageClient,
   );
+
+  Future<Directory> materialize(AgentSkillImportCandidate candidate) async {
+    final destination = await Directory.systemTemp.createTemp(
+      'skill_repository_',
+    );
+    addTearDown(() => destination.delete(recursive: true));
+    await candidate.materialize!(destination);
+    return destination;
+  }
+
+  Future<String> readPackageFile(Directory package, String path) =>
+      File(p.joinAll([package.path, ...path.split('/')])).readAsString();
 
   test(
     'repository imports nested skills and references, marks conflicts',
@@ -105,6 +131,13 @@ void main() {
         'repo/skills/a/SKILL.md': _skill('a'),
         'repo/skills/a/references/中文.txt': '参考',
         'repo/skills/a/scripts/run.py': 'print(1)',
+        'repo/skills/a/run.sh': 'printf ready',
+        'repo/skills/a/lib/nested/schema.dat': 'schema',
+        'repo/skills/a/references/table.bin': 'binary fixture',
+        'repo/skills/a/lib/.private': 'ignored',
+        'repo/skills/a/scripts/node_modules/ignored.js': 'ignored',
+        'repo/skills/a/scripts/__pycache__/ignored.pyc': 'ignored',
+        'repo/skills/a/assets/__MACOSX/ignored': 'ignored',
         'repo/skills/b/SKILL.md': _skill('b'),
         'repo/.agents/skills/c/SKILL.md': _skill('c'),
         'repo/node_modules/ignored/SKILL.md': _skill('ignored'),
@@ -115,9 +148,32 @@ void main() {
       expect(result.map((c) => c.name), ['c', 'a', 'b']);
       final a = result.singleWhere((c) => c.name == 'a');
       expect(a.nameConflict, isTrue);
-      expect(a.references.single.path, 'references/中文.txt');
-      expect(a.references.single.content, '参考');
       expect(a.hasScripts, isTrue);
+      final package = await materialize(a);
+      expect(await readPackageFile(package, 'references/中文.txt'), '参考');
+      expect(await readPackageFile(package, 'scripts/run.py'), 'print(1)');
+      expect(await readPackageFile(package, 'run.sh'), 'printf ready');
+      expect(await readPackageFile(package, 'lib/nested/schema.dat'), 'schema');
+      expect(
+        await readPackageFile(package, 'references/table.bin'),
+        'binary fixture',
+      );
+      expect(
+        await File(p.join(package.path, 'lib', '.private')).exists(),
+        isFalse,
+      );
+      for (final name in [
+        'scripts/node_modules',
+        'scripts/__pycache__',
+        'assets/__MACOSX',
+      ]) {
+        expect(
+          await Directory(
+            p.joinAll([package.path, ...name.split('/')]),
+          ).exists(),
+          isFalse,
+        );
+      }
       expect(result.singleWhere((c) => c.name == 'b').hasScripts, isFalse);
       expect(a.description, 'useful skill for writing');
       expect(requests.single.path, '/repos/a/b/zipball');
@@ -212,7 +268,13 @@ void main() {
       });
       final result = await scan('https://github.com/a/b/$path');
       expect(result.single.name, 'fight-director');
-      expect(result.single.references.single.content, 'guide');
+      expect(
+        await readPackageFile(
+          await materialize(result.single),
+          'references/guide.md',
+        ),
+        'guide',
+      );
       expect(requests.last.pathSegments.last, _sha);
       expect(requests[requests.length - 2].pathSegments.last, branch);
     });
@@ -286,7 +348,13 @@ void main() {
       final result = await scan('https://gitee.com/a/b', existing: {'gitee'});
       expect(result.single.name, 'gitee');
       expect(result.single.nameConflict, isTrue);
-      expect(result.single.references.single.content, 'guide');
+      expect(
+        requests.where((uri) => uri.path.contains('/git/blobs/')).length,
+        1,
+      );
+      final package = await materialize(result.single);
+      expect(await readPackageFile(package, 'references/guide.md'), 'guide');
+      expect(await readPackageFile(package, 'scripts/run.py'), 'script');
       expect(
         requests
             .singleWhere((uri) => uri.path.contains('/git/trees/'))
@@ -296,7 +364,7 @@ void main() {
       );
       expect(
         requests.where((uri) => uri.path.contains('/git/blobs/')).length,
-        2,
+        3,
       );
     },
   );
@@ -315,25 +383,23 @@ void main() {
               )
             : _giteeResponse(options, {}),
       );
-      await expectLater(
-        scan('https://gitee.com/a/b'),
-        throwsA(isA<AgentSkillImportLimitException>()),
-      );
+      await expectLater(scan('https://gitee.com/a/b'), throwsFormatException);
     },
   );
 
-  test('Gitee oversized reference fails before fetching its content', () async {
+  test('Gitee imports references over the former per-file limit', () async {
+    final reference = 'a' * (64 * 1024 + 1);
     respond(
       (options) => _giteeResponse(options, {
         'SKILL.md': _skill('gitee'),
-        'references/guide.md': 'a' * (64 * 1024 + 1),
+        'references/guide.md': reference,
       }),
     );
-    await expectLater(
-      scan('https://gitee.com/a/b'),
-      throwsA(isA<AgentSkillImportLimitException>()),
+    final package = await materialize(
+      (await scan('https://gitee.com/a/b')).single,
     );
-    expect(requests.where((uri) => uri.path.contains('/git/blobs/')).length, 1);
+    expect(await readPackageFile(package, 'references/guide.md'), reference);
+    expect(requests.where((uri) => uri.path.contains('/git/blobs/')).length, 2);
   });
 
   test('missing default branch fails without trying another branch', () async {
@@ -404,7 +470,13 @@ void main() {
         );
         final result = await scan('https://$host.com/a/b/blob/main/a/SKILL.md');
         expect(result.single.name, 'a');
-        expect(result.single.references.single.content, 'guide');
+        expect(
+          await readPackageFile(
+            await materialize(result.single),
+            'references/guide.md',
+          ),
+          'guide',
+        );
       },
     );
   }
@@ -435,22 +507,82 @@ void main() {
     },
   );
 
-  test('stream without content length is still size limited', () async {
-    respond(
-      (_) => ResponseBody(
-        Stream<Uint8List>.fromIterable([
-          Uint8List(AgentSkillImportOrchestrator.maxDownloadBytes),
-          Uint8List(1),
-        ]),
-        200,
-      ),
-    );
-    await expectLater(
-      scan('a/b'),
-      throwsA(isA<AgentSkillImportLimitException>()),
-    );
-    expect(token.isCancelled, isTrue);
-  });
+  test(
+    'streams a ZIP over the former download and expanded size limits',
+    () async {
+      final fixture = await Directory.systemTemp.createTemp(
+        'large_skill_fixture_',
+      );
+      addTearDown(() => fixture.delete(recursive: true));
+      const storedSize = 33 * 1024 * 1024;
+      const deflatedSize = 96 * 1024 * 1024;
+      final encoder = ZipFileEncoder()
+        ..create(p.join(fixture.path, 'large.zip'));
+      try {
+        encoder.addArchiveFile(
+          ArchiveFile.string('repo/SKILL.md', _skill('a')),
+        );
+        for (final (name, size, compression) in [
+          ('stored.bin', storedSize, CompressionType.none),
+          ('deflated.bin', deflatedSize, CompressionType.deflate),
+        ]) {
+          final source = File(
+            p.join(fixture.path, name),
+          ).openSync(mode: FileMode.write);
+          try {
+            source.truncateSync(size);
+            source.setPositionSync(size - 1);
+            source.writeByteSync(42);
+          } finally {
+            source.closeSync();
+          }
+          final input = InputFileStream(p.join(fixture.path, name));
+          try {
+            encoder.addArchiveFile(
+              ArchiveFile.stream('repo/assets/$name', input)
+                ..compression = compression,
+            );
+          } finally {
+            input.closeSync();
+          }
+        }
+      } finally {
+        encoder.closeSync();
+      }
+
+      final archive = File(p.join(fixture.path, 'large.zip'));
+      expect(await archive.length(), greaterThan(32 * 1024 * 1024));
+      respond(
+        (_) => ResponseBody(archive.openRead().map(Uint8List.fromList), 200),
+      );
+      final candidates = await scan('a/b');
+      final archiveDirectory =
+          (await cache.list().toList()).single as Directory;
+      expect(
+        await File(p.join(archiveDirectory.path, 'repository.zip')).length(),
+        await archive.length(),
+      );
+      client.close(force: true);
+      final destination = await materialize(candidates.single);
+      for (final (name, size) in [
+        ('stored.bin', storedSize),
+        ('deflated.bin', deflatedSize),
+      ]) {
+        final extracted = await File(
+          p.join(destination.path, 'assets', name),
+        ).open();
+        try {
+          expect(await extracted.length(), size);
+          await extracted.setPosition(size - 1);
+          expect(await extracted.readByte(), 42);
+        } finally {
+          await extracted.close();
+        }
+      }
+      await repositoryImport.close();
+      expect(await cache.list().toList(), isEmpty);
+    },
+  );
 
   test(
     'invalid skill fails rather than silently importing incomplete data',
@@ -463,40 +595,31 @@ void main() {
     },
   );
 
-  test('oversized archive is rejected before reading body', () async {
+  test('a failed archive scan cleans up the downloaded file', () async {
     respond(
-      (_) => ResponseBody.fromBytes(
-        [],
-        200,
-        headers: {
-          Headers.contentLengthHeader: [
-            '${AgentSkillImportOrchestrator.maxDownloadBytes + 1}',
-          ],
-        },
-      ),
+      (_) => ResponseBody.fromBytes(_zip({'repo/SKILL.md': 'invalid'}), 200),
     );
-    await expectLater(
-      scan('a/b'),
-      throwsA(isA<AgentSkillImportLimitException>()),
-    );
-    expect(token.isCancelled, isTrue);
+    await expectLater(scan('a/b'), throwsFormatException);
+    expect(await cache.list().toList(), isEmpty);
   });
 
-  test('oversized references fail visibly instead of being dropped', () async {
-    respond(
-      (_) => ResponseBody.fromBytes(
-        _zip({
-          'repo/SKILL.md': _skill('a'),
-          'repo/references/large.md': 'a' * (64 * 1024 + 1),
-        }),
-        200,
-      ),
-    );
-    await expectLater(
-      scan('a/b'),
-      throwsA(isA<AgentSkillImportLimitException>()),
-    );
-  });
+  test(
+    'ZIP extraction keeps references over the former per-file limit',
+    () async {
+      final reference = 'a' * (64 * 1024 + 1);
+      respond(
+        (_) => ResponseBody.fromBytes(
+          _zip({
+            'repo/SKILL.md': _skill('a'),
+            'repo/references/large.md': reference,
+          }),
+          200,
+        ),
+      );
+      final package = await materialize((await scan('a/b')).single);
+      expect(await readPackageFile(package, 'references/large.md'), reference);
+    },
+  );
 
   test('Gitee detects scripts without importing or executing them', () async {
     respond(
@@ -508,8 +631,39 @@ void main() {
     );
     final candidates = await scan('https://gitee.com/a/b/tree/main/skills/a');
     expect(candidates.single.hasScripts, isTrue);
-    expect(candidates.single.references.single.path, 'references/guide.md');
+    expect(requests.where((uri) => uri.path.contains('/git/blobs/')).length, 1);
   });
+
+  test(
+    'Gitee selected packages can be read after the scan client closes',
+    () async {
+      final resources = {
+        'SKILL.md': _skill('gitee'),
+        'lib/nested/fixture.bin': 'abc' * (60 * 1024),
+      };
+      respond((options) => _giteeResponse(options, resources));
+      final openedClients = <Dio>[];
+      final candidates = await scan(
+        'https://gitee.com/a/b',
+        openPackageClient: () async {
+          final reopened = Dio()
+            ..httpClientAdapter = _Adapter(
+              (options) => _giteeResponse(options, resources),
+            );
+          openedClients.add(reopened);
+          return reopened;
+        },
+      );
+      expect(openedClients, isEmpty);
+      client.close(force: true);
+      final package = await materialize(candidates.single);
+      expect(openedClients, hasLength(1));
+      expect(
+        await readPackageFile(package, 'lib/nested/fixture.bin'),
+        resources['lib/nested/fixture.bin'],
+      );
+    },
+  );
 
   test('HTTP failure preserves status for the caller', () async {
     respond((_) => ResponseBody.fromString('not found', 404));

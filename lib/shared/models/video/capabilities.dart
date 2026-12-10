@@ -4,7 +4,11 @@
 //   lib/shared/models/video/request.dart
 //   lib/shared/models/video/task_result.dart
 //   lib/shared/services/ai/video/client.dart
+//   lib/shared/localization/locale_keys.dart
+//   assets/translations/en/production.json
+//   assets/translations/zh-CN/production.json
 
+import '../../localization/locale_keys.dart';
 import 'catalog.dart';
 import '../ai_provider.dart';
 import '../provider_model.dart';
@@ -12,9 +16,20 @@ import 'channels.dart';
 import 'request.dart';
 import 'task_result.dart';
 
+/// 编辑源视频的时长窗口。目录里的参考视频最短 2 秒，编辑另有这条下限。
+const videoEditSourceMinDurationMs = 5000;
+const videoEditSourceMaxDurationMs = 15000;
+
+/// 探测时长经常比标称时长短几十毫秒。刚好 5 秒或 15 秒的成片仍可编辑。
+const videoEditDurationSlackMs = 100;
+
+bool videoEditSourceDurationAllowed(int durationMs) =>
+    durationMs >= videoEditSourceMinDurationMs - videoEditDurationSlackMs &&
+    durationMs <= videoEditSourceMaxDurationMs + videoEditDurationSlackMs;
+
 /// 内置未登记型号保留原有校验；插件必须提供实例声明或冻结能力。
 class VideoCapabilities {
-  const VideoCapabilities(this.providerType)
+  const VideoCapabilities(this.providerType, {this.providerId})
     : _provider = null,
       _snapshot = null,
       _defaults = null;
@@ -23,9 +38,11 @@ class VideoCapabilities {
     VideoModelCapabilities? capabilities,
     this._defaults,
   }) : providerType = provider.type,
+       providerId = provider.id,
        _provider = provider,
        _snapshot = capabilities;
   final String providerType;
+  final String? providerId;
   final AiProvider? _provider;
   final VideoModelCapabilities? _snapshot;
   final VideoRequestDefaults? _defaults;
@@ -40,7 +57,11 @@ class VideoCapabilities {
     if (_provider case final provider?) {
       return resolveVideoModel(provider, id);
     }
-    final channel = lookupVideoChannelModel(providerType, id);
+    final channel = lookupVideoChannelModel(
+      providerType,
+      id,
+      providerId: providerId,
+    );
     return channel == null
         ? null
         : (
@@ -64,6 +85,7 @@ class VideoCapabilities {
       }
       _check(request.prompt.trim().isNotEmpty, 'prompt');
       _check(!roles.contains(VideoInputRole.middle_frame), 'references');
+      _check(!request.mode.usesSourceVideo, 'references');
       return;
     }
     _validateParameters(channel, request, roles);
@@ -84,12 +106,15 @@ class VideoCapabilities {
       );
     }
     _check(channel.resolutions.contains(request.resolution), 'resolution');
-    _check(
-      channel
-          .durationsForResolution(request.resolution)
-          .contains(request.durationSeconds),
-      'duration',
-    );
+    if (request.mode != VideoMode.video_edit) {
+      _check(
+        channel
+            .durationsForResolution(request.resolution)
+            .contains(request.durationSeconds),
+        'duration',
+      );
+      _check(channel.ratios.contains(request.ratio), 'ratio');
+    }
     _check(
       roles
           .where(
@@ -105,7 +130,6 @@ class VideoCapabilities {
         .where((r) => r == VideoInputRole.middle_frame)
         .length;
     _check(middleCount <= model.maxMiddleFrames, 'middle_frame_count');
-    _check(channel.ratios.contains(request.ratio), 'ratio');
     _check((request.audio != null) == channel.requiresAudio, 'audio');
     _check(
       (request.promptExtend != null) == channel.requiresPromptExtend,
@@ -151,6 +175,27 @@ class VideoCapabilities {
               request.ratio == 'adaptive',
           'ratio',
         );
+      case VideoMode.video_edit || VideoMode.video_extend:
+        final extending = request.mode == VideoMode.video_extend;
+        final allowOtherReferences =
+            !extending || model.supportsExtensionReferences;
+        _check(
+          roles
+                      .where((role) => role == VideoInputRole.reference_video)
+                      .length ==
+                  1 &&
+              roles.every(
+                (role) =>
+                    role == VideoInputRole.reference_video ||
+                    (allowOtherReferences &&
+                        (role == VideoInputRole.reference_image ||
+                            role == VideoInputRole.reference_audio)),
+              ),
+          'references',
+        );
+        if (extending) {
+          _check(request.ratio == 'adaptive', 'ratio');
+        }
       case VideoMode.reference:
         _check(
           channel.capabilities.modes.contains(VideoMode.reference),
@@ -185,7 +230,10 @@ class VideoCapabilities {
         continue;
       }
       if (ref.url.startsWith('data:')) {
-        _check(isVideoInlineReference(ref), 'reference_url');
+        _check(
+          isVideoInlineReference(ref, allowVideo: providerType == 'compshare'),
+          'reference_url',
+        );
       } else if (ref.url.startsWith('mm_file://')) {
         _check(
           providerType == 'metaso' && ref.url.length > 'mm_file://'.length,
@@ -195,7 +243,9 @@ class VideoCapabilities {
         final uri = Uri.tryParse(ref.url);
         _check(
           uri != null &&
-              {'http', 'https', 'asset'}.contains(uri.scheme) &&
+              (uri.scheme == 'http' ||
+                  uri.scheme == 'https' ||
+                  (uri.scheme == 'asset' && providerType != 'compshare')) &&
               uri.host.isNotEmpty &&
               uri.userInfo.isEmpty,
           'reference_url',
@@ -232,6 +282,9 @@ class VideoCapabilities {
       return;
     }
     final model = channel.capabilities;
+    final fixedEditWindow =
+        request.mode == VideoMode.video_edit &&
+        !model.editUsesReferenceVideoLimits;
     final roles = references.map((r) => r.role).toList();
     _validateParameters(channel, request, roles);
     final durations = <VideoMediaKind, int>{};
@@ -275,10 +328,20 @@ class VideoCapabilities {
       }
       if (kind != VideoMediaKind.image) {
         final duration = info.durationMs ?? 0;
-        _check(
-          _within(duration, limits.minDurationMs, limits.maxDurationMs),
-          'input_duration',
-        );
+        if (fixedEditWindow && kind == VideoMediaKind.video) {
+          if (!videoEditSourceDurationAllowed(duration)) {
+            throw const VideoException(
+              VideoErrorCode.invalid_request,
+              field: 'input_duration',
+              messageKey: LocaleKeys.productionVideoEditDuration,
+            );
+          }
+        } else {
+          _check(
+            _within(duration, limits.minDurationMs, limits.maxDurationMs),
+            'input_duration',
+          );
+        }
         durations[kind] = (durations[kind] ?? 0) + duration;
         if (kind == VideoMediaKind.video) {
           final fps = info.frameRate ?? 0;
@@ -305,11 +368,14 @@ class VideoCapabilities {
           '${kind.name}_size',
         );
       }
+      final totalMax = limits.maxTotalDurationMs;
       _check(
         _within(
           durations[kind] ?? 0,
           durations.containsKey(kind) ? limits.minTotalDurationMs : null,
-          limits.maxTotalDurationMs,
+          fixedEditWindow && kind == VideoMediaKind.video && totalMax != null
+              ? totalMax + videoEditDurationSlackMs
+              : totalMax,
         ),
         '${kind.name}_duration',
       );

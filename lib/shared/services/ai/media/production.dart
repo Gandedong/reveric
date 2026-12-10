@@ -407,7 +407,20 @@ class ProductionToolHost {
     ToolOperationManager operations,
     String callId, {
     required bool nodeScope,
+    required Map<String, dynamic> options,
   }) {
+    final provider = options['provider_id'];
+    final model = options['model_id'];
+    if (provider is! String ||
+        provider.trim().isEmpty ||
+        model is! String ||
+        model.trim().isEmpty) {
+      throw const FormatException(
+        'Provide both provider_id and model_id as nonempty strings.',
+      );
+    }
+    final providerId = provider.trim();
+    final modelId = model.trim();
     final service = transcription;
     if (service == null) {
       throw const ToolOperationException(
@@ -423,6 +436,8 @@ class ProductionToolHost {
       callId: callId,
       id: id,
       nodeScope: nodeScope,
+      providerId: providerId,
+      modelId: modelId,
     );
   }
 
@@ -512,10 +527,23 @@ class ProductionToolHost {
   ) async {
     if (spec.subcommand == 'transcribe') {
       final id = options['node_id'];
-      if (options.length != 1 || id is! String || id.trim().isEmpty) {
+      if (id is! String || id.trim().isEmpty) {
         throw const FormatException('transcribe requires node_id');
       }
-      return transcribe(id, context, operations, callId, nodeScope: true);
+      const allowed = {'node_id', 'provider_id', 'model_id'};
+      if (options.keys.any((key) => !allowed.contains(key))) {
+        throw const FormatException(
+          'transcribe accepts only node_id, provider_id and model_id.',
+        );
+      }
+      return transcribe(
+        id,
+        context,
+        operations,
+        callId,
+        nodeScope: true,
+        options: options,
+      );
     }
     if (spec.subcommand == 'canvas-preview') {
       return _previewCanvas(options, context);

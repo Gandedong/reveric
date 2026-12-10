@@ -8,6 +8,7 @@
 import '../../models/ai_provider.dart';
 import '../../models/provider_model.dart';
 import '../../models/production/image_request.dart';
+import '../../models/transcription/catalog.dart';
 import '../../models/video/channels.dart';
 import '../../models/video/request.dart';
 import '../../models/audio/channels.dart';
@@ -28,6 +29,7 @@ List<String> configuredProviderModels(AiProvider provider, String kind) {
     'image' => provider.imageModels,
     'video' => provider.videoModels,
     'audio' => provider.audioModels,
+    'asr' => provider.asrModels,
     _ => const <String>[],
   };
   return models
@@ -47,6 +49,7 @@ Map<String, dynamic> providerModelResource(
     'image' => _image(provider, model),
     'video' => _video(provider, model),
     'audio' => _audio(provider, model),
+    'asr' => _asr(provider, model),
     _ => null,
   };
   final modelKind = AiModelKind.values.byName(kind);
@@ -77,6 +80,7 @@ Map<String, dynamic> providerModelResource(
       'catalog_model_id': lookupVideoChannelModel(
         provider.type,
         model,
+        providerId: provider.id,
       )?.catalogId,
     'unavailable_reason': reason,
     if (capabilities == null)
@@ -156,6 +160,7 @@ Map<String, dynamic>? _video(AiProvider provider, String model) {
                     caps.frameRoles.contains(VideoInputRole.first_frame) &&
                         caps.frameRoles.contains(VideoInputRole.last_frame),
                   VideoMode.reference => kinds.isNotEmpty,
+                  VideoMode.video_edit || VideoMode.video_extend => false,
                 },
           )
           .map((mode) => mode.name)
@@ -221,7 +226,11 @@ Map<String, dynamic>? _video(AiProvider provider, String model) {
 }
 
 Map<String, dynamic>? _audio(AiProvider provider, String model) {
-  final channel = lookupAudioChannelModel(provider.type, model);
+  final channel = lookupAudioChannelModel(
+    provider.type,
+    model,
+    providerId: provider.id,
+  );
   if (channel == null) {
     return null;
   }
@@ -230,6 +239,7 @@ Map<String, dynamic>? _audio(AiProvider provider, String model) {
     'capabilities': {
       'speech': caps.speech,
       'requires_voice': caps.requiresVoice,
+      if (caps.requiresAudioReference) 'requires_audio_reference': true,
       'supports_instructions': caps.supportsInstructions,
       'requires_instructions': caps.requiresInstructions,
       'voices': caps.voices,
@@ -242,11 +252,13 @@ Map<String, dynamic>? _audio(AiProvider provider, String model) {
       'requires_all_audio_references_mentioned':
           channel.protocolOptions.requiresAllAudioReferencesMentioned,
       'output_formats': switch (provider.typeConfig.audioProtocol!) {
-        AudioProtocol.seed_audio || AudioProtocol.qwen_tts => ['wav'],
+        AudioProtocol.seed_audio ||
+        AudioProtocol.qwen_tts ||
+        AudioProtocol.compshare_tts => ['wav'],
         AudioProtocol.atlascloud_audio => [
           channel.requestDefaults.responseFormat!,
         ],
-        AudioProtocol.moss_audio => ['mp3', 'wav'],
+        AudioProtocol.moss_audio || AudioProtocol.mimo_tts => ['mp3', 'wav'],
         AudioProtocol.minimax_music => ['mp3'],
         AudioProtocol.openrouter_speech => ['pcm', 'mp3'],
         AudioProtocol.new_api_speech =>
@@ -263,5 +275,21 @@ Map<String, dynamic>? _audio(AiProvider provider, String model) {
       },
     },
     'defaults': channel.requestDefaults.toJson(),
+  };
+}
+
+Map<String, dynamic>? _asr(AiProvider provider, String modelId) {
+  final model = lookupAsrModel(provider.type, modelId);
+  if (model == null) {
+    return null;
+  }
+  return {
+    'capabilities': {
+      'input_formats': model.formats.toList(),
+      'max_input_bytes': model.maxBytes,
+      if (model.maxDuration case final limit?)
+        'max_input_duration_ms': limit.inMilliseconds,
+      'requires_source_url': model.requiresSourceUrl,
+    },
   };
 }

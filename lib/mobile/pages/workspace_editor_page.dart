@@ -11,7 +11,7 @@
 // 遵循的 Rules:
 //   .agents/rules/hooks.md
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 
 import '../../shared/database/app_database.dart';
@@ -36,7 +36,7 @@ class MobileWorkspaceEditorPage extends HookWidget {
   final Novel novel;
   final String? initialChatKickoffPrompt;
 
-  /// 剧本开场会话的标题（如「导入剧本」）。
+  /// 开场会话的标题。
   final String? initialChatKickoffTitle;
   final PendingChatHandoff? initialChatHandoff;
   final bool openChatOnEntry;
@@ -96,6 +96,7 @@ class MobileWorkspaceEditorPage extends HookWidget {
       novel: novel,
 
       initialChatKickoffPrompt: initialChatKickoffPrompt,
+      initialChatKickoffTitle: initialChatKickoffTitle,
       openChatOnEntry: openChatOnEntry,
     );
   }

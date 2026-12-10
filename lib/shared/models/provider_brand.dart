@@ -5,11 +5,15 @@
 //   lib/shared/widgets/settings/provider_logo.dart
 
 const providerChannelUrls = {
+  'mimo': 'https://mimo.mi.com/platform/console',
   'metaso': 'https://metaso.cn/minimax-h3/?s=Reveric',
+  'compshare':
+      'https://www.compshare.cn/video-studio?ytag=GPU_YY_YX_git_reveric',
   'purefox': 'https://purefox.org/keys',
   'purefox_media': 'https://img.purefox.org/',
-  'api88': 'https://88api.ai/sign-up?aff=5q8X',
+  'api88': 'https://88api.net/sign-up?aff=5q8X',
   'apikey': 'https://apikey.fun/register?aff=axonhub',
+  'noonoo': 'https://noonoo.ai/login?aff=Y3u6',
   'infistar': 'https://infistar.cc/register?aff=FQHYXMMS&ref_source=link',
   'ooki': 'https://ookiapi.com/',
   'token91': 'https://91token.com/keys',
@@ -30,7 +34,9 @@ const providerChannelUrls = {
       'https://console.volcengine.com/speech/new/setting/apikeys?projectName=default',
   'minimax': 'https://platform.minimax.io/console/access',
   'agnes': 'https://platform.agnes-ai.com/',
+  'bach': 'https://www.bach.art/api/keys',
   'atlascloud': 'https://www.atlascloud.ai?ref=6MQKFA',
+  'sand_ai': 'https://platform.sand.ai/',
 };
 
 const providerLogoAssets = <String, String>{
@@ -47,16 +53,21 @@ const providerLogoAssets = <String, String>{
   'volcengine': 'assets/icons/providers/volcengine.png',
   'doubao_audio': 'assets/icons/providers/doubao.png',
   'minimax': 'assets/icons/providers/minimax.png',
+  'mimo': 'assets/icons/providers/mimo.png',
   'openrouter': 'assets/icons/providers/openrouter.png',
   'xai': 'assets/icons/providers/xai.png',
   'agnes': 'assets/icons/providers/agnes.png',
+  'bach': 'assets/icons/providers/bach.png',
   'atlascloud': 'assets/icons/providers/atlascloud.png',
+  'sand_ai': 'assets/icons/providers/sand_ai.png',
   'api88': 'assets/icons/providers/api88.png',
   'apikey': 'assets/icons/providers/apikey.png',
+  'noonoo': 'assets/icons/providers/noonoo.svg',
   'infistar': 'assets/icons/providers/infistar.png',
   'ooki': 'assets/icons/providers/ooki.png',
   'token91': 'assets/icons/providers/token91.png',
   'metaso': 'assets/icons/providers/metaso.png',
+  'compshare': 'assets/icons/providers/compshare.png',
   'purefox': 'assets/icons/providers/purefox.png',
   'purefox_media': 'assets/icons/providers/purefox_media.png',
 };

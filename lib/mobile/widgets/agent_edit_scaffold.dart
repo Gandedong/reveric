@@ -18,7 +18,7 @@
 //   .agents/rules/design-system.md
 //   .agents/rules/icons.md
 //   .agents/rules/i18n.md
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../../shared/components/reveric_switch.dart';
@@ -568,7 +568,7 @@ Future<String?> showMobileModelPicker(
   WidgetRef ref, {
   String? selectedId,
   List<AiModelOption>? modelOptions,
-
+  String? emptyMessage,
   Set<String> disabledModelIds = const {},
 }) {
   final colors = RevericTheme.colorsOf(context);
@@ -628,7 +628,10 @@ Future<String?> showMobileModelPicker(
                         RevericSpacing.lg,
                       ),
                       child: Text(
-                        sheetContext.t(LocaleKeys.subagentNoModelsAvailable),
+                        emptyMessage ??
+                            sheetContext.t(
+                              LocaleKeys.subagentNoModelsAvailable,
+                            ),
                         style: typo.uiSmall.copyWith(color: colors.textMuted),
                       ),
                     )

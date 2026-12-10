@@ -4,6 +4,8 @@
 //   lib/desktop/features/production/region.dart
 //   lib/desktop/features/production/storage_dialog.dart
 //   lib/shared/localization/locale_keys.dart
+//   assets/translations/en/production.json
+//   assets/translations/zh-CN/production.json
 //   assets/translations/en/screenplay.json
 //   assets/translations/zh-CN/screenplay.json
 //   assets/translations/en/common.json
@@ -19,12 +21,13 @@ import '../../../shared/models/ai_provider.dart';
 import '../../../shared/hooks/use_ai_providers.dart';
 import 'dart:async';
 import 'dart:math' as math;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import '../../../shared/components/reveric_select.dart';
 import '../../../shared/database/novel_content_database.dart';
-import '../../../shared/database/app_database.dart' show AssetRow;
+import '../../../shared/database/app_database.dart'
+    show AssetMediaSummary, AssetRow;
 import '../../../shared/form/form.dart';
 import '../../../shared/localization/app_localization.dart';
 import '../../../shared/localization/locale_keys.dart';
@@ -71,6 +74,12 @@ String productionReferenceErrorKey({
   required VideoMode mode,
   required List<VideoInputRole> roles,
 }) {
+  if (mode == VideoMode.video_edit) {
+    return LocaleKeys.productionVideoEditOneVideo;
+  }
+  if (mode == VideoMode.video_extend) {
+    return LocaleKeys.productionVideoExtendOneVideo;
+  }
   if (roles.contains(VideoInputRole.middle_frame) &&
       productionUsesFrames(mode) &&
       channel.capabilities.maxMiddleFrames == 0) {
@@ -184,7 +193,7 @@ class _ComposerForm extends HookConsumerWidget {
     final error = useState<Object?>(null);
     final saved = useRef('');
     // 型号能力由启动时的远端登记决定；完成后重建，让型号下拉拿到最新的能力表。
-    ref.watch(purefoxMediaModelsProvider);
+    ref.watch(mediaModelCatalogsProvider);
     final form = useForm<ShotField>(
       listen: false,
       initialValues: {
@@ -374,8 +383,13 @@ class _ComposerForm extends HookConsumerWidget {
       ],
     );
 
+    final supportsExtensionReferences =
+        modelConfig?.capabilities.supportsExtensionReferences == true;
     List<VideoInputRole> currentRoles() =>
-        productionRoles(VideoMode.values.byName(value(ShotField.mode)))
+        productionRoles(
+              VideoMode.values.byName(value(ShotField.mode)),
+              supportsExtensionReferences: supportsExtensionReferences,
+            )
             .where(
               (role) =>
                   role != VideoInputRole.middle_frame ||
@@ -459,6 +473,7 @@ class _ComposerForm extends HookConsumerWidget {
     Future<void> reference() async {
       final allowed = productionRoles(
         VideoMode.values.byName(value(ShotField.mode)),
+        supportsExtensionReferences: supportsExtensionReferences,
       );
       final candidates = inputs.value
           .where((i) => i.isPrompt || allowed.contains(i.role))
@@ -553,6 +568,11 @@ class _ComposerForm extends HookConsumerWidget {
       form,
       () => VideoMode.values.byName(value(ShotField.mode)),
     );
+    final videoEdit = mode == VideoMode.video_edit;
+    final videoExtend = mode == VideoMode.video_extend;
+    final fixedEditWindow =
+        videoEdit &&
+        modelConfig?.capabilities.editUsesReferenceVideoLimits != true;
     final generateAudio = useListenableSelector(
       form,
       () => form.getValue<bool>(ShotField.generateAudio),
@@ -562,7 +582,33 @@ class _ComposerForm extends HookConsumerWidget {
       form,
       () => value(ShotField.resolution),
     );
-    final allowed = productionRoles(mode);
+    final allowed = productionRoles(
+      mode,
+      supportsExtensionReferences: supportsExtensionReferences,
+    );
+    final editSources = fixedEditWindow
+        ? inputs.value
+              .where(
+                (input) =>
+                    !input.isPrompt &&
+                    input.role == VideoInputRole.reference_video,
+              )
+              .toList()
+        : const <ProductionInput>[];
+    final editAsset = useStream<AssetRow?>(
+      useMemoized(
+        () => editSources.length == 1
+            ? service
+                  .watchInputAsset(editSources.single)
+                  .map<AssetRow?>((asset) => asset)
+            : const Stream<AssetRow?>.empty(),
+        [
+          service,
+          fixedEditWindow,
+          editSources.map((input) => input.sourceIdentity).join('|'),
+        ],
+      ),
+    );
     final textNodes = ProductionTextInputScope.of(context);
     final supportsMiddleFrames =
         !productionUsesFrames(mode) ||
@@ -688,6 +734,12 @@ class _ComposerForm extends HookConsumerWidget {
       )) {
         return context.t(LocaleKeys.productionGenerateReferenceMissing);
       }
+      final sourceDuration = editAsset.data?.durationMs;
+      if (fixedEditWindow &&
+          sourceDuration != null &&
+          !videoEditSourceDurationAllowed(sourceDuration)) {
+        return context.t(LocaleKeys.productionVideoEditDuration);
+      }
       try {
         VideoCapabilities.forProvider(provider).validateParameters(
           compileProductionPrompt(
@@ -799,7 +851,9 @@ class _ComposerForm extends HookConsumerWidget {
     final supportsDraft = modelConfig?.capabilities.draft != null;
     final frames = productionUsesFrames(mode);
     final ratios =
-        frames && modelConfig?.capabilities.framesRequireAdaptiveRatio == true
+        videoExtend ||
+            (frames &&
+                modelConfig?.capabilities.framesRequireAdaptiveRatio == true)
         ? const ['adaptive']
         : [
             for (final ratio in modelConfig?.ratios ?? <String>{})
@@ -1043,10 +1097,15 @@ class _ComposerForm extends HookConsumerWidget {
                                 items: [
                                   for (final p in providers.data ?? [])
                                     if (p.enabled)
-                                      for (final model in p.videoModels.where(
-                                        (m) =>
-                                            productionSupportsVideoModel(p, m),
-                                      ))
+                                      for (final model in p.videoModels.where((
+                                        m,
+                                      ) {
+                                        final model = resolveVideoModel(p, m);
+                                        return model != null &&
+                                            (!mode.usesSourceVideo ||
+                                                model.capabilities.modes
+                                                    .contains(mode));
+                                      }))
                                         RevericSelectItem(
                                           value: (p.id, model),
                                           label: model,
@@ -1095,10 +1154,11 @@ class _ComposerForm extends HookConsumerWidget {
                                     );
                                   }
                                   final ratios =
-                                      frames &&
-                                          next
-                                              .capabilities
-                                              .framesRequireAdaptiveRatio
+                                      videoExtend ||
+                                          (frames &&
+                                              next
+                                                  .capabilities
+                                                  .framesRequireAdaptiveRatio)
                                       ? ['adaptive']
                                       : next.ratios.toList();
                                   if (!ratios.contains(
@@ -1123,7 +1183,14 @@ class _ComposerForm extends HookConsumerWidget {
                       ),
                     ),
                     ProductionSpecPill(
-                      ratios: ratios,
+                      ratios: videoEdit ? const [] : ratios,
+                      ratioLabel: videoEdit
+                          ? context.t(
+                              fixedEditWindow
+                                  ? LocaleKeys.productionVideoEditSourceSpec
+                                  : LocaleKeys.productionVideoEditFollowSource,
+                            )
+                          : null,
                       resolutions: modelConfig?.resolutions.toList() ?? [],
                       ratio: ratio,
                       resolution: resolution,
@@ -1148,7 +1215,9 @@ class _ComposerForm extends HookConsumerWidget {
                           final allowed = modelConfig?.durationsForResolution(
                             resolution,
                           );
-                          if (allowed != null && !allowed.contains(duration)) {
+                          if (!videoEdit &&
+                              allowed != null &&
+                              !allowed.contains(duration)) {
                             form.updateValue(
                               ShotField.duration,
                               '${allowed.last}',
@@ -1157,26 +1226,29 @@ class _ComposerForm extends HookConsumerWidget {
                         }
                       },
                     ),
-                    pill(
-                      ShotField.duration,
-                      [
-                        if (modelConfig != null)
-                          for (
-                            var s = modelConfig.minDurationSeconds;
-                            s <= modelConfig.maxDurationSeconds;
-                            s++
-                          )
-                            if (modelConfig
-                                .durationsForResolution(resolution)
-                                .contains(s))
-                              '$s',
-                      ],
-                      width: 40,
-                      label: (s) => '${s}s',
-                    ),
+                    if (!videoEdit)
+                      pill(
+                        ShotField.duration,
+                        [
+                          if (modelConfig != null)
+                            for (
+                              var s = modelConfig.minDurationSeconds;
+                              s <= modelConfig.maxDurationSeconds;
+                              s++
+                            )
+                              if (modelConfig
+                                  .durationsForResolution(resolution)
+                                  .contains(s))
+                                '$s',
+                        ],
+                        width: 40,
+                        label: (s) => '${s}s',
+                      ),
                     pill(
                       ShotField.mode,
-                      editingModes.map((mode) => mode.name).toList(),
+                      editingModes.isEmpty && mode.usesSourceVideo
+                          ? [mode.name]
+                          : editingModes.map((mode) => mode.name).toList(),
                       label: (m) => context.t(switch (VideoMode.values.byName(
                         m,
                       )) {
@@ -1186,13 +1258,18 @@ class _ComposerForm extends HookConsumerWidget {
                         VideoMode.first_last_frame =>
                           LocaleKeys.storyboardFirstLastFrame,
                         VideoMode.reference => LocaleKeys.storyboardReference,
+                        VideoMode.video_edit => LocaleKeys.productionVideoEdit,
+                        VideoMode.video_extend =>
+                          LocaleKeys.productionVideoExtend,
                       }),
                       onPicked: (m) {
-                        if (productionUsesFrames(VideoMode.values.byName(m)) &&
-                            modelConfig
-                                    ?.capabilities
-                                    .framesRequireAdaptiveRatio ==
-                                true) {
+                        final picked = VideoMode.values.byName(m);
+                        if (picked == VideoMode.video_extend ||
+                            (productionUsesFrames(picked) &&
+                                modelConfig
+                                        ?.capabilities
+                                        .framesRequireAdaptiveRatio ==
+                                    true)) {
                           form.updateValue(ShotField.ratio, 'adaptive');
                         } else if (m == VideoMode.reference.name &&
                             modelConfig?.supportsAdaptiveTextRatio != true &&

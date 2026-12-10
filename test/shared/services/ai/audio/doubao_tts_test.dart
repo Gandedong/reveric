@@ -6,7 +6,6 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:reveric/shared/models/audio/config.dart';
 import 'package:reveric/shared/models/audio/request.dart';
 import 'package:reveric/shared/services/ai/audio/doubao_tts.dart';
 
@@ -51,7 +50,11 @@ void main() {
   test('没有上文和语速时不发空字段', () {
     final params = encode(request());
     expect(params.containsKey('additions'), isTrue);
-    expect((jsonDecode(params['additions'] as String)['context_texts'] as List).length, 1);
+    expect(
+      (jsonDecode(params['additions'] as String)['context_texts'] as List)
+          .length,
+      1,
+    );
     expect(params['audio_params'].containsKey('speech_rate'), isFalse);
   });
 

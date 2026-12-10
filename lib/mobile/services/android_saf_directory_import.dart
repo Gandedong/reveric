@@ -6,10 +6,10 @@
 //   lib/shared/services/agent_skill_transfer.dart
 //   lib/shared/logger/app_logger.dart
 import 'dart:io';
-
 import 'package:flutter/services.dart';
 
 import '../../shared/logger/app_logger.dart';
+import '../../shared/services/agent_skill_package.dart';
 
 final _log = AppLogger.forModule('AndroidSafDirectoryImport');
 
@@ -17,14 +17,89 @@ const _channel = MethodChannel('reveric/android_directory_import');
 
 const androidDocumentImportExtensions = <String>{'txt', 'md', 'csv'};
 
-class AndroidSafExportFile {
-  const AndroidSafExportFile({
-    required this.relativePath,
-    required this.content,
-  });
+typedef AndroidSafSkillCandidate = ({
+  String id,
+  String path,
+  String markdown,
+  bool hasScripts,
+});
 
-  final String relativePath;
-  final String content;
+class AndroidSafSkillDirectory {
+  const AndroidSafSkillDirectory(this._token, this.candidates);
+  final String _token;
+  final List<AndroidSafSkillCandidate> candidates;
+
+  Future<void> copyPackage(String id, Directory destination) async {
+    try {
+      await _channel.invokeMethod<void>('copySkillPackage', {
+        'token': _token,
+        'id': id,
+        'path': destination.path,
+      });
+    } on PlatformException catch (error) {
+      if (error.code == 'skill_package_unavailable') {
+        throw const FileSystemException(
+          'Selected Android skill is unavailable',
+        );
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> close() async {
+    await _channel.invokeMethod<void>('closeSkillDirectory', {'token': _token});
+  }
+}
+
+Future<AndroidSafSkillDirectory?> scanAndroidSkillDirectory() async {
+  final result = await _channel.invokeMethod<Map<Object?, Object?>>(
+    'scanSkillDirectory',
+    {
+      'ignored': agentSkillIgnoredDirectories.toList(growable: false),
+      'scriptExtensions': [
+        for (final ext in agentSkillScriptExtensions) ext.substring(1),
+      ],
+    },
+  );
+  if (result == null) {
+    return null;
+  }
+  final token = result['token'];
+  final skills = result['skills'];
+  if (token is! String || skills is! List) {
+    throw const FormatException(
+      'Android skill directory returned an invalid result',
+    );
+  }
+  try {
+    final candidates = <AndroidSafSkillCandidate>[];
+    for (final skill in skills) {
+      if (skill case {
+        'id': final String id,
+        'path': final String path,
+        'markdown': final String markdown,
+        'hasScripts': final bool hasScripts,
+      }) {
+        candidates.add((
+          id: id,
+          path: path,
+          markdown: markdown,
+          hasScripts: hasScripts,
+        ));
+      } else {
+        throw const FormatException(
+          'Android skill directory returned an invalid candidate',
+        );
+      }
+    }
+    _log.info(
+      'Android skill directory scanned candidates=${candidates.length}',
+    );
+    return AndroidSafSkillDirectory(token, candidates);
+  } on FormatException {
+    await _channel.invokeMethod<void>('closeSkillDirectory', {'token': token});
+    rethrow;
+  }
 }
 
 class AndroidSafDirectoryExportResult {
@@ -103,21 +178,12 @@ Future<void> deleteAndroidDirectoryImport(String directoryPath) async {
   }
 }
 
-Future<AndroidSafDirectoryExportResult?> writeFilesToAndroidDirectory({
-  required List<AndroidSafExportFile> files,
-}) async {
+Future<AndroidSafDirectoryExportResult?> exportAndroidSkillDirectory(
+  Directory directory,
+) async {
   final rawResult = await _channel.invokeMethod<Map<Object?, Object?>>(
-    'pickAndWriteFiles',
-    <String, Object>{
-      'files': files
-          .map(
-            (file) => <String, String>{
-              'path': file.relativePath,
-              'content': file.content,
-            },
-          )
-          .toList(growable: false),
-    },
+    'exportSkillDirectory',
+    {'path': directory.path},
   );
   if (rawResult == null) {
     _log.info('directory export selection cancelled');

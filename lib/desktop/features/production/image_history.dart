@@ -11,7 +11,7 @@
 // 遵循的 Rules:
 //   .agents/rules/hooks.md
 //   .agents/rules/design-system.md
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import '../../../shared/components/reveric_button.dart';
@@ -77,7 +77,6 @@ class ProductionImageHistory extends HookConsumerWidget {
           Builder(
             builder: (context) {
               final run = list[i];
-              final result = run.resultAssetId;
               final inUse =
                   canAdoptProductionTask(run) &&
                   run.resultAssetIds.contains(selected);
@@ -91,7 +90,7 @@ class ProductionImageHistory extends HookConsumerWidget {
                   : null;
               final row = ProductionResultRow(
                 service: service,
-                assetId: result,
+                task: run,
                 failed: failed,
                 run: list.length - i,
                 status: refetch != null ? run.errorCode! : run.status.name,

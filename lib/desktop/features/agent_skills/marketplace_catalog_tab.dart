@@ -4,7 +4,6 @@
 //   lib/desktop/features/agent_skills/catalog_filter_bar.dart
 //   lib/desktop/features/agent_skills/source_card.dart
 //   lib/desktop/features/agent_skills/catalog_states.dart
-//   lib/desktop/features/agent_skills/setup_panel.dart
 //   lib/shared/localization/locale_keys.dart
 //   assets/translations/en/agent_skill.json
 //   assets/translations/zh-CN/agent_skill.json
@@ -14,7 +13,7 @@
 //   .agents/rules/hooks.md
 //   .agents/rules/design-system.md
 //   .agents/rules/i18n.md
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../../../shared/localization/app_localization.dart';

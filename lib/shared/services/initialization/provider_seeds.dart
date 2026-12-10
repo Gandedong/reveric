@@ -59,3 +59,33 @@ Future<void> seedDefaultApikeyProvider(AppDatabase database) async {
     await database.aiProviderDao.upsert(aiProviderBuiltinById('apikey')!);
   });
 }
+
+Future<void> seedDefaultNoonooProvider(AppDatabase database) async {
+  await database.transaction(() async {
+    final existing = await database.aiProviderDao.getAllIncludingDeleted();
+    if (existing.any((provider) => provider.id == 'noonoo')) {
+      return;
+    }
+    await database.aiProviderDao.upsert(aiProviderBuiltinById('noonoo')!);
+  });
+}
+
+Future<void> seedDefaultBachProvider(AppDatabase database) async {
+  await database.transaction(() async {
+    final existing = await database.aiProviderDao.getAllIncludingDeleted();
+    if (existing.any((provider) => provider.id == 'bach')) {
+      return;
+    }
+    await database.aiProviderDao.upsert(aiProviderBuiltinById('bach')!);
+  });
+}
+
+Future<void> seedDefaultCompshareProvider(AppDatabase database) async {
+  await database.transaction(() async {
+    final existing = await database.aiProviderDao.getAllIncludingDeleted();
+    if (existing.any((provider) => provider.id == 'compshare')) {
+      return;
+    }
+    await database.aiProviderDao.upsert(aiProviderBuiltinById('compshare')!);
+  });
+}

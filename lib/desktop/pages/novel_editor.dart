@@ -138,7 +138,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
@@ -879,6 +879,7 @@ class NovelEditorPage extends HookConsumerWidget {
           case NovelWorkspaceSection.novel_description:
           case NovelWorkspaceSection.entity_graph:
           case NovelWorkspaceSection.story_progress:
+          case NovelWorkspaceSection.media_assets:
           case NovelWorkspaceSection.canvas:
           case NovelWorkspaceSection.screenplay_script:
           case NovelWorkspaceSection.screenplay_outline:
@@ -1327,6 +1328,7 @@ class NovelEditorPage extends HookConsumerWidget {
         case NovelWorkspaceSection.novel_description:
         case NovelWorkspaceSection.entity_graph:
         case NovelWorkspaceSection.story_progress:
+        case NovelWorkspaceSection.media_assets:
         case NovelWorkspaceSection.canvas:
         case NovelWorkspaceSection.screenplay_script:
         case NovelWorkspaceSection.screenplay_outline:
@@ -2913,6 +2915,7 @@ class NovelEditorPage extends HookConsumerWidget {
         case NovelWorkspaceSection.maps:
         case NovelWorkspaceSection.entity_graph:
         case NovelWorkspaceSection.story_progress:
+        case NovelWorkspaceSection.media_assets:
         case NovelWorkspaceSection.canvas:
         case NovelWorkspaceSection.screenplay_script:
         case NovelWorkspaceSection.screenplay_outline:
@@ -4635,6 +4638,12 @@ class NovelEditorPage extends HookConsumerWidget {
                     scheduleAutoSave();
                   },
                   onSaveChapter: () => saveChapter(showSuccess: true),
+                  onFlushChapterForHighlight: () async {
+                    autoSaveTimer.value?.cancel();
+                    autoSaveTimer.value = null;
+                    await saveChapter();
+                    return true;
+                  },
                   onSaveEntry: () => saveEntry(showSuccess: true),
                   onDiscardCreateDraft: discardCreateDraft,
                   onStatusChanged: (value) {

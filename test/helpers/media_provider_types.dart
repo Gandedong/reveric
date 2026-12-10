@@ -16,11 +16,14 @@ String videoProviderType(VideoProtocol protocol) => switch (protocol) {
   VideoProtocol.agnes_video => 'agnes',
   VideoProtocol.openrouter_video => 'openrouter',
   VideoProtocol.atlascloud_video => 'atlascloud',
+  VideoProtocol.bach_video => 'bach',
   VideoProtocol.purefox_media => 'purefox_media',
 };
 
 String audioProviderType(AudioProtocol protocol) => switch (protocol) {
   AudioProtocol.moss_audio => 'moss',
+  AudioProtocol.mimo_tts => 'mimo',
+  AudioProtocol.compshare_tts => 'compshare',
   AudioProtocol.new_api_speech => 'api88',
   AudioProtocol.seed_audio => 'doubao_audio',
   AudioProtocol.minimax_music => 'minimax',
@@ -31,6 +34,7 @@ String audioProviderType(AudioProtocol protocol) => switch (protocol) {
 
 String imageProviderType(ImageProtocol protocol) => switch (protocol) {
   ImageProtocol.moss_image => 'moss',
+  ImageProtocol.compshare_image => 'compshare',
   ImageProtocol.new_api_images => 'api88',
   ImageProtocol.agnes_image => 'agnes',
   ImageProtocol.qwen_image => 'qwen',

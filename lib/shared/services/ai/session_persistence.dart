@@ -668,6 +668,7 @@ class AiSessionPersistenceService {
     required List<AiMessage> messages,
     required NovelContentDatabase novelDatabase,
     AgentContextSnapshot? contextSnapshot,
+    String? appendFromMessageId,
   }) async {
     final companions = _buildMessageCompanions(
       sessionId: sessionId,
@@ -675,6 +676,39 @@ class AiSessionPersistenceService {
       contextSnapshot: contextSnapshot,
     );
     try {
+      if (appendFromMessageId != null) {
+        final start = companions.indexWhere(
+          (m) => m.id.value == appendFromMessageId,
+        );
+        if (start < 0) {
+          return;
+        }
+        await novelDatabase.transaction(() async {
+          final dao = novelDatabase.aiChatMessageDao;
+          final table = novelDatabase.aiChatMessages;
+          // 首条语句即占用写事务，避免并行写入令 WAL 读快照无法升级。
+          // 临时序号仅在本事务内可见，失败时随整批消息回滚。
+          await novelDatabase.into(table).insert(
+            companions[start].copyWith(sequence: const Value(-1)),
+            mode: InsertMode.insertOrIgnore,
+          );
+          final seed = await dao.getInSession(sessionId, appendFromMessageId);
+          final maximum = table.sequence.max();
+          final query = novelDatabase.selectOnly(table)
+            ..addColumns([maximum])
+            ..where(table.sessionId.equals(sessionId));
+          final first = seed!.sequence >= 0
+              ? seed.sequence
+              : ((await query.getSingle()).read(maximum) ?? -1) + 1;
+          await dao.upsertSessionMessages(
+            messages: [
+              for (var i = start; i < companions.length; i++)
+                companions[i].copyWith(sequence: Value(first + i - start)),
+            ],
+          );
+        });
+        return;
+      }
       await novelDatabase.aiChatMessageDao.upsertSessionMessages(
         messages: companions,
       );

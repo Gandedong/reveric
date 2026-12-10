@@ -18,13 +18,14 @@ import 'package:drift/drift.dart' show BooleanExpressionOperators;
 import 'dart:io';
 import 'text_view.dart';
 import 'transcription_action.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import '../../../shared/components/reveric_popover.dart';
 import '../../../shared/components/reveric_button.dart';
 import '../../../shared/components/reveric_context_menu.dart';
 import '../../../shared/components/reveric_icon_button.dart';
+import '../../../shared/database/app_database.dart' show AssetMediaSummary;
 import '../../../shared/database/novel_content_database.dart';
 import '../../../shared/localization/app_localization.dart';
 import '../../../shared/localization/locale_keys.dart';
@@ -282,7 +283,7 @@ class ProductionNodeBar extends HookConsumerWidget {
             label: context.t(LocaleKeys.commonExport),
             onTap: exportAsset,
           ),
-        if (libraryAsset != null)
+        if (libraryAsset != null && !libraryAsset.isProtectedBuiltin)
           assetLibraryMenuItem(
             context,
             asset: libraryAsset,
@@ -372,6 +373,16 @@ class ProductionNodeBar extends HookConsumerWidget {
           processing.value = false;
         }
       }
+    });
+    void deriveVideo(
+      Future<CanvasNode> Function(String, {ProductionNodePlacement? placement})
+      derive,
+    ) => process((_, place) async {
+      final created = await derive(node.id, placement: place?.call());
+      if (context.mounted) {
+        onSelectNode(created);
+      }
+      return created;
     });
     void captureFrame(VideoFramePosition position) => process(
       (tools, place) => tools.frame(service, node.id, position, place: place),
@@ -696,10 +707,24 @@ class ProductionNodeBar extends HookConsumerWidget {
                         hasAudio: sourceVideo == null || hasAudio,
                       ),
                     if (sourceVideo != null) ...[
+                      _BarButton(
+                        icon: RevericIcons.edit_outlined,
+                        label: context.t(LocaleKeys.commonEdit),
+                        onTap: processing.value || sourceVideo.path == null
+                            ? null
+                            : () => deriveVideo(service.addVideoEdit),
+                      ),
                       menuButton(
                         RevericIcons.tune,
                         context.t(LocaleKeys.productionVideoTools),
                         () => [
+                          RevericMenuItem(
+                            icon: RevericIcons.arrow_forward,
+                            label: context.t(LocaleKeys.productionVideoExtend),
+                            enabled:
+                                !processing.value && sourceVideo.path != null,
+                            onTap: () => deriveVideo(service.addVideoExtension),
+                          ),
                           RevericMenuItem(
                             icon: RevericIcons.speaker_slash,
                             label: context.t(LocaleKeys.productionMute),

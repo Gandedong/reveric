@@ -20,7 +20,7 @@
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 
@@ -35,7 +35,7 @@ import '../../../shared/models/content_kind.dart';
 import '../../../shared/models/content_status.dart';
 import '../../../shared/models/novel_workspace.dart';
 import '../../../shared/theme/theme.dart';
-import '../agent_management/agent_model_settings_page.dart';
+import '../agent_management/ai_providers_page.dart';
 import '../novel_create_submitter.dart';
 import 'hero.dart';
 import '../../../shared/widgets/media_asset_image.dart';
@@ -543,7 +543,7 @@ class _CoverThumbnail extends HookWidget {
                 if (canOpenCoverStudio) {
                   onOpenCoverStudio();
                 } else {
-                  showAgentModelSettingsDialog(context);
+                  showAiProviderSettingsDialog(context);
                 }
               },
             ),

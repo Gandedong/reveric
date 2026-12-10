@@ -41,6 +41,8 @@ plugin_manager action=install_bundle target=<解压后的绝对目录>
 - 「把第 4 集的『苏主管』统一改成『苏工』」（会先 dry-run 给你看命中项）
 - 「用 3D 半写实 CG 给刘工和魏师傅生成头像」（生图会花钱，先 dryRun）
 
+调用 `reveric_agent` 时，传入同一作品的 `workId` 和上次返回的 `sessionId`，回复会追加到原聊天窗口。省略或留空 `sessionId` 会新建会话。原会话仍在运行时会返回 `session_busy`，请在上一轮结束后重试。
+
 ## 安全与限制
 
 - 这些工具能**修改对方的 Reveric 项目数据**、并**消耗模型额度**；生图/批量操作前请先 dry-run。

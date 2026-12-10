@@ -12,6 +12,8 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:reveric/shared/models/ai_provider.dart';
 import 'package:reveric/shared/models/ai_chat_models.dart';
 import 'package:reveric/shared/models/asset_purpose.dart';
+import 'package:reveric/shared/models/novel_agent_skill.dart';
+import 'package:reveric/shared/services/agent_skill_file_store.dart';
 import 'package:reveric/shared/providers/ai_providers.dart';
 import 'package:reveric/shared/providers/async_read.dart';
 import 'package:reveric/shared/providers/novel_providers.dart';
@@ -53,6 +55,56 @@ import 'package:reveric/shared/services/working_overlay.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('Windows PowerShell selection', () {
+    const windowsSystem = r'D:\Windows';
+    const programFiles = r'C:\Program Files';
+    const installed = r'C:\Program Files\PowerShell\7\pwsh.exe';
+    const bundled =
+        r'D:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe';
+
+    Future<String> resolve(
+      Map<String, String> environment,
+      Set<String> files,
+    ) => resolveWindowsPowerShellExecutable(
+      environment,
+      windowsSystem: windowsSystem,
+      fileExists: (path) async => files.contains(path),
+    );
+
+    test('prefers the first installed pwsh.exe on PATH', () async {
+      const first = r'C:\Portable Tools\PowerShell\pwsh.exe';
+      const second = r'C:\Other\pwsh.exe';
+      expect(
+        await resolve(
+          {
+            'PATH': r'relative;\local;"C:\Portable Tools\PowerShell";C:\Other',
+            'ProgramFiles': programFiles,
+          },
+          {r'relative\pwsh.exe', r'\local\pwsh.exe', first, second, installed},
+        ),
+        first,
+      );
+    });
+
+    test('finds the normal PowerShell 7 installation outside PATH', () async {
+      expect(
+        await resolve({'ProgramFiles': programFiles}, {installed}),
+        installed,
+      );
+    });
+
+    test('falls back to Windows PowerShell when pwsh.exe is absent', () async {
+      expect(
+        await resolve(
+          {'PATH': r'C:\Other', 'ProgramFiles': programFiles},
+          {bundled},
+        ),
+        bundled,
+      );
+    });
+  });
+
   group('Run commands', () {
     late NovelContentDatabase db;
     late AppDatabase appDb;
@@ -92,6 +144,347 @@ void main() {
           name: 'Run',
           input: {'command': 'debug', 'subcommand': 'log', 'options': options},
         );
+
+    test(
+      'desktop shell waits for approval and stops commands on timeout or cancellation',
+      () async {
+        final root = await Directory.systemTemp.createTemp('shell-permission-');
+        await initializeFileRoot(root);
+        addTearDown(() => root.delete(recursive: true));
+        final workdir = Directory('${root.path}/file_workspaces/work');
+        await workdir.create(recursive: true);
+        await File(
+          '${workdir.path}/素材 示例.txt',
+        ).writeAsString('source material');
+        final marker = File('${workdir.path}/ran.txt');
+        await appDb
+            .into(appDb.novels)
+            .insert(
+              NovelsCompanion.insert(
+                id: 'work',
+                title: 'Work',
+                description: '',
+              ),
+            );
+        await appDb
+            .into(appDb.aiChatSessions)
+            .insert(
+              AiChatSessionsCompanion.insert(id: 'owner', novelId: 'work'),
+            );
+        final broker = AiToolApprovalController();
+        final permissions = ToolPermissionService(
+          appDb,
+          episodeExists: (_, _) async => false,
+        );
+        final registry = ToolOperationRegistry();
+        final operations = ToolOperationManager(
+          ownerSessionId: 'owner',
+          registry: registry,
+          gate: () => ToolPermissionGate(permissions, broker),
+          onChanged: (_) {},
+          onRecord: (_) {},
+        );
+        addTearDown(() {
+          operations.dispose();
+          registry.dispose();
+          broker.dispose();
+        });
+        final manager = AiToolManager(
+          NovelContentService(db),
+          workingOverlayService: toolManager.workingOverlayService,
+          workId: 'work',
+          sessionId: 'owner',
+          operationHost: ToolOperationHost(operations, media: false),
+        )..registerAllTools();
+        addTearDown(manager.dispose);
+        final tool = Platform.isWindows ? 'PowerShell' : 'Bash';
+        final otherTool = Platform.isWindows ? 'Bash' : 'PowerShell';
+        expect(manager.allToolNames(), contains(tool));
+        expect(manager.allToolNames(), isNot(contains(otherTool)));
+        final command = Platform.isWindows
+            ? "Get-Content -Raw -Encoding UTF8 -LiteralPath '素材 示例.txt'; [Console]::Error.Write('diagnostic'); Set-Content -LiteralPath 'ran.txt' -Value 'ran'"
+            : "cat -- '素材 示例.txt'; printf diagnostic >&2; printf ran > ran.txt";
+        Future<Map<String, dynamic>> execute(
+          String command,
+          String callId, {
+          String? cwd,
+          int? timeout,
+          AgentCancellationToken? cancellation,
+        }) => manager.executeTool(
+          name: tool,
+          callId: callId,
+          context: ToolExecutionContext(
+            sessionId: 'owner',
+            sourceSessionId: 'owner',
+            sourceTurnId: 'turn',
+            cancellationToken: cancellation,
+          ),
+          input: {'command': command, 'workdir': ?cwd, 'timeout': ?timeout},
+        );
+
+        final rejectedRequest = broker.stream.firstWhere(
+          (rows) => rows.isNotEmpty,
+        );
+        final rejected = execute(command, 'rejected');
+        final request = (await rejectedRequest).single;
+        expect(request.action, shellExecutePermission);
+        expect(request.targetPath, await workdir.resolveSymbolicLinks());
+        expect(request.arguments['command'], command);
+        expect(await marker.exists(), false);
+        await broker.resolve(request, allow: false);
+        expect((await rejected)['error_code'], 'permission_denied');
+        expect(await marker.exists(), false);
+
+        final allowedRequest = broker.stream.firstWhere(
+          (rows) => rows.isNotEmpty,
+        );
+        final allowed = execute(command, 'allowed');
+        await broker.resolve((await allowedRequest).single, allow: true);
+        final response = await allowed;
+        expect(response['status'], 'completed', reason: '$response');
+        final result = response['result'] as Map;
+        expect(result['exit_code'], 0);
+        expect((result['stdout'] as String).trim(), 'source material');
+        expect(result['stderr'], 'diagnostic');
+        expect(await marker.exists(), true);
+
+        final skills = AgentSkillFileStore(() async => root);
+        await skills.migrateLegacy(appDb);
+        final installed = await skills.save(
+          const NovelAgentSkillModel(
+            id: 'shell_skill',
+            sourceKind: AgentSkillSourceKind.novelLocal,
+            name: 'shell-skill',
+            description: 'read an asset',
+            prompt: 'Run the script in scripts/',
+          ),
+          files: {
+            'assets/value.txt': utf8.encode('from a skill asset'),
+            if (Platform.isWindows)
+              'scripts/read.cmd': utf8.encode(r'@type assets\value.txt')
+            else
+              'scripts/read.sh': utf8.encode("cat -- assets/value.txt"),
+          },
+        );
+        final skillRequest = broker.stream.firstWhere(
+          (rows) => rows.isNotEmpty,
+        );
+        final skillProcess = execute(
+          Platform.isWindows
+              ? r'cmd.exe /d /c scripts\read.cmd'
+              : 'bash scripts/read.sh',
+          'installed-skill',
+          cwd: installed.skillRoot!,
+        );
+        final skillApproval = (await skillRequest).single;
+        expect(
+          skillApproval.targetPath,
+          await Directory(installed.skillRoot!).resolveSymbolicLinks(),
+        );
+        await broker.resolve(skillApproval, allow: true);
+        final skillResult = (await skillProcess)['result'] as Map;
+        expect(skillResult['exit_code'], 0);
+        expect((skillResult['stdout'] as String).trim(), 'from a skill asset');
+
+        if (Platform.isMacOS || Platform.isLinux) {
+          final outside = await Directory('${root.path}/outside').create();
+          final other = await Directory('${root.path}/other').create();
+          final link = await Link(
+            '${workdir.path}/linked',
+          ).create(outside.path);
+          final resolved = await outside.resolveSymbolicLinks();
+
+          final linkedRequest = broker.stream.firstWhere(
+            (rows) => rows.isNotEmpty,
+          );
+          final linked = execute('pwd -P', 'linked-cwd', cwd: 'linked');
+          final linkedApproval = (await linkedRequest).single;
+          await broker.resolve(linkedApproval, allow: true);
+          final linkedResult = await linked;
+          expect(linkedResult['status'], 'completed', reason: '$linkedResult');
+          expect(
+            ((linkedResult['result'] as Map)['stdout'] as String).trim(),
+            resolved,
+          );
+          expect(linkedApproval.targetPath, resolved);
+
+          final changedRequest = broker.stream.firstWhere(
+            (rows) => rows.isNotEmpty,
+          );
+          final changed = execute(
+            'printf ran > changed-cwd.txt',
+            'changed-cwd',
+            cwd: link.path,
+          );
+          final changedApproval = (await changedRequest).single;
+          expect(changedApproval.targetPath, resolved);
+          await link.update(other.path);
+          await broker.resolve(changedApproval, allow: true);
+          expect((await changed)['error_code'], 'conflict');
+          expect(await File('${outside.path}/changed-cwd.txt').exists(), false);
+          expect(await File('${other.path}/changed-cwd.txt').exists(), false);
+        }
+
+        await permissions.setRule(
+          shellExecutePermission,
+          const ToolPermissionScope.global(),
+          ToolPermissionDecision.allow,
+        );
+        final noMatch = await execute(
+          Platform.isWindows
+              ? "Write-Output 'checked'; [Console]::Error.Write('diagnostic'); exit 1"
+              : "printf checked; printf diagnostic >&2; grep -q -- 'never matches' '素材 示例.txt'",
+          'nonzero-exit',
+        );
+        expect(noMatch['ok'], true, reason: '$noMatch');
+        expect(noMatch['status'], 'completed');
+        final noMatchResult = noMatch['result'] as Map;
+        expect(noMatchResult['ok'], true);
+        expect(noMatchResult['exit_code'], 1);
+        expect((noMatchResult['stdout'] as String).trim(), 'checked');
+        expect(noMatchResult['stderr'], 'diagnostic');
+        for (final result in [noMatch, noMatchResult]) {
+          expect(result, isNot(contains('error')));
+          expect(result, isNot(contains('error_code')));
+        }
+
+        Future<bool> workerIsRunning(int pid) async {
+          if (Platform.isWindows) {
+            final tasks = await Process.run('tasklist.exe', [
+              '/FI',
+              'PID eq $pid',
+              '/FO',
+              'CSV',
+              '/NH',
+            ]);
+            expect(tasks.exitCode, 0, reason: '${tasks.stderr}');
+            return (tasks.stdout as String).contains(',"$pid",');
+          }
+          final status = await Process.run('ps', ['-o', 'stat=', '-p', '$pid']);
+          return status.exitCode == 0 &&
+              !(status.stdout as String).trimLeft().startsWith('Z');
+        }
+
+        Future<void> expectWorkerStopped(File pidFile) async {
+          final pid = int.parse((await pidFile.readAsString()).trim());
+          final deadline = DateTime.now().add(const Duration(seconds: 2));
+          var alive = await workerIsRunning(pid);
+          while (alive && DateTime.now().isBefore(deadline)) {
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+            alive = await workerIsRunning(pid);
+          }
+          if (alive) {
+            Process.killPid(pid, ProcessSignal.sigkill);
+          }
+          expect(alive, false, reason: 'Shell worker $pid is still running');
+        }
+
+        const windowsWorker = r'''
+$worker = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList '-NoProfile -NonInteractive -Command Start-Sleep -Seconds 30' -NoNewWindow -PassThru
+''';
+        if (Platform.isWindows) {
+          final dollarInput = await execute(
+            r"$input = 'from-dollar-input'; Write-Output $input",
+            'dollar-input',
+          );
+          expect(dollarInput['status'], 'completed', reason: '$dollarInput');
+          expect((dollarInput['result'] as Map)['exit_code'], 0);
+          expect(
+            ((dollarInput['result'] as Map)['stdout'] as String).trim(),
+            'from-dollar-input',
+          );
+
+          final parseError = await execute(
+            r'Write-Output "unterminated',
+            'parse-error',
+          );
+          expect(parseError['status'], 'completed', reason: '$parseError');
+          expect(
+            (parseError['result'] as Map)['exit_code'],
+            isNot(anyOf(isNull, 0)),
+          );
+          expect((parseError['result'] as Map)['stderr'], isNotEmpty);
+
+          final nativeFailure = await execute(
+            r'& "$env:SystemRoot\System32\cmd.exe" /d /c exit 37',
+            'nonzero-native-exit',
+          );
+          expect((nativeFailure['result'] as Map)['exit_code'], 1);
+
+          final parentExited = await execute(
+            "$windowsWorker\nSet-Content -LiteralPath 'parent-exited.pid' -Value \$worker.Id\nexit 0",
+            'parent-exited',
+            timeout: 5000,
+          );
+          await expectWorkerStopped(File('${workdir.path}/parent-exited.pid'));
+          expect(parentExited['status'], 'completed', reason: '$parentExited');
+          expect((parentExited['result'] as Map)['exit_code'], 0);
+        }
+
+        final timedOut = await execute(
+          Platform.isWindows
+              ? "$windowsWorker\nSet-Content -LiteralPath 'timed-out.pid' -Value \$worker.Id\nStart-Sleep -Seconds 30"
+              : r'''
+# Suspend the launcher so it cannot run a signal trap.
+kill -STOP "$PPID"
+bash -c 'printf "%s\n" "$$" > timed-out.pid; exec sleep 20' | cat
+''',
+          'timed-out',
+          timeout: Platform.isWindows ? 4000 : 1000,
+        );
+        expect(timedOut['ok'], false, reason: '$timedOut');
+        expect(timedOut['status'], 'failed');
+        expect(timedOut['error_code'], 'deadline_exceeded');
+        expect((timedOut['result'] as Map)['timed_out'], true);
+        await expectWorkerStopped(File('${workdir.path}/timed-out.pid'));
+        expect(
+          (timedOut['result'] as Map)['exit_code'],
+          isNot(anyOf(isNull, 0)),
+        );
+
+        final immediateTimeout = await execute(
+          Platform.isWindows ? 'Start-Sleep -Seconds 20' : 'sleep 20',
+          'immediate-timeout',
+          timeout: 1,
+        );
+        expect(immediateTimeout['ok'], false, reason: '$immediateTimeout');
+        expect(immediateTimeout['status'], 'failed');
+        expect(immediateTimeout['error_code'], 'deadline_exceeded');
+        expect((immediateTimeout['result'] as Map)['timed_out'], true);
+        expect(
+          (immediateTimeout['result'] as Map)['exit_code'],
+          isNot(anyOf(isNull, 0)),
+        );
+
+        final cancellation = AgentCancellationController();
+        final running = execute(
+          Platform.isWindows
+              ? "$windowsWorker\nSet-Content -LiteralPath 'started.txt' -Value \$worker.Id\nStart-Sleep -Seconds 30"
+              : r'''bash -c 'printf "%s\n" "$$" > started.txt; exec sleep 20' | cat''',
+          'cancelled',
+          cancellation: cancellation.token,
+        );
+        final started = File('${workdir.path}/started.txt');
+        final deadline = DateTime.now().add(const Duration(seconds: 8));
+        Future<bool> hasStarted() async =>
+            await started.exists() && await started.length() > 0;
+        while (!await hasStarted() && DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+        cancellation.cancel();
+        expect(await hasStarted(), true);
+        final cancelled = await running.timeout(const Duration(seconds: 5));
+        expect(cancelled['ok'], false);
+        expect(cancelled['status'], 'cancelled');
+        expect(cancelled['error_code'], 'cancelled');
+        expect(
+          (cancelled['result'] as Map)['exit_code'],
+          isNot(anyOf(isNull, 0)),
+        );
+        await expectWorkerStopped(started);
+      },
+      skip: !(Platform.isMacOS || Platform.isLinux || Platform.isWindows),
+    );
 
     test(
       'ffmpeg frames validates input and obeys files.read permission',
@@ -1118,7 +1511,7 @@ void main() {
         expect(first['ok'], true, reason: '$first');
         await container.pump();
         expect(
-          container.exists(imageGenerationCallbackProvider('work')),
+          container.read(imageGenerationCallbackProvider('work').exists),
           isFalse,
         );
         // 模拟桌面切到另一作品，已有会话的照片仍归属发起作品。
@@ -1149,7 +1542,10 @@ void main() {
         });
         expect(second['ok'], true, reason: '$second');
         await container.pump();
-        expect(container.exists(imageEditCallbackProvider('work')), isFalse);
+        expect(
+          container.read(imageEditCallbackProvider('work').exists),
+          isFalse,
+        );
         final subscription = container.listen(
           aiChatSessionProvider('image-result'),
           (_, _) {},
@@ -1549,10 +1945,7 @@ void main() {
       final pages = <String>[];
       int? offset;
       for (var i = 0; i < 4; i++) {
-        final result = await runDebugLog({
-          'limit': 1,
-          if (offset != null) 'offset': offset,
-        });
+        final result = await runDebugLog({'limit': 1, 'offset': ?offset});
         expect(result['ok'], isTrue, reason: '$result');
         expect(result['truncated'], isFalse);
         pages.add(result['output'] as String);

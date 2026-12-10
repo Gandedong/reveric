@@ -12,10 +12,12 @@ import '../../localization/locale_keys.dart';
 import '../ai_provider.dart'
     show AiProvider, AiProviderX, ModelIdSource, aiProviderTypeConfigFor;
 import '../provider_model.dart';
+import '../openrouter_media.dart';
 import 'catalog.dart';
 export 'catalog.dart';
 
 enum ImageProtocol {
+  compshare_image,
   moss_image,
   agnes_image,
   qwen_image,
@@ -84,19 +86,26 @@ class AtlasCloudImageOptions extends ImageProtocolOptions {
 class ImageChannelModel {
   const ImageChannelModel({
     required this.catalogId,
+    this.discoveredCapabilities,
     this.includedInPresets = true,
     this._capabilities = const ImageModelCapabilities(),
     this._requestDefaults = const ImageRequestDefaults(),
     this.protocolOptions,
   });
   final String catalogId;
+  final ImageModelCapabilities? discoveredCapabilities;
   final bool includedInPresets;
   final ImageModelCapabilities _capabilities;
   final ImageRequestDefaults _requestDefaults;
   final ImageProtocolOptions? protocolOptions;
-  ImageModelCatalogEntry get model => imageModelsCatalog[catalogId]!;
-  ImageModelCapabilities get capabilities =>
-      model.capabilities.merge(_capabilities);
+  ImageModelCatalogEntry get model =>
+      imageModelsCatalog[catalogId] ??
+      const ImageModelCatalogEntry(
+        capabilities: ImageModelCapabilities(unlimitedReferences: true),
+      );
+  ImageModelCapabilities get capabilities => model.capabilities
+      .merge(discoveredCapabilities ?? const ImageModelCapabilities())
+      .merge(_capabilities);
   ImageRequestDefaults get requestDefaults =>
       model.requestDefaults.merge(_requestDefaults);
 }
@@ -110,6 +119,99 @@ const _openrouterDefaults = ImageRequestDefaults(
 
 final imageChannelModels = <ImageProtocol, Map<String, ImageChannelModel>>{
   ..._listedImageChannels,
+  ImageProtocol.compshare_image: {
+    'Qwen-Image-2.1': const ImageChannelModel(
+      catalogId: 'Qwen-Image-2.1',
+      capabilities: ImageModelCapabilities(
+        referenceTransport: ImageReferenceTransport.uploaded,
+        ratios: {'1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3'},
+        resolutions: {'1K', '2K'},
+        maxReferences: 10,
+        unlimitedReferences: false,
+        sizes: {
+          '1K': {
+            '1:1': '1024x1024',
+            '16:9': '1376x768',
+            '9:16': '768x1376',
+            '4:3': '1200x896',
+            '3:4': '896x1200',
+            '3:2': '1264x848',
+            '2:3': '848x1264',
+          },
+          '2K': {
+            '1:1': '2048x2048',
+            '16:9': '2752x1536',
+            '9:16': '1536x2752',
+            '4:3': '2400x1792',
+            '3:4': '1792x2400',
+            '3:2': '2528x1696',
+            '2:3': '1696x2528',
+          },
+        },
+      ),
+      requestDefaults: ImageRequestDefaults(outputFormat: ConfigValue('png')),
+    ),
+    // https://www.compshare.cn/docs/minimax-h3/api/minimax-h3-image-api
+    'MiniMax-H3-Image': const ImageChannelModel(
+      catalogId: 'MiniMax-H3-Image',
+      capabilities: ImageModelCapabilities(
+        referenceTransport: ImageReferenceTransport.uploaded,
+        ratios: {
+          '1:1',
+          '16:9',
+          '9:16',
+          '21:9',
+          '5:4',
+          '4:3',
+          '3:2',
+          '2:3',
+          '3:4',
+          '4:5',
+        },
+        maxReferences: 10,
+        maxPixels: ConfigValue(null),
+        sizes: {
+          '1K': {
+            '1:1': '1024x1024',
+            '16:9': '1376x768',
+            '9:16': '768x1376',
+            '21:9': '1568x672',
+            '5:4': '1152x928',
+            '4:3': '1184x896',
+            '3:2': '1248x832',
+            '2:3': '832x1248',
+            '3:4': '896x1184',
+            '4:5': '928x1152',
+          },
+          '2K': {
+            '1:1': '2048x2048',
+            '16:9': '2720x1536',
+            '9:16': '1536x2720',
+            '21:9': '3136x1344',
+            '5:4': '2304x1824',
+            '4:3': '2368x1760',
+            '3:2': '2496x1664',
+            '2:3': '1664x2496',
+            '3:4': '1760x2368',
+            '4:5': '1824x2304',
+          },
+          '4K': {
+            '1:1': '4096x4096',
+            '16:9': '5472x3072',
+            '9:16': '3072x5472',
+            '21:9': '6272x2688',
+            '5:4': '4576x3648',
+            '4:3': '4736x3552',
+            '3:2': '5024x3360',
+            '2:3': '3360x5024',
+            '3:4': '3552x4736',
+            '4:5': '3648x4576',
+          },
+        },
+      ),
+      requestDefaults: ImageRequestDefaults(responseFormat: ConfigValue(null)),
+    ),
+  },
   ImageProtocol.moss_image: {
     for (final id in ['moss-image-base-1.0', 'moss-image-sft-1.0'])
       id: ImageChannelModel(catalogId: id),
@@ -142,7 +244,14 @@ final imageChannelModels = <ImageProtocol, Map<String, ImageChannelModel>>{
       includedInPresets: false,
     ),
   },
-  ImageProtocol.openai_images: _pixelSizeChannels,
+  ImageProtocol.openai_images: {
+    ..._pixelSizeChannels,
+    for (final id in imageModelsCatalog['gpt-image-2.6']!.aliases)
+      id: const ImageChannelModel(
+        catalogId: 'gpt-image-2.6',
+        includedInPresets: false,
+      ),
+  },
   ImageProtocol.codex_image: _pixelSizeChannels,
   ImageProtocol.gemini_image: _geminiChannels,
   ImageProtocol.purefox_media: {
@@ -153,9 +262,21 @@ final imageChannelModels = <ImageProtocol, Map<String, ImageChannelModel>>{
       id: const ImageChannelModel(
         catalogId: 'gpt-image-2.6',
         includedInPresets: false,
-        capabilities: ImageModelCapabilities(complexityLevels: {}),
-        requestDefaults: ImageRequestDefaults(complexity: ConfigValue(null)),
+        capabilities: _purefoxImageCapabilities,
+        requestDefaults: ImageRequestDefaults(
+          complexity: ConfigValue(null),
+          size: ConfigValue(null),
+        ),
       ),
+    'gemini-nano-banana-3': const ImageChannelModel(
+      catalogId: 'gemini-nano-banana-3',
+      includedInPresets: false,
+      capabilities: _purefoxImageCapabilities,
+      requestDefaults: ImageRequestDefaults(
+        complexity: ConfigValue(null),
+        size: ConfigValue(null),
+      ),
+    ),
   },
   // https://platform.minimax.io/docs/api-reference/image-generation-h3-generations
   ImageProtocol.minimax_image: {
@@ -195,8 +316,8 @@ const _listedImageChannels = <ImageProtocol, Map<String, ImageChannelModel>>{
     // https://static.atlascloud.ai/model/schema/openai-gpt-image-2.6-sunburst-text-to-image.json
     'openai/gpt-image-2.6-sunburst/text-to-image': ImageChannelModel(
       catalogId: 'gpt-image-2.6',
-      capabilities: _atlasGptImage25Capabilities,
-      requestDefaults: _atlasGptImage25Defaults,
+      capabilities: _atlasGptImageCapabilities,
+      requestDefaults: _atlasGptImageDefaults,
       protocolOptions: AtlasCloudImageOptions(
         editModel: 'openai/gpt-image-2.6-sunburst/edit',
         qualityLevels: {'auto', 'low', 'medium', 'high', 'xhigh', 'max'},
@@ -204,8 +325,8 @@ const _listedImageChannels = <ImageProtocol, Map<String, ImageChannelModel>>{
     ),
     'openai/gpt-image-2.6-flare/text-to-image': ImageChannelModel(
       catalogId: 'gpt-image-2.6',
-      capabilities: _atlasGptImage25Capabilities,
-      requestDefaults: _atlasGptImage25Defaults,
+      capabilities: _atlasGptImageCapabilities,
+      requestDefaults: _atlasGptImageDefaults,
       protocolOptions: AtlasCloudImageOptions(
         editModel: 'openai/gpt-image-2.6-flare/edit',
         qualityLevels: {'auto', 'low', 'medium', 'high', 'xhigh', 'max'},
@@ -214,8 +335,8 @@ const _listedImageChannels = <ImageProtocol, Map<String, ImageChannelModel>>{
     // https://static.atlascloud.ai/model/schema/openai-gpt-image-2.5-sunburst-text-to-image.json
     'openai/gpt-image-2.5-sunburst/text-to-image': ImageChannelModel(
       catalogId: 'gpt-image-2.5-sunburst',
-      capabilities: _atlasGptImage25Capabilities,
-      requestDefaults: _atlasGptImage25Defaults,
+      capabilities: _atlasGptImageCapabilities,
+      requestDefaults: _atlasGptImageDefaults,
       protocolOptions: AtlasCloudImageOptions(
         editModel: 'openai/gpt-image-2.5-sunburst/edit',
         qualityLevels: {'auto', 'low', 'medium', 'high', 'xhigh', 'max'},
@@ -223,8 +344,8 @@ const _listedImageChannels = <ImageProtocol, Map<String, ImageChannelModel>>{
     ),
     'openai/gpt-image-2.5-flare/text-to-image': ImageChannelModel(
       catalogId: 'gpt-image-2.5-flare',
-      capabilities: _atlasGptImage25Capabilities,
-      requestDefaults: _atlasGptImage25Defaults,
+      capabilities: _atlasGptImageCapabilities,
+      requestDefaults: _atlasGptImageDefaults,
       protocolOptions: AtlasCloudImageOptions(
         editModel: 'openai/gpt-image-2.5-flare/edit',
         qualityLevels: {'auto', 'low', 'medium', 'high', 'xhigh', 'max'},
@@ -423,6 +544,17 @@ const _listedImageChannels = <ImageProtocol, Map<String, ImageChannelModel>>{
       includedInPresets: false,
       requestDefaults: _openrouterDefaults,
     ),
+    // OpenRouter 的 Google 生图端点不支持透传 thinkingLevel，空集盖掉目录里的思考强度档位。
+    'google/gemini-nano-banana-3': ImageChannelModel(
+      catalogId: 'gemini-nano-banana-3',
+      capabilities: ImageModelCapabilities(complexityLevels: {}),
+      requestDefaults: ImageRequestDefaults(
+        size: ConfigValue(null),
+        responseFormat: ConfigValue(null),
+        outputFormat: ConfigValue(null),
+        complexity: ConfigValue(null),
+      ),
+    ),
     'google/gemini-nano-banana-2.1': ImageChannelModel(
       catalogId: 'gemini-nano-banana-2.1',
       requestDefaults: _openrouterDefaults,
@@ -481,18 +613,22 @@ const _listedImageChannels = <ImageProtocol, Map<String, ImageChannelModel>>{
     ),
     'openai/gpt-image-2.6-sunburst': ImageChannelModel(
       catalogId: 'gpt-image-2.6',
+      capabilities: _openrouterGptImageCapabilities,
       requestDefaults: _openrouterDefaults,
     ),
     'openai/gpt-image-2.6-flare': ImageChannelModel(
       catalogId: 'gpt-image-2.6',
+      capabilities: _openrouterGptImageCapabilities,
       requestDefaults: _openrouterDefaults,
     ),
     'openai/gpt-image-2.5-sunburst': ImageChannelModel(
       catalogId: 'gpt-image-2.5-sunburst',
+      capabilities: _openrouterGptImageCapabilities,
       requestDefaults: _openrouterDefaults,
     ),
     'openai/gpt-image-2.5-flare': ImageChannelModel(
       catalogId: 'gpt-image-2.5-flare',
+      capabilities: _openrouterGptImageCapabilities,
       requestDefaults: _openrouterDefaults,
     ),
     'microsoft/mai-image-2.6': ImageChannelModel(
@@ -886,14 +1022,32 @@ const _listedImageChannels = <ImageProtocol, Map<String, ImageChannelModel>>{
 /// 中识别目录型号。找不到时返回 null，是否允许使用由业务层决定。
 ImageChannelModel? lookupImageChannelModel(
   String providerType,
-  String? modelId,
-) {
+  String? modelId, {
+  String? providerId,
+}) {
   final config = aiProviderTypeConfigFor(providerType);
   final models = imageChannelModels[config?.imageProtocol];
   if (config == null || models == null) {
     return null;
   }
   final exact = models[modelId?.trim()];
+  if (config.imageProtocol == ImageProtocol.openrouter_image &&
+      modelId != null) {
+    final catalogId = exact?.catalogId ?? recognizeImageModel(modelId);
+    final discovered = openRouterImages[providerId]?[modelId.trim()];
+    if (catalogId != null || discovered != null) {
+      return ImageChannelModel(
+        catalogId: catalogId ?? modelId,
+        discoveredCapabilities: discovered,
+        includedInPresets: exact?.includedInPresets ?? false,
+        capabilities: const ImageModelCapabilities(
+          sizes: {},
+        ).merge(exact?._capabilities ?? const ImageModelCapabilities()),
+        requestDefaults: exact?._requestDefaults ?? _openrouterDefaults,
+        protocolOptions: exact?.protocolOptions,
+      );
+    }
+  }
   if (exact != null || config.modelIdSource == ModelIdSource.registered) {
     return exact;
   }
@@ -949,6 +1103,7 @@ String? imageComplexityFor(
 
 /// 目录外的档位返回 null，由界面直接显示原值。
 String? imageComplexityLabelKey(String level) => switch (level) {
+  'minimal' => LocaleKeys.commonComplexityMinimal,
   'low' => LocaleKeys.commonComplexityLow,
   'medium' => LocaleKeys.commonComplexityMedium,
   'high' => LocaleKeys.commonComplexityHigh,
@@ -969,20 +1124,16 @@ final _pixelSizeChannels = {
     catalogId: 'gpt-image-2',
     includedInPresets: false,
   ),
-  for (final id in ['gpt-image-2.5-flare', 'gpt-image-2.5-sunburst'])
-    id: ImageChannelModel(
-      catalogId: id,
-      includedInPresets: false,
-      capabilities: _atlasGptImage25Capabilities,
-      requestDefaults: _atlasGptImage25Defaults,
-    ),
   for (final entry in imageModelsCatalog.entries)
-    if (entry.value.capabilities.sizes.isNotEmpty)
+    if (entry.value.capabilities.sizes.isNotEmpty &&
+        entry.key != 'gpt-image-2.6')
       entry.key: ImageChannelModel(
         catalogId: entry.key,
         includedInPresets: false,
       ),
 };
+
+const _openrouterGptImageCapabilities = ImageModelCapabilities(sizes: {});
 
 // Gemini 直连与网关共用 generateContent 契约，直接沿用目录登记的 Gemini 能力。
 final _geminiChannels = {
@@ -1015,14 +1166,26 @@ const _atlasBananaDefaults = ImageRequestDefaults(
   outputFormat: ConfigValue('png'),
 );
 
-// AtlasCloud accepts WIDTHxHEIGHT; each edge must be divisible by 16.
-const _atlasGptImage25Capabilities = ImageModelCapabilities(
-  ratios: {'1:1', '4:3', '3:4', '16:9', '9:16'},
-  resolutions: {'1K', '2K', '4K'},
+const _atlasGptImageCapabilities = ImageModelCapabilities(
   maxReferences: 16,
-  maxPixels: ConfigValue(8294400),
-  maxAspectRatio: ConfigValue(3),
   // 这组 schema 没有 complexity，空集盖掉目录里 2.6 的复杂度档位。
+  complexityLevels: {},
+);
+const _atlasGptImageDefaults = ImageRequestDefaults(
+  size: gptImageCustomDefaultSize,
+  outputFormat: ConfigValue('png'),
+);
+
+/// PureFox 媒体网关按像素 `size` 决定画幅与清晰度档位；`quality` 传 1K/2K/4K
+/// 时上游不识别，会回落 1:1。画幅取站点 `/v1/models` 声明的集合。
+const _purefoxImageCapabilities = ImageModelCapabilities(
+  ratios: {'1:1', '4:3', '3:4', '16:9', '9:16', '21:9'},
+  resolutions: {'1K', '2K', '4K'},
+  maxReferences: 4,
+  minPixels: ConfigValue(null),
+  maxPixels: ConfigValue(null),
+  maxAspectRatio: ConfigValue(null),
+  // 这组端点没有复杂度档位，空集盖掉目录里 2.6 的复杂度档位。
   complexityLevels: {},
   sizes: {
     '1K': {
@@ -1031,6 +1194,7 @@ const _atlasGptImage25Capabilities = ImageModelCapabilities(
       '3:4': '768x1024',
       '16:9': '1536x864',
       '9:16': '864x1536',
+      '21:9': '1536x658',
     },
     '2K': {
       '1:1': '2048x2048',
@@ -1038,17 +1202,15 @@ const _atlasGptImage25Capabilities = ImageModelCapabilities(
       '3:4': '1536x2048',
       '16:9': '2048x1152',
       '9:16': '1152x2048',
+      '21:9': '3072x1316',
     },
     '4K': {
-      '1:1': '2880x2880',
-      '4:3': '2880x2160',
-      '3:4': '2160x2880',
-      '16:9': '3840x2160',
-      '9:16': '2160x3840',
+      '1:1': '4096x4096',
+      '4:3': '4096x3072',
+      '3:4': '3072x4096',
+      '16:9': '4096x2304',
+      '9:16': '2304x4096',
+      '21:9': '6144x2632',
     },
   },
-);
-const _atlasGptImage25Defaults = ImageRequestDefaults(
-  size: ConfigValue('1024x1024'),
-  outputFormat: ConfigValue('png'),
 );

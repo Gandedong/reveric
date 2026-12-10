@@ -31,9 +31,61 @@ const _seedanceImageFormats = {
 const _videoFormats = {'video/mp4', 'video/quicktime'};
 const _audioFormats = {'audio/mpeg', 'audio/wav', 'audio/x-wav'};
 
+// https://www.bach.art/api/docs/bach_1_0_pro
+const _bach = VideoModelCatalogEntry(
+  capabilities: VideoModelCapabilities(
+    modes: [...VideoMode.generationModes, VideoMode.video_edit],
+    resolutions: {'1080p', '4k', '480p'},
+    ratios: {'16:9', '9:16', '4:3', '3:4', '21:9', '1:1', 'adaptive'},
+    durations: {5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16},
+    frameRoles: {VideoInputRole.first_frame, VideoInputRole.last_frame},
+    maxReferences: 12,
+    maxPromptCharacters: ConfigValue(6500),
+    supportsAudioOnlyReference: false,
+    supportsAdaptiveTextRatio: true,
+    supportsLastFrameOnly: true,
+    framesRequireAdaptiveRatio: true,
+    references: {
+      VideoMediaKind.image: VideoReferenceLimits(
+        maxCount: 9,
+        maxSizeMb: ConfigValue(10),
+        mimeTypes: ConfigValue(_imageFormats),
+        minDimension: ConfigValue(320),
+        maxDimension: ConfigValue(6000),
+        minRatio: ConfigValue(0.4),
+        maxRatio: ConfigValue(2.5),
+      ),
+      VideoMediaKind.video: VideoReferenceLimits(
+        maxCount: 3,
+        maxSizeMb: ConfigValue(30),
+        mimeTypes: ConfigValue(_videoFormats),
+        minDimension: ConfigValue(320),
+        maxDimension: ConfigValue(6000),
+        minRatio: ConfigValue(0.25),
+        maxRatio: ConfigValue(4),
+        minDurationMs: ConfigValue(2000),
+        maxDurationMs: ConfigValue(15000),
+        maxTotalDurationMs: ConfigValue(15000),
+      ),
+      VideoMediaKind.audio: VideoReferenceLimits(
+        maxCount: 3,
+        maxSizeMb: ConfigValue(15),
+        mimeTypes: ConfigValue(_audioFormats),
+        minDurationMs: ConfigValue(2000),
+        maxDurationMs: ConfigValue(15000),
+        maxTotalDurationMs: ConfigValue(15000),
+      ),
+    },
+  ),
+  requestDefaults: VideoRequestDefaults(audio: ConfigValue(true)),
+);
+
 /// 官方 ID 对应的模型目录；渠道名称通过 [lookupVideoModel] 匹配已登记别名。
 /// 运行时目录：获取模型后可登记站点返回的动态型号。
 final Map<String, VideoModelCatalogEntry> videoModelsCatalog = {
+  'Bach-1.0-Pro': _bach,
+  'Bach-1.0-Pro-Ads': _bach,
+  'Bach-1.0-Pro-Film': _bach,
   // AtlasCloud endpoint specifications: https://www.atlascloud.ai/docs/openapi-index
   'kwaivgi-kling-v4.0': VideoModelCatalogEntry(
     capabilities: VideoModelCapabilities(
@@ -76,7 +128,7 @@ final Map<String, VideoModelCatalogEntry> videoModelsCatalog = {
       },
       maxMiddleFrames: 8,
       maxReferences: 15,
-      modes: VideoMode.values,
+      modes: VideoMode.generationModes,
       supportsAdaptiveTextRatio: false,
       supportsAudioOnlyReference: false,
       references: {
@@ -93,7 +145,7 @@ final Map<String, VideoModelCatalogEntry> videoModelsCatalog = {
       durations: {5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15},
       frameRoles: {VideoInputRole.first_frame, VideoInputRole.last_frame},
       maxReferences: 12,
-      modes: VideoMode.values,
+      modes: VideoMode.generationModes,
       supportsAdaptiveTextRatio: false,
       supportsAudioOnlyReference: false,
       references: {
@@ -131,7 +183,7 @@ final Map<String, VideoModelCatalogEntry> videoModelsCatalog = {
       durations: {3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15},
       frameRoles: {VideoInputRole.first_frame},
       maxReferences: 9,
-      modes: VideoMode.values,
+      modes: VideoMode.generationModes,
       supportsAdaptiveTextRatio: false,
       supportsAudioOnlyReference: false,
       references: {
@@ -211,7 +263,7 @@ final Map<String, VideoModelCatalogEntry> videoModelsCatalog = {
       durations: {3, 4, 5, 6, 7, 8, 9, 10},
       frameRoles: {VideoInputRole.first_frame},
       maxReferences: 10,
-      modes: VideoMode.values,
+      modes: VideoMode.generationModes,
       supportsAdaptiveTextRatio: false,
       supportsAudioOnlyReference: false,
       references: {
@@ -293,7 +345,7 @@ final Map<String, VideoModelCatalogEntry> videoModelsCatalog = {
       durations: {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15},
       frameRoles: {VideoInputRole.first_frame, VideoInputRole.last_frame},
       maxReferences: 7,
-      modes: VideoMode.values,
+      modes: VideoMode.generationModes,
       supportsAdaptiveTextRatio: false,
       supportsAudioOnlyReference: false,
       references: {
@@ -311,7 +363,7 @@ final Map<String, VideoModelCatalogEntry> videoModelsCatalog = {
       durations: {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15},
       frameRoles: {VideoInputRole.first_frame, VideoInputRole.last_frame},
       maxReferences: 7,
-      modes: VideoMode.values,
+      modes: VideoMode.generationModes,
       supportsAdaptiveTextRatio: false,
       supportsAudioOnlyReference: false,
       references: {
@@ -329,7 +381,7 @@ final Map<String, VideoModelCatalogEntry> videoModelsCatalog = {
       durations: {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15},
       frameRoles: {VideoInputRole.first_frame},
       maxReferences: 7,
-      modes: VideoMode.values,
+      modes: VideoMode.generationModes,
       supportsAdaptiveTextRatio: false,
       supportsAudioOnlyReference: false,
       references: {
@@ -768,7 +820,7 @@ final Map<String, VideoModelCatalogEntry> videoModelsCatalog = {
                 VideoMode.first_frame,
                 VideoMode.first_last_frame,
               ]
-            : VideoMode.values,
+            : VideoMode.generationModes,
         frameRoles: {VideoInputRole.first_frame, VideoInputRole.last_frame},
         maxReferences: 7,
         supportsAudioOnlyReference: false,
@@ -803,6 +855,43 @@ final Map<String, VideoModelCatalogEntry> videoModelsCatalog = {
   ),
   'wan3.0-video': _wan,
   'wan3.0-video-prime': _wanPrime,
+  'magi-2': VideoModelCatalogEntry(
+    capabilities: VideoModelCapabilities(
+      resolutions: const {'1080p'},
+      ratios: const {'16:9', '9:16', '21:9', '4:3', '3:4', '1:1'},
+      durations: {for (var seconds = 4; seconds <= 30; seconds++) seconds},
+      maxPromptCharacters: const ConfigValue(15000),
+      maxReferences: 20,
+      references: const {
+        VideoMediaKind.image: VideoReferenceLimits(maxCount: 10),
+        VideoMediaKind.video: VideoReferenceLimits(maxCount: 5),
+        VideoMediaKind.audio: VideoReferenceLimits(maxCount: 5),
+      },
+    ),
+  ),
+  // https://platform.qianwenai.com/docs/models/happywan
+  'happywan': VideoModelCatalogEntry(
+    aliases: const {'happywan-prime'},
+    capabilities: VideoModelCapabilities(
+      modes: const [
+        ...VideoMode.generationModes,
+        VideoMode.video_edit,
+        VideoMode.video_extend,
+      ],
+      resolutions: const {'480P', '720P', '1080P'},
+      durations: {for (var seconds = 2; seconds <= 45; seconds++) seconds},
+      supportsAdaptiveTextRatio: true,
+      editUsesReferenceVideoLimits: true,
+      supportsLastFrameOnly: true,
+      maxReferences: 70,
+      references: const {
+        VideoMediaKind.image: VideoReferenceLimits(maxCount: 50),
+        VideoMediaKind.video: VideoReferenceLimits(maxCount: 10),
+        VideoMediaKind.audio: VideoReferenceLimits(maxCount: 10),
+      },
+    ),
+    requestDefaults: const VideoRequestDefaults(audio: ConfigValue(true)),
+  ),
 };
 
 // Only first/last-frame inputs are described here; no undocumented size limit.

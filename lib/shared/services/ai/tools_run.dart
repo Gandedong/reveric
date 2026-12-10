@@ -176,10 +176,12 @@ mixin _AiToolManagerRunMixin
       codemode: const {
         'list': _RunCodemodeAccess.read(),
         'read': _RunCodemodeAccess.read(),
+        'resolve-path': _RunCodemodeAccess.read(),
         'view-image': _RunCodemodeAccess.denied(
           'Image content must be viewed through a direct Run call.',
         ),
         'certify': _RunCodemodeAccess.write(),
+        'share': _RunCodemodeAccess.write(),
         'transcribe': _RunCodemodeAccess.write(),
         'separate-audio': _RunCodemodeAccess.write(),
       },
@@ -187,8 +189,10 @@ mixin _AiToolManagerRunMixin
       subcommands: const {
         'list': RunPermission.none(),
         'read': RunPermission.none(),
+        'resolve-path': RunPermission.none(),
         'view-image': RunPermission.none(),
         'certify': RunPermission.none(),
+        'share': RunPermission.none(),
         'transcribe': RunPermission.required('media.transcribe'),
         'separate-audio': RunPermission.none(),
       },
@@ -752,7 +756,7 @@ mixin _AiToolManagerRunMixin
     }
     if (owners.contains('providers') && subcommand == 'models') {
       return '\n[hint] Use Run providers models '
-          'provider_id=<id from providers list> kind=chat|image|video|audio.';
+          'provider_id=<id from providers list> kind=chat|image|video|audio|asr.';
     }
     final calls = owners.map((owner) => 'Run $owner $subcommand').join(' or ');
     return '\n[hint] "$subcommand" belongs to $calls.';
@@ -787,7 +791,10 @@ mixin _AiToolManagerRunMixin
         // These groups have no excluded actions, so their existing usage is safe.
         if (entry.key == 'assets') {
           lines.add(
-            'list options={type?, search?}; read options={id}; certify options={id, provider_id}. Returns asset metadata.',
+            'list options={type?, search?, work_id?}; read options={id}; '
+            'resolve-path options={asset_id} returns absolute_path; '
+            'certify options={id, provider_id}; share options={id}; '
+            'transcribe options={id, provider_id, model_id}.',
           );
         } else {
           lines.add(
@@ -1791,12 +1798,9 @@ mixin _AiToolManagerRunMixin
 
   /// 组装 `agent-skills search` 命令参数。
   ///
-  /// 临时：handler 侧会返回来源全量目录（不做 query 过滤），故此处 `query` /
-  /// `limit` 均非必需；`query` 可选透传仅供意图标注。详见
-  /// `AgentSkillsRunCommandHandler._search`。
+  /// query 用于缩小技能广场搜索范围，官方目录仅按类别和标签过滤。
   Map<String, dynamic> _runAgentSkillsSearch(Map<String, dynamic> options) {
     final command = <String, dynamic>{'action': 'search'};
-    // query 可选：不参与过滤，仅透传。
     final query = _optionalOption(options, 'query');
     if (query.isNotEmpty) {
       command['query'] = query;
@@ -2431,7 +2435,7 @@ String _runHelpText({
   required bool sessionOperations,
 }) {
   return '''Available commands:
-${operations ? _operationHelpLines(contentKind) : ''}${sessionOperations ? _sessionHelpLines : ''}  providers       List configured providers and inspect chat, image, video and audio models.
+${operations ? _operationHelpLines(contentKind) : ''}${sessionOperations ? _sessionHelpLines : ''}  providers       List configured providers and inspect their models.
   debug           Read or filter the application's logs with Run debug log when troubleshooting an app issue.
   sessions        List, read, and search saved AI conversations.
   map             Submit a map design draft for review in Cartographer.

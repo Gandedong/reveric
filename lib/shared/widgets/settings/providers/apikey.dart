@@ -7,7 +7,7 @@
 //   assets/translations/en/provider.json
 //   assets/translations/zh-CN/provider.json
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../components/reveric_badge.dart';
 import '../../../components/reveric_button.dart';
@@ -109,6 +109,7 @@ class _ApikeyCard extends StatelessWidget {
                 onPressed: () => openProviderChannelUrl(
                   context,
                   providerChannelUrls['apikey']!,
+                  providerType: 'apikey',
                 ),
               ),
               RevericButton.secondary(
@@ -116,6 +117,7 @@ class _ApikeyCard extends StatelessWidget {
                 onPressed: () => openProviderChannelUrl(
                   context,
                   'https://apikey.fun/pricing?aff=axonhub',
+                  providerType: 'apikey',
                 ),
               ),
             ],

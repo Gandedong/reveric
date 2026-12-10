@@ -31,7 +31,8 @@ import '../../logger/app_logger.dart';
 import '../../models/ai_chat_models.dart';
 import '../../models/ai_provider.dart';
 import '../../models/agent_skill.dart';
-import '../../models/agent_skill_reference.dart';
+import '../../models/novel_agent_skill.dart';
+import '../../providers/novel_agent_skill_providers.dart';
 import '../../models/content_kind.dart';
 import '../../models/novel_workspace.dart';
 import '../../models/queued_chat_message.dart';
@@ -270,28 +271,6 @@ class ChatScope {
   final String? workspaceTitle;
 }
 
-/// 将聊天发送门禁原因归类为稳定的失败码。
-@visibleForTesting
-String classifyChatBlockedFailureCode({
-  required String? providerId,
-  required String? model,
-  required AiProvider? config,
-}) {
-  if (providerId == null || model == null) {
-    return 'model_unavailable';
-  }
-  if (config == null || !config.enabled) {
-    return 'feature_not_enabled';
-  }
-  if (!config.hasCredentialConfiguration) {
-    return 'api_key_missing';
-  }
-  if (!config.availableModels.contains(model)) {
-    return 'model_unavailable';
-  }
-  return 'feature_not_enabled';
-}
-
 /// 真正触碰 UI 的副作用 + 平台专属动作，注入回调；移动端给空/部分实现。
 class ChatHost {
   const ChatHost({
@@ -429,7 +408,6 @@ class ChatSessionController {
     required this.store,
     required this.promptBuilder,
     required this.availableSubAgents,
-    this.availableSkills = const [],
     required this.aiPromptService,
     required AiSessionContext promptContext,
     this.nextActionEnvironment = const ChatNextActionEnvironment(),
@@ -445,8 +423,6 @@ class ChatSessionController {
   final ChatPromptBuilder promptBuilder;
   final List<SubAgent> availableSubAgents;
 
-  /// slash 面板可加载的技能（与菜单同源）。用于把 skill chip 解析成完整指令直接注入。
-  final List<SkillDefinition> availableSkills;
   final AiPromptService aiPromptService;
   final AiSessionContext promptContext;
 
@@ -476,10 +452,11 @@ class ChatSessionController {
     if (saved.isNotEmpty || draft == null || draft.attachments.isEmpty) {
       return saved;
     }
+    if (sessionId == null || isTemporaryAiChatSessionId(sessionId)) {
+      host.onComposerWarning?.call(tr(LocaleKeys.aiChatSessionUnavailable));
+      return null;
+    }
     try {
-      if (sessionId == null || isTemporaryAiChatSessionId(sessionId)) {
-        throw const ChatAttachmentException('session_missing');
-      }
       final prepared = await ChatAttachmentOrchestrator().prepare(
         sessionId,
         ChatDraft(text, draft.attachments),
@@ -487,8 +464,8 @@ class ChatSessionController {
       );
       await hydrateChatBlocks(prepared, strict: true);
       return prepared;
-    } on ChatAttachmentException {
-      host.onComposerWarning?.call(tr(LocaleKeys.aiAttachmentFailed));
+    } on ChatAttachmentException catch (error) {
+      host.onComposerWarning?.call(tr(error.messageKey));
       return null;
     }
   }
@@ -693,8 +670,8 @@ class ChatSessionController {
         modelBlocks = blocks.isEmpty
             ? <MessageBlock>[]
             : await hydrateChatBlocks(blocks, strict: true);
-      } on ChatAttachmentException {
-        host.onComposerWarning?.call(tr(LocaleKeys.aiAttachmentFailed));
+      } on ChatAttachmentException catch (error) {
+        host.onComposerWarning?.call(tr(error.messageKey));
         return;
       } finally {
         runtime.isPreparingQueuedMessage = false;
@@ -826,6 +803,12 @@ class ChatSessionController {
       aiChatSessionProvider(targetSessionId),
       (_, _) {},
     );
+    // An existence subscription closes with this scope even when the session
+    // provider itself lives in the parent container.
+    final scopeLifetime = container.listen(
+      aiChatSessionProvider(targetSessionId).exists,
+      (_, _) {},
+    );
     final temporarySignal = materialized.temporarySignal;
     // 认领临时 signal、或本轮刚新建 session，两种情况都必须把真实 id 交还父级。
     // 只判 temporarySignal 会漏掉 activeSessionId 为 null 时直接 create 的路径：
@@ -848,8 +831,9 @@ class ChatSessionController {
           error: error,
           stackTrace: stackTrace,
         );
-        host.onComposerWarning?.call(tr(LocaleKeys.aiRequestFailed));
+        host.onComposerWarning?.call(tr(LocaleKeys.aiChatSessionOpenFailed));
         runtime.markRequestIdle(requestId, notifyOnComplete: false);
+        scopeLifetime.close();
         sessionKeepAlive.close();
         return;
       }
@@ -864,17 +848,19 @@ class ChatSessionController {
     var restoreContinuation = false;
     var sentBlocks = const <AiMessageBlock>[];
     try {
-      aiService = await runner.resolveAiService(
+      final resolution = await runner.resolveAiService(
         requestId: requestId,
         sessionId: targetSessionId,
       );
-      if (runtime.cancelledRequestIds.contains(requestId)) {
+      aiService = resolution.client;
+      if (scopeLifetime.closed ||
+          runtime.cancelledRequestIds.contains(requestId)) {
         aiService?.dispose();
         aiService = null;
         return;
       }
       if (aiService == null) {
-        _notifySendBlocked(currentSession);
+        _notifySendBlocked(currentSession, resolution.block!);
         return;
       }
 
@@ -939,7 +925,10 @@ class ChatSessionController {
           kind: 'slash_subagent_hint',
         );
       }
-      _deliverSlashChipReminds(targetSessionId, refs);
+      await _deliverSlashChipReminds(targetSessionId, refs);
+      if (runtime.cancelledRequestIds.contains(requestId)) {
+        return;
+      }
       logSendTiming('reminds_delivered');
 
       // slash chip（skill / subagent）名写入用户消息 metadata，供聊天记录气泡展示（随消息持久化）。
@@ -1004,31 +993,41 @@ class ChatSessionController {
 
       rethrow;
     } finally {
-      if (restoreContinuation &&
-          pendingHandoff?.isSessionContinuation == true &&
-          host.isMounted()) {
-        store.pendingHandoff ??= pendingHandoff;
-        store.attachedReferences = [
-          ...refs.where((ref) => !store.attachedReferences.contains(ref)),
-          ...store.attachedReferences,
-        ];
-        // clearComposer dropped the attachment atoms; rebuild them from blocks.
-        host.restoreComposerText?.call(
-          sentBlocks.isEmpty
-              ? trimmedText
-              : host.encodeComposerBlocks?.call(sentBlocks) ?? trimmedText,
-        );
+      try {
+        if (restoreContinuation &&
+            pendingHandoff?.isSessionContinuation == true &&
+            !scopeLifetime.closed &&
+            host.isMounted()) {
+          store.pendingHandoff ??= pendingHandoff;
+          store.attachedReferences = [
+            ...refs.where((ref) => !store.attachedReferences.contains(ref)),
+            ...store.attachedReferences,
+          ];
+          // clearComposer dropped the attachment atoms; rebuild them from blocks.
+          host.restoreComposerText?.call(
+            sentBlocks.isEmpty
+                ? trimmedText
+                : host.encodeComposerBlocks?.call(sentBlocks) ?? trimmedText,
+          );
+        }
+      } finally {
+        try {
+          // The runtime completes the request even after its scope is disposed.
+          runtime.markRequestIdle(
+            requestId,
+            notifyOnComplete: notifyOnComplete,
+          );
+          if (aiService != null) {
+            runtime.clearAiService(aiService);
+          }
+          if (!scopeLifetime.closed) {
+            await _flushQueuedMessageAfterRequest(targetSessionId, requestId);
+          }
+        } finally {
+          scopeLifetime.close();
+          sessionKeepAlive.close();
+        }
       }
-      sessionKeepAlive.close();
-      container
-          .read(aiChatRuntimeProvider(targetSessionId).notifier)
-          .markRequestIdle(requestId, notifyOnComplete: notifyOnComplete);
-      if (aiService != null) {
-        container
-            .read(aiChatRuntimeProvider(targetSessionId).notifier)
-            .clearAiService(aiService);
-      }
-      await _flushQueuedMessageAfterRequest(targetSessionId, requestId);
     }
   }
 
@@ -1061,7 +1060,7 @@ class ChatSessionController {
         'cannot materialize chat session: missing novel persistence '
         'temporarySessionId=$currentId novelId=$novelId',
       );
-      host.onComposerWarning?.call(tr(LocaleKeys.aiRequestFailed));
+      host.onComposerWarning?.call(tr(LocaleKeys.aiChatWorkUnavailable));
       return null;
     }
 
@@ -1078,7 +1077,7 @@ class ChatSessionController {
         'cannot materialize chat session without an adoption callback '
         'temporarySessionId=$signal novelId=$novelId',
       );
-      host.onComposerWarning?.call(tr(LocaleKeys.aiRequestFailed));
+      host.onComposerWarning?.call(tr(LocaleKeys.aiChatSessionOpenFailed));
       return null;
     }
     var createdByThisCall = false;
@@ -1140,7 +1139,7 @@ class ChatSessionController {
         error: error,
         stackTrace: stackTrace,
       );
-      host.onComposerWarning?.call(tr(LocaleKeys.aiRequestFailed));
+      host.onComposerWarning?.call(tr(LocaleKeys.aiChatSessionCreateFailed));
       return null;
     }
   }
@@ -1230,6 +1229,11 @@ class ChatSessionController {
           error: error,
           stackTrace: stackTrace,
         );
+        if (host.isMounted()) {
+          host.onComposerWarning?.call(
+            tr(LocaleKeys.aiChatModelSwitchSaveFailed),
+          );
+        }
         return null;
       }
     }
@@ -1327,12 +1331,13 @@ class ChatSessionController {
     var notifyOnComplete = false;
     late ChatTurnOutcome outcome;
     try {
-      aiService = await runner.resolveAiService(
+      final resolution = await runner.resolveAiService(
         requestId: requestId,
         sessionId: targetSessionId,
       );
+      aiService = resolution.client;
       if (aiService == null) {
-        _notifySendBlocked(session);
+        _notifySendBlocked(session, resolution.block!);
         return;
       }
 
@@ -1596,59 +1601,36 @@ class ChatSessionController {
     return container.read(aiChatSessionProvider(sessionId));
   }
 
-  String _classifyBlockedFailureCode(AiChatSessionState session) {
-    final providerId = session.providerId;
-    final model = session.model;
-    final config = providerId == null
-        ? null
-        : container.read(aiSettingsProvider).findConfigById(providerId);
-    return classifyChatBlockedFailureCode(
-      providerId: providerId,
-      model: model,
-      config: config,
-    );
-  }
-
   /// 发送被门禁拦住时给用户可见提示（桌面 composer notice / 移动端 snackbar）。
   ///
   /// 仅空会话（尚无历史）在绑定模型失效时自动弹出换模选择器作为便捷入口；
   /// 有历史的会话不自动弹出——用户可随时用 composer 的模型选择器换模，切换会
   /// 随下一次发送清理跨模型不可重放的私有推理状态（见 _applyPendingModelSelection）。
-  void _notifySendBlocked(AiChatSessionState session) {
-    final failureCode = _classifyBlockedFailureCode(session);
+  void _notifySendBlocked(AiChatSessionState session, ChatSendBlock block) {
     if (!host.isMounted()) {
       return;
     }
-    host.onComposerWarning?.call(_blockedSendUserMessage(session, failureCode));
-    final staleBoundModel =
-        failureCode == 'model_unavailable' &&
-        session.providerId != null &&
-        session.model != null;
-    if (staleBoundModel && session.messages.isEmpty) {
+    final hasHistory = session.messages.isNotEmpty;
+    final messageKey = switch (block) {
+      ChatSendBlock.session_unavailable => LocaleKeys.aiChatSessionUnavailable,
+      ChatSendBlock.model_not_selected => LocaleKeys.aiChatModelNotSelected,
+      ChatSendBlock.provider_missing => LocaleKeys.aiChatProviderMissing,
+      ChatSendBlock.provider_disabled => LocaleKeys.aiChatProviderDisabled,
+      ChatSendBlock.provider_unsupported =>
+        LocaleKeys.aiChatProviderUnsupported,
+      ChatSendBlock.provider_unavailable =>
+        LocaleKeys.aiChatProviderUnavailable,
+      ChatSendBlock.api_key_missing => LocaleKeys.aiApiKeyMissing,
+      ChatSendBlock.base_url_missing => LocaleKeys.aiChatProviderBaseUrlMissing,
+      ChatSendBlock.model_unavailable =>
+        hasHistory
+            ? LocaleKeys.aiModelUnavailable
+            : LocaleKeys.aiModelUnavailableReselect,
+    };
+    host.onComposerWarning?.call(tr(messageKey));
+    if (block == ChatSendBlock.model_unavailable && !hasHistory) {
       host.openModelSelector();
     }
-  }
-
-  String _blockedSendUserMessage(
-    AiChatSessionState session,
-    String failureCode,
-  ) {
-    return switch (failureCode) {
-      'api_key_missing' => tr(LocaleKeys.aiApiKeyMissing),
-      'model_unavailable' => _modelUnavailableUserMessage(session),
-      _ => tr(LocaleKeys.aiPleaseConfigure),
-    };
-  }
-
-  String _modelUnavailableUserMessage(AiChatSessionState session) {
-    if (session.providerId == null || session.model == null) {
-      return tr(LocaleKeys.aiPleaseConfigure);
-    }
-    // 有历史：引导新建会话，避免跨模型续聊。
-    if (session.messages.isNotEmpty) {
-      return tr(LocaleKeys.aiModelUnavailable);
-    }
-    return tr(LocaleKeys.aiModelUnavailableReselect);
   }
 
   /// 取消待发送队列，并取消已 stage 的 `queued_chat`。
@@ -2302,10 +2284,10 @@ class ChatSessionController {
   /// 处理由 `/` 命令面板选中生成的 chip：
   /// - subagent chip → 软偏好提示（与手打 `/name` 同款）。
   /// - skill chip → 直接加载：把完整技能指令封入 `<agent_skill>` 块注入本轮。
-  void _deliverSlashChipReminds(
+  Future<void> _deliverSlashChipReminds(
     String? sessionId,
     List<AiContextReference> refs,
-  ) {
+  ) async {
     for (final ref in refs) {
       switch (ref.kind) {
         case AiContextReferenceKind.subagent:
@@ -2321,7 +2303,10 @@ class ChatSessionController {
             );
           }
         case AiContextReferenceKind.skill:
-          final remind = _buildSlashSkillRemind(ref.label);
+          final skill = await container
+              .read(installedAgentSkillsProvider.notifier)
+              .readPackageById(ref.itemId, forExecution: true);
+          final remind = _buildSlashSkillRemind(skill);
           if (remind != null) {
             _deliverSystemRemind(sessionId, remind, kind: 'slash_skill_load');
           }
@@ -2334,16 +2319,9 @@ class ChatSessionController {
     }
   }
 
-  /// 按名称把技能完整指令包成「直接加载」的 system-remind；找不到/未启用则返回 null。
-  ///
-  /// 匹配键是 chip 的 `label`（= SkillDefinition.name，即应用全局唯一的工具名）；
-  /// 注入的 `<agent_skill><name>` 块沿用同一个 name，与 AgentSkill 工具去重规则
-  /// 对齐——避免注入块与工具列表名不一致导致模型重复加载。
-  String? _buildSlashSkillRemind(String skillName) {
-    final skill = availableSkills
-        .where((item) => item.name == skillName && item.enabled)
-        .firstOrNull;
-    if (skill == null) {
+  /// 封装 chip 按安装 ID 加载的指令，与 AgentSkill 共用去重名称。
+  String? _buildSlashSkillRemind(NovelAgentSkillModel? skill) {
+    if (skill == null || !skill.isExecutable) {
       return null;
     }
     final blockName = skill.name;
@@ -2351,10 +2329,8 @@ class ChatSessionController {
     final block = buildAgentSkillBlock(
       blockName,
       instructions: skill.prompt,
-      references: [
-        for (final ref in skill.references)
-          AgentSkillReferenceDescriptor(path: ref.path),
-      ],
+      skillRoot: skill.skillRoot,
+      references: skill.references,
     );
     return "<system-remind type='slash_skill_load' skill-name='$escapedName'>"
         '用户通过 slash 命令主动加载了技能「$escapedName」，以下是其完整指令，'

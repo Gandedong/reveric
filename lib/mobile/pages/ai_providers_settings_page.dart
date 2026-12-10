@@ -1,4 +1,4 @@
-// 职责: 移动端 AI Provider 设置页 — 从模型选择弹窗「添加模型」或 AI 未配置提示进入，复用 shared AiProvidersSection。
+// 职责: 移动端 AI Provider 设置页 — 从模型选择弹窗「添加模型」或未配置聊天模型的提示进入，复用 shared AiProvidersSection。
 // 关联文件:
 //   lib/shared/widgets/settings/ai_providers_section.dart
 //   lib/mobile/widgets/model_effort_sheet.dart
@@ -10,13 +10,12 @@
 //   .agents/rules/design-system.md
 //   .agents/rules/icons.md
 //   .agents/rules/i18n.md
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../shared/localization/app_localization.dart';
 import '../../shared/localization/locale_keys.dart';
 import '../../shared/theme/theme.dart';
 import '../../shared/widgets/settings/ai_providers_section.dart';
-import 'agent_model_settings_page.dart';
 
 Future<void> openMobileAiProvidersSettingsPage(BuildContext context) {
   return Navigator.of(context).push<void>(
@@ -48,9 +47,7 @@ class MobileAiProvidersSettingsPage extends StatelessWidget {
           onPressed: () => Navigator.of(context).maybePop(),
         ),
       ),
-      body: AiProvidersSection(
-        onOpenModelSettings: () => openMobileAgentModelSettingsPage(context),
-      ),
+      body: const AiProvidersSection(),
     );
   }
 }

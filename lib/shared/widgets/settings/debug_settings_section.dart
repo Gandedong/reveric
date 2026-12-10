@@ -21,7 +21,7 @@
 //   .agents/rules/i18n.md
 //   .agents/rules/design-system.md
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
@@ -167,16 +167,8 @@ class DebugSettingsSection extends HookConsumerWidget {
             ),
             action: _DebugActionButton(
               label: context.t(LocaleKeys.settingsDebugTriggerUpdateReminder),
-              onPressed: () async {
-                final reminder = ref.read(
-                  updateReminderPreviewProvider.notifier,
-                );
-                final route = ModalRoute.of(context)!;
-                Navigator.of(context).pop();
-                // 等设置路由退出完成，复用全局实际提示和查看更新的导航。
-                await route.completed;
-                reminder.show();
-              },
+              onPressed: () =>
+                  ref.read(updateReminderPreviewProvider.notifier).show(),
               colors: colors,
               typo: typo,
             ),

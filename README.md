@@ -29,48 +29,51 @@
 
 ## 赞助
 
+感谢以下团队对 Reveric 项目的支持：
+
 <table width="100%">
   <tr>
-    <td width="50%" align="center" valign="top">
-      <a href="https://88api.ai/sign-up?aff=5q8X">
-        <img src=".github/images/88api-logo.png" alt="88API Token 聚合平台" height="80"/>
+    <td width="33.3%" align="center" valign="top">
+      <a href="https://88api.net/sign-up?aff=5q8X">
+        <img src=".github/images/88api-banner.png" alt="88API Token 聚合平台" height="60"/>
         <br/>
         <strong>88API Token 聚合平台</strong>
       </a>
-      <p align="center">
-        <a href="https://88api.ai/sign-up?aff=5q8X">
-          <img src=".github/images/88api-banner.png" alt="88API · 88api.ai" width="600"/>
-        </a>
-      </p>
-      <p align="left"><strong>感谢 88API Token 聚合平台赞助本项目！</strong></p>
-      <p align="left">88API 是一家由香港企业运营、面向开发者、创作者与 AI 应用用户的一站式多模型 API 平台，通过统一接口接入文本、图片、语音和视频模型，覆盖 AI 编程、智能翻译、内容创作、配音、图像生成和视频生成等常见工作流。平台提供高质量 DeepSeek 算力，支持国际主流付款方式，可提供发票，并提供企业级稳定服务。</p>
-      <p align="left">通过<a href="https://88api.ai/sign-up?aff=5q8X">专属链接注册</a>，可以获取专属赠送额度！</p>
+      <p align="left">香港企业运营的一站式多模型 API 平台，统一接入文本、图片、语音与视频模型。提供高质量 <strong>DeepSeek 算力</strong>，支持国际主流付款、开票及企业级稳定服务。</p>
+      <p align="left">🎁 <a href="https://88api.net/sign-up?aff=5q8X">通过专属链接注册</a>，领取专属赠送额度。</p>
       <p align="left">
-        官网：<a href="https://88api.ai/">88api.ai</a><br/>
-        请求地址：<code>https://api.88api.ai</code>
+        官网：<a href="https://88api.net/">88api.net</a><br/>
+        文档：<a href="https://88api.net/zh/docs/api/">88API 接口文档</a>
       </p>
     </td>
-    <td width="50%" align="center" valign="top">
+    <td width="33.3%" align="center" valign="top">
       <a href="https://metaso.cn/minimax-h3/?s=Reveric">
-        <img src=".github/images/metaso-logo.png" alt="秘塔科技" height="80"/>
+        <img src=".github/images/metaso-banner.png" alt="秘塔科技" height="60"/>
         <br/>
-        <strong>MiniMax H3 视频生成 API｜秘塔科技</strong>
+        <strong>秘塔科技 · MiniMax H3 API</strong>
       </a>
-      <p align="center">
-        <a href="https://metaso.cn/minimax-h3/?s=Reveric">
-          <img src=".github/images/metaso-banner.png" alt="秘塔科技 · metaso.cn" width="600"/>
-        </a>
-      </p>
-      <p align="left"><strong>感谢秘塔科技赞助本项目！</strong></p>
-      <p align="left">秘塔科技提供高性价比的 MiniMax H3 视频生成服务：<strong>768P 仅 0.09 元/秒，2K 仅 0.15 元/秒</strong>。支持 30 秒、支持原生 2K、音画同步，API 兼容 <strong>OpenAI 协议</strong>，同时支持 <strong>ComfyUI</strong>，无需自行部署 GPU。</p>
-      <p align="left">🎁 通过 <a href="https://metaso.cn/minimax-h3/?s=Reveric">Reveric 专属链接注册</a>，即可领取赠送额度及专属优惠。</p>
+      <p align="left">高性价比 MiniMax H3 视频生成，8000 张 GPU 支撑：<strong>768P 低至 0.01 元/秒，1080P 低至 0.016 元/秒</strong>。支持直出 30 秒视频，API 兼容 <strong>OpenAI 协议</strong>与 <strong>ComfyUI</strong>，比本地部署还便宜。</p>
+      <p align="left">🎁 <a href="https://metaso.cn/minimax-h3/?s=Reveric">通过 Reveric 专属链接注册</a>，即可领取赠送额度及专属优惠。</p>
       <p align="left">
-        官网：<a href="https://metaso.cn/minimax-h3/?s=Reveric">metaso.cn</a><br/>
-        请求地址：<code>https://metaso.cn/api/minimax</code>
+        官网：<a href="https://metaso.cn/minimax-h3/?s=Reveric">metaso.cn</a>
+      </p>
+    </td>
+    <td width="33.3%" align="center" valign="top">
+      <a href="https://www.compshare.cn/video-studio?ytag=GPU_YY_YX_git_reveric">
+        <img src=".github/images/compshare-logo.png" alt="优云智算" height="60"/>
+        <br/>
+        <strong>优云智算 · MiniMax H3</strong>
+      </a>
+      <p align="left">提供 MiniMax H3 视频生成，<strong>768P 低至 0.08 元/秒</strong>。支持文生视频、首尾帧和全能参考，最长 30 秒、最高超分至 4K，支持 API 调用、企业高并发与自助开票。</p>
+      <p align="left">🎁 <a href="https://www.compshare.cn/video-studio?ytag=GPU_YY_YX_git_reveric">通过 Reveric 专属链接注册</a>，领取免费额度。</p>
+      <p align="left">
+        官网：<a href="https://www.compshare.cn/video-studio?ytag=GPU_YY_YX_git_reveric">compshare.cn</a><br/>
+        文档：<a href="https://www.compshare.cn/docs/minimax-h3/api/minimax-h3-video-api">H3 视频 API 文档</a>
       </p>
     </td>
   </tr>
 </table>
+
 
 ---
 
@@ -81,7 +84,7 @@
 - **按需读取整部作品**：智能体自己检索需要的章节和设定，不用把人物小传复制进对话框。
 - **智能体操作所有模块**：小说、剧本、画布、3D 导演台、剪辑台，智能体都能直接上手操作。
 - **素材自动生成**：角色定妆、分镜参考图、视频片段与音频，由智能体调用模型直接生成到画布上。
-- **本地优先，模型自选（BYOK）**：作品数据保存在本地 SQLite，模型直连 OpenAI、Anthropic、Gemini、DeepSeek、Seedance、H3 或自建网关。
+- **本地优先，模型自选（BYOK）**：作品数据保存在本地 SQLite，模型直连 OpenAI、Anthropic、Gemini、DeepSeek、Seedance、HappyWan、H3、MAGI-2、Bach 或自建网关。
 
 ![Reveric 主界面](.github/images/home.png)
 
@@ -239,23 +242,27 @@ Reveric 在无限画布与故事图鉴中深度支持主流图像生成模型，
 
 | 图像模型 / 厂商 | 代表型号 | 核心控制能力 | 接入方式 |
 | :--- | :--- | :--- | :--- |
-| **字节豆包 / 即梦 (Seedream)** | Seedream 5.0 (Pro/Flash/Lite), 4.5, 4.0 | 2K-4K 高清分辨率、最高 14+ 图参考、多种画幅比例自适应 | 火山引擎 Ark 官方渠道 / API |
-| **阿里通义万相 & 通义千问** | Wan 2.7 Image Pro, Qwen Image 3.0 / 2.1 | 最高 4K 输出、多图参考融合、高精度图像重绘与局部编辑 | 阿里云百炼 / DashScope / 兼容接口 |
-| **OpenAI** | GPT Image (gpt-image-2 / 1.5), DALL-E 3 | 2K-4K 渲染、概念插画设计、角色一致性参考 | 官方 API 协议 |
-| **Google Gemini** | Gemini 3.1 Flash Image, Gemini Nano Banana 2.1 | 极速生图、多模态参考解析、丰富构图比例 | 官方 API 协议 |
-| **聚合网关与自建服务** | 支持以上各类图像模型调度 | 统一请求封装、动态负载分发与故障转移 | OpenRouter, AtlasCloud, AxonHub, OneAPI |
+| **字节豆包 / 即梦 (Seedream)** | Seedream 5.5, 5.0 (Pro/Flash/Lite), 4.5, 4.0 | 2K-4K 高清分辨率、最高 14+ 图参考、多种画幅比例自适应 | 火山引擎 Ark 官方渠道 / API |
+| **阿里通义万相 & 通义千问** | Wan 2.7 Image Pro, Qwen Image 3.0 (Pro) / 2.1 | 最高 4K 输出、多图参考融合、高精度图像重绘与局部编辑 | 阿里云百炼 / DashScope / 优云智算 / 兼容接口 |
+| **OpenAI** | GPT Image (gpt-image-2.6 / 2.5 / 2 / 1.5), DALL-E 3 | 2K-4K 渲染、概念插画设计、角色一致性参考 | 官方 API 协议 |
+| **Google Gemini** | Gemini 3.1 Flash Image, Gemini 3 Pro Image, Gemini Nano Banana 2.1 | 极速生图、多模态参考解析、丰富构图比例 | 官方 API 协议 |
+| **MiniMax / Agnes / 其他图像模型** | MiniMax-H3-Image, Agnes Image 2.5 / 2.1 Flash, FLUX 3 / FLUX.2, Midjourney v8.2 | 1K-4K 输出、多图参考融合与风格化插画 | MiniMax / 优云智算 / Agnes AI / OpenRouter / AtlasCloud |
+| **聚合网关与自建服务** | 支持以上各类图像模型调度 | 统一请求封装、动态负载分发与故障转移 | OpenRouter, AtlasCloud, 88API, PureFox, AxonHub, OneAPI |
 
 ### 3. 视频生成模型 (Video Generation)
 
-Reveric 为短剧制片与无限画布深度集成了主流视频生成大模型，支持首尾帧锁定、多图参考、多画幅比例与运镜调度：
+Reveric 为短剧制片与无限画布深度集成了主流视频生成大模型，支持首尾帧锁定、多模态参考、视频编辑与续写、多画幅比例与运镜调度：
 
 | 视频模型 / 厂商 | 代表型号 | 核心控制能力 | 接入方式 |
 | :--- | :--- | :--- | :--- |
-| **字节豆包 / 即梦 (Seedance)** | Doubao Seedance 2.5 / 2.0 | 首尾帧驱动、多图参考（最高 30+ 参考图）、自适应宽高比 | 火山引擎 Ark 官方渠道 / API |
-| **阿里通义万相 (Wan)** | Wan 2.7, Wan 2.6, Wan 2.5 | 电影级质感、首尾帧关键帧控制、高动态稳定性 | 阿里云百炼 / DashScope / 兼容接口 |
-| **MiniMax 海螺 (Hailuo)** | Hailuo 3 Max, Hailuo 2.3, Hailuo 02 | 细腻人像动态、多画幅比例（16:9, 9:16, 21:9 等）、首尾帧 | MiniMax 官方 API / 聚合渠道 |
-| **快手可灵 (Kling)** | Kling v3.0 (Pro/Std/4K/Turbo), Kling O1 | 4K 超清分辨率、首尾帧控制、运镜参数调节、多种画幅比例 | OpenRouter / AtlasCloud / 兼容网关 |
-| **聚合网关与自建服务** | 支持以上各类视频模型调度 | 一套协议统一调度多种视频模型，自动故障切换 | OpenRouter, AtlasCloud, AxonHub, OneAPI |
+| **字节豆包 / 即梦 (Seedance)** | Doubao Seedance 2.5 / 2.5 Flash / 2.0 (Fast/Mini) | 首尾帧驱动、多模态参考（最高 50 个素材，含最多 30 图）、最长 30 秒、音画同步 | 火山引擎 Ark 官方渠道 / AtlasCloud / OpenRouter / 88API / 秘塔科技 |
+| **阿里通义万相 (HappyWan / Wan)** | HappyWan / HappyWan Prime, Wan 3.0 / 3.0 Prime, Wan 2.7 / 2.6, HappyHorse 1.1 | 最长 45 秒（HappyWan）、视频编辑与视频续写、多模态参考（最高 70 个素材）、音画同步 | 千问 / 阿里云百炼 (DashScope) / AtlasCloud / 88API |
+| **Bach** | Bach-1.0-Pro, Bach-1.0-Pro-Ads | 1080P / 4K 超清、5–16 秒、首尾帧、多模态参考（最多 12 个）、视频编辑与原生音画同步 | Bach 官方 API |
+| **Sand AI (MAGI-2)** | MAGI-2 | 1080P、4–30 秒、首尾帧、多模态参考（最多 20 个图/视频/音频）、原生音画同步 | Sand AI 官方 API / AtlasCloud / 88API |
+| **MiniMax 海螺 (H3 / Hailuo)** | MiniMax H3 (Max/Fast), Hailuo 2.3 | 原生 2K 与 4K 超分、最长 30 秒、音画同步、首尾帧与多模态参考（最多 12 个） | MiniMax 官方 API / 秘塔科技 / 优云智算 / AtlasCloud / OpenRouter |
+| **快手可灵 (Kling)** | Kling v4.0, Kling v3.0 (Pro/Std/4K/Turbo), Kling O3 / O1 | 4K 超清、最长 30 秒（v4.0）、首尾帧与中间帧控制、多图/视频参考、多种画幅比例 | AtlasCloud / OpenRouter / 兼容网关 |
+| **其他主流视频模型** | Google Veo 3.1, Vidu Q4 Preview / Q3, Agnes Video 2.5, Grok Imagine Video 1.5, Runway Gen-4.5, PixVerse V6 / C1 | 覆盖 2K-4K 生成、首尾帧锁定、多图参考与多种风格化视频生成 | Agnes AI / OpenRouter / AtlasCloud / 88API / 兼容网关 |
+| **聚合网关与自建服务** | 支持以上各类视频模型调度 | 一套协议统一调度多种视频模型，自动故障切换 | OpenRouter, AtlasCloud, 88API, 91Token, PureFox, AxonHub, OneAPI |
 
 ---
 
@@ -265,7 +272,7 @@ Reveric 为短剧制片与无限画布深度集成了主流视频生成大模型
 
 | 操作系统 | 推荐环境 | 安装包格式 | 说明 |
 | :--- | :--- | :--- | :--- |
-| **macOS** | macOS 12.0 及以上（Apple Silicon，arm64） | `.dmg` | 拖拽至 Applications 即可运行 |
+| **macOS** | macOS 12.0 及以上（Apple Silicon arm64，或 Intel x86_64） | `.dmg` | 拖拽至 Applications 即可运行 |
 | **Windows** | Windows 10 / 11 64-bit | `-setup.exe` | 运行安装向导即可完成配置 |
 | **Android** | Android 8.0 及以上 (ARM64) | `.apk` | 移动端随行阅读与灵感速记 |
 
@@ -310,7 +317,13 @@ Reveric 为短剧制片与无限画布深度集成了主流视频生成大模型
 
 ## 许可证
 
-本项目基于 [AGPLv3](./LICENSE) 授权开源，附加条款与第三方依赖声明详见 [NOTICES](./NOTICES)。商业授权请联系 [bababaa261@gmail.com](mailto:bababaa261@gmail.com)。
+本项目采用 [Reveric Source Available License 1.0](./LICENSE)（源码可用协议，非 OSI 定义的开源协议），第三方依赖声明与署名要求详见 [NOTICES](./NOTICES)。
+
+- **免费允许**：个人及团队/工作室内部免费直接使用（自部署）未修改的 Reveric、基于本协议公开修改后源码的开源二次开发，以及使用 Reveric 创作、导出并商业化变现小说、剧本、分镜、成片等作品。
+- **需商业授权**：未经书面授权，禁止闭源/私有二次开发（修改后不公开源码），以及以任何形式转卖、套壳/换皮销售、打包收费分发、收费代部署/定制交付，或对外提供托管/SaaS 服务。
+- **历史版本**：此前按 AGPLv3 发布的版本仍适用原 AGPLv3 协议。
+
+商业授权请联系 [bababaa261@gmail.com](mailto:bababaa261@gmail.com)。
 
 ---
 

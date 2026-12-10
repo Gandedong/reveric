@@ -1,7 +1,7 @@
 // 职责: Patrol 验证桌面与移动端模型设置、专家团和专家编辑的模型选择与推理强度。
 // 关联文件:
 //   lib/desktop/widgets/agent_management/subagent_edit_panel.dart
-//   lib/mobile/pages/agent_model_settings_page.dart
+//   lib/mobile/pages/ai_providers_settings_page.dart
 //   lib/mobile/pages/subagent_manage_page.dart
 //   lib/shared/providers/subagent_providers.dart
 //   lib/shared/localization/locale_keys.dart
@@ -16,12 +16,12 @@
 //   .agents/rules/i18n.md
 //   .agents/rules/state-management.md
 import 'package:easy_localization/easy_localization.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:reveric/desktop/widgets/agent_management/subagent_edit_panel.dart';
-import 'package:reveric/mobile/pages/agent_model_settings_page.dart';
+import 'package:reveric/mobile/pages/ai_providers_settings_page.dart';
 import 'package:reveric/mobile/pages/subagent_manage_page.dart';
 import 'package:reveric/shared/database/app_database.dart'
     show notDeletedSentinel;
@@ -33,6 +33,7 @@ import 'package:reveric/shared/providers/subagent_providers.dart';
 import 'package:reveric/shared/theme/theme.dart';
 import 'package:patrol/patrol.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:reveric/shared/localization/app_localization.dart';
 
 final _desktopSettings = AiSettings(
   providers: [_alternateProvider, _thirdPartyProvider],
@@ -50,6 +51,7 @@ final _alternateProvider = AiProvider(
   imageModels: const ['alternate-image'],
   audioModels: const [],
   videoModels: const [],
+  asrModels: const [],
   embeddingModels: const [],
   temperature: 0.7,
   maxTurns: 8,
@@ -72,6 +74,7 @@ final _thirdPartyProvider = AiProvider(
   imageModels: const ['third-party-image'],
   audioModels: const [],
   videoModels: const [],
+  asrModels: const [],
   embeddingModels: const [],
   temperature: 0.7,
   maxTurns: 8,
@@ -217,21 +220,15 @@ void main() {
     );
 
     expect($('Subagents'), findsOneWidget);
-    expect($('My Subagents'), findsOneWidget);
-    expect($('Built-in Subagents'), findsOneWidget);
     expect($('Mobile Expert'), findsOneWidget);
-
-    await $('Built-in Subagents').tap();
-    await $.pumpAndSettle();
     expect($('Official Expert'), findsOneWidget);
+
     await $(#mobile_expert_card_official_expert).tap();
     await $.pumpAndSettle();
     expect($('Delete'), findsNothing);
     await $(#mobile_agent_edit_back).tap();
     await $.pumpAndSettle();
 
-    await $('My Subagents').tap();
-    await $.pumpAndSettle();
     await $(#mobile_expert_card_mobile_expert).tap();
     await $.pumpAndSettle();
 
@@ -248,30 +245,29 @@ void main() {
     expect($('Reasoning effort'), findsOneWidget);
   });
 
-  patrolTest(
-    'mobile model settings select configured models without signing in',
-    ($) async {
-      _setSurface($, const Size(390, 844));
+  patrolTest('mobile models page selects default models without signing in', (
+    $,
+  ) async {
+    _setSurface($, const Size(390, 844));
 
-      await $.pumpWidgetAndSettle(
-        const _MobileHarness(child: MobileAgentModelSettingsPage()),
-      );
+    await $.pumpWidgetAndSettle(
+      const _MobileHarness(child: MobileAiProvidersSettingsPage()),
+    );
 
-      expect($('Model Settings'), findsOneWidget);
-      expect($('Chat'), findsOneWidget);
-      expect($('Image Generation'), findsOneWidget);
-      expect($('Long-form Writing'), findsOneWidget);
+    expect($('Models'), findsOneWidget);
+    expect($('Default Models'), findsOneWidget);
+    expect($('Chat'), findsOneWidget);
+    expect($('Image'), findsOneWidget);
 
-      await $(#mobile_model_setting_chat).tap();
-      await $.pumpAndSettle();
+    await $(#mobile_default_model_chat).tap();
+    await $.pumpAndSettle();
 
-      expect($('Sign in'), findsNothing);
-      expect($('alternate-chat'), findsOneWidget);
-      await $('third-party-chat').tap();
-      await $.pumpAndSettle();
-      expect($('third-party-chat'), findsOneWidget);
-    },
-  );
+    expect($('Sign in'), findsNothing);
+    expect($('alternate-chat'), findsOneWidget);
+    await $('third-party-chat').tap();
+    await $.pumpAndSettle();
+    expect($('third-party-chat'), findsOneWidget);
+  });
 }
 
 void _setSurface(PatrolIntegrationTester $, Size size) {
@@ -300,7 +296,7 @@ class _DesktopHarness extends StatelessWidget {
             appSettingsProvider.overrideWith(_TestAppSettingsNotifier.new),
           ],
           child: MaterialApp(
-            localizationsDelegates: context.localizationDelegates,
+            localizationsDelegates: context.revericLocalizationDelegates,
             supportedLocales: context.supportedLocales,
             locale: context.locale,
             theme: RevericThemeData.reveric.toThemeData(),
@@ -338,7 +334,7 @@ class _MobileHarness extends StatelessWidget {
             appSettingsProvider.overrideWith(_TestAppSettingsNotifier.new),
           ],
           child: MaterialApp(
-            localizationsDelegates: context.localizationDelegates,
+            localizationsDelegates: context.revericLocalizationDelegates,
             supportedLocales: context.supportedLocales,
             locale: context.locale,
             theme: RevericThemeData.reveric.toThemeData(),

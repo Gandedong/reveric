@@ -8,7 +8,7 @@
 //   lib/shared/services/ai/chat.dart
 //   lib/shared/services/ai/session_persistence.dart
 //   lib/shared/providers/ai_providers.dart
-//   lib/desktop/widgets/agent_management/agent_model_settings_page.dart
+//   lib/desktop/widgets/agent_management/ai_providers_page.dart
 //   lib/shared/localization/locale_keys.dart
 //   assets/translations/en/ai.json
 //   assets/translations/zh-CN/ai.json
@@ -20,7 +20,7 @@
 import 'dart:async';
 
 import 'package:cross_file/cross_file.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -82,7 +82,7 @@ import 'config_hint.dart';
 import 'composer.dart';
 import '../diff/pending_changes_summary_card.dart';
 import 'chat_onboarding_bubble.dart';
-import '../../agent_management/agent_model_settings_page.dart';
+import '../../agent_management/ai_providers_page.dart';
 import 'package:reveric/shared/widgets/ai/chat/todo_panel.dart';
 
 import 'handoff_activation.dart';
@@ -353,7 +353,9 @@ class AiChatPanel extends HookConsumerWidget {
                 if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
-                      content: Text(context.t(LocaleKeys.aiRequestFailed)),
+                      content: Text(
+                        context.t(LocaleKeys.aiChatSessionCreateFailed),
+                      ),
                     ),
                   );
                 }
@@ -1538,9 +1540,7 @@ class AiChatPanel extends HookConsumerWidget {
                     final selection = PendingChatModelSelection(
                       providerId: option.providerId,
                       model: option.model,
-                      reasoningEffort: defaultReasoningEffortFor(
-                        option.reasoningEfforts,
-                      ),
+                      reasoningEffort: option.defaultReasoningEffort,
                     );
                     s.pendingModelSelection.value =
                         selection.hasSameModelAs(current) &&

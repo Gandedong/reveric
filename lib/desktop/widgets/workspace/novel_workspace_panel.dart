@@ -40,7 +40,7 @@ import '../../features/production/region.dart';
 import '../../features/production/status.dart';
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../../../shared/components/reveric_context_menu.dart';
@@ -82,6 +82,7 @@ import 'chapter_outline_window.dart';
 import '../../features/reading/reading_window.dart';
 import '../detached_window.dart';
 import 'chapter_preview_dialog.dart';
+import '../../features/asset/asset_library_view.dart';
 import 'story_progress_panel.dart';
 import '../desktop_window_frame.dart';
 import '../entity_graph_panel.dart';
@@ -165,6 +166,7 @@ class NovelWorkspacePanel extends ConsumerWidget {
     required this.onCreateEntry,
     required this.onOutlineChanged,
     required this.onSaveChapter,
+    this.onFlushChapterForHighlight,
     required this.onSaveEntry,
     this.onDiscardCreateDraft,
     required this.onStatusChanged,
@@ -253,6 +255,7 @@ class NovelWorkspacePanel extends ConsumerWidget {
   final Future<void> Function() onCreateEntry;
   final ValueChanged<OutlineDraft> onOutlineChanged;
   final Future<void> Function() onSaveChapter;
+  final Future<bool> Function()? onFlushChapterForHighlight;
   final Future<void> Function() onSaveEntry;
   final VoidCallback? onDiscardCreateDraft;
   final ValueSetter<String> onStatusChanged;
@@ -546,6 +549,8 @@ class NovelWorkspacePanel extends ConsumerWidget {
           databasePath: databasePath,
           chapters: chapters,
         );
+      case NovelWorkspaceSection.media_assets:
+        return AssetLibraryView(fixedNovelId: novel.id, showHeader: false);
       case NovelWorkspaceSection.chapters:
         final selectedChapterMeta = chapters
             .where((chapter) => chapter.id == selection.itemId)
@@ -590,6 +595,7 @@ class NovelWorkspacePanel extends ConsumerWidget {
           outlineFocusNode: chapterOutlineFocusNode,
           contentFocusNode: chapterContentFocusNode,
           onCreateChapter: onCreateEntry,
+          onFlushForHighlight: onFlushChapterForHighlight,
           databasePath: databasePath,
           onAddSelectionToChat: onAddChapterSelectionToChat,
           onNarrateSelection: canNarrateSelection && narrationPath != null
@@ -1165,6 +1171,7 @@ class NovelWorkspacePanel extends ConsumerWidget {
       case NovelWorkspaceSection.maps:
       case NovelWorkspaceSection.entity_graph:
       case NovelWorkspaceSection.story_progress:
+      case NovelWorkspaceSection.media_assets:
       case NovelWorkspaceSection.canvas:
       case NovelWorkspaceSection.screenplay_script:
       case NovelWorkspaceSection.screenplay_outline:
@@ -1230,6 +1237,7 @@ class NovelWorkspacePanel extends ConsumerWidget {
         return true;
       case NovelWorkspaceSection.entity_graph:
       case NovelWorkspaceSection.story_progress:
+      case NovelWorkspaceSection.media_assets:
       case NovelWorkspaceSection.screenplay_script:
       case NovelWorkspaceSection.screenplay_outline:
       case NovelWorkspaceSection.storyboard:
@@ -1366,6 +1374,8 @@ class NovelWorkspacePanel extends ConsumerWidget {
       case NovelWorkspaceSection.entity_graph:
         return const <dynamic>[];
       case NovelWorkspaceSection.story_progress:
+        return const <dynamic>[];
+      case NovelWorkspaceSection.media_assets:
         return const <dynamic>[];
       case NovelWorkspaceSection.maps:
         return const <dynamic>[];
@@ -1510,6 +1520,8 @@ class NovelWorkspacePanel extends ConsumerWidget {
         return context.t(LocaleKeys.workspaceOverview);
       case NovelWorkspaceSection.story_progress:
         return context.t(LocaleKeys.workspaceStoryProgress);
+      case NovelWorkspaceSection.media_assets:
+        return context.t(LocaleKeys.assetLibraryTitle);
       case NovelWorkspaceSection.canvas:
         return selectedCanvasName ?? context.t(LocaleKeys.workspaceCanvas);
       case NovelWorkspaceSection.screenplay_script:

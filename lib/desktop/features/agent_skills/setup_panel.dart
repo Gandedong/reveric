@@ -15,6 +15,7 @@
 //   lib/shared/components/reveric_search_field.dart
 //   lib/shared/widgets/confirm_dialog.dart
 //   lib/shared/components/reveric_text_field.dart
+//   lib/shared/widgets/guide/trigger.dart
 //   lib/shared/localization/locale_keys.dart
 //   lib/shared/logger/app_logger.dart
 //   lib/desktop/features/agent_skills/source_card.dart
@@ -26,6 +27,8 @@
 //   lib/desktop/widgets/desktop_window_frame.dart
 //   assets/translations/en/agent_skill.json
 //   assets/translations/zh-CN/agent_skill.json
+//   assets/translations/en/onboarding.json
+//   assets/translations/zh-CN/onboarding.json
 //   assets/translations/en/common.json
 //   assets/translations/zh-CN/common.json
 // 遵循的 Rules:
@@ -39,7 +42,7 @@ import 'dart:async';
 import 'dart:io' show Directory, Platform;
 
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
@@ -56,12 +59,15 @@ import '../../../shared/models/dictionary_fallbacks.dart';
 import '../../../shared/models/novel_agent_skill.dart';
 import '../../../shared/providers/agent_skill_catalog_providers.dart';
 import '../../../shared/providers/novel_agent_skill_providers.dart';
+import '../../../shared/services/agent_skill_import_orchestrator.dart';
 import '../../../shared/services/agent_skill_transfer.dart';
 import '../../../shared/theme/theme.dart';
 import '../../../shared/widgets/agent_skill_export_dialog.dart';
 import '../../../shared/widgets/agent_skill_import_dialog.dart';
 import '../../../shared/widgets/agent_skill_import_source_form.dart';
 import '../../../shared/widgets/confirm_dialog.dart';
+import '../../../shared/widgets/guide/tour.dart';
+import '../../../shared/widgets/guide/trigger.dart';
 import '../../widgets/desktop_window_frame.dart';
 import 'catalog_detail_panel.dart';
 import 'installed_skill_detail_panel.dart';
@@ -111,6 +117,38 @@ class SkillSetupPanel extends HookConsumerWidget {
     final catalogDetail = useState<AgentSkillCatalogDetailTarget?>(null);
     // 非 null 时整页切换为已安装技能只读详情。
     final installedDetail = useState<NovelAgentSkillModel?>(null);
+    final listGuideKey = useMemoized(GlobalKey.new);
+    final marketGuideKey = useMemoized(GlobalKey.new);
+    final guideReady =
+        catalogDetail.value == null && installedDetail.value == null;
+    useAutoGuideTour(
+      ref: ref,
+      tourId: GuideTourId.skills,
+      ready: guideReady,
+      keys: [guideReady],
+      buildSteps: (ctx) => [
+        GuideStep(
+          id: 'skills_list',
+          targetKey: listGuideKey,
+          icon: RevericIcons.layers_outlined,
+          title: ctx.t(LocaleKeys.onboardingGuideSkillsListTitle),
+          description: ctx.t(LocaleKeys.onboardingGuideSkillsListBody),
+          onBeforeEnter: () {
+            tab.value = _SkTab.installed;
+          },
+        ),
+        GuideStep(
+          id: 'skills_market',
+          targetKey: marketGuideKey,
+          icon: RevericIcons.storefront,
+          title: ctx.t(LocaleKeys.onboardingGuideSkillsMarketTitle),
+          description: ctx.t(LocaleKeys.onboardingGuideSkillsMarketBody),
+          onBeforeEnter: () {
+            tab.value = _SkTab.market;
+          },
+        ),
+      ],
+    );
     // 非 null 时整页切换为上传表单。
 
     final installed =
@@ -168,7 +206,8 @@ class SkillSetupPanel extends HookConsumerWidget {
     }, [dialog.value]);
 
     Future<List<AgentSkillImportCandidate>?> selectSkillsForImport(
-      List<NovelAgentSkillModel> existing, {
+      List<NovelAgentSkillModel> existing,
+      AgentSkillImportOrchestrator repositoryImport, {
       String initialUrl = '',
     }) async {
       const transfer = AgentSkillTransferService();
@@ -179,6 +218,7 @@ class SkillSetupPanel extends HookConsumerWidget {
               title: Text(dialogContext.t(LocaleKeys.agentSkillImport)),
               content: AgentSkillImportSourceForm(
                 initialUrl: initialUrl,
+                repositoryImport: repositoryImport,
                 existingNames: existing
                     .map((skill) => skill.name.trim())
                     .toSet(),
@@ -226,9 +266,11 @@ class SkillSetupPanel extends HookConsumerWidget {
 
     // 导入到全局技能：技能应用全局唯一,name 即工具名。
     Future<void> importInstalledSkills({String initialUrl = ''}) async {
+      final repositoryImport = AgentSkillImportOrchestrator();
       try {
         final selected = await selectSkillsForImport(
           installed,
+          repositoryImport,
           initialUrl: initialUrl,
         );
         if (selected == null || !context.mounted) {
@@ -244,25 +286,7 @@ class SkillSetupPanel extends HookConsumerWidget {
         if (!context.mounted) {
           return;
         }
-        if (result.failed > 0 || result.skipped > 0) {
-          await flash(
-            context.t(
-              LocaleKeys.agentSkillImportPartial,
-              namedArgs: {
-                'imported': '${result.imported}',
-                'skipped': '${result.skipped}',
-                'failed': '${result.failed}',
-              },
-            ),
-          );
-        } else {
-          await flash(
-            context.t(
-              LocaleKeys.agentSkillImportSuccess,
-              namedArgs: {'imported': '${result.imported}'},
-            ),
-          );
-        }
+        await flash(agentSkillImportFeedback(context, result));
       } catch (error, stackTrace) {
         _log.error(
           'Import installed skills failed',
@@ -273,6 +297,8 @@ class SkillSetupPanel extends HookConsumerWidget {
           return;
         }
         await flash(context.t(LocaleKeys.agentSkillImportFailed));
+      } finally {
+        await repositoryImport.close();
       }
     }
 
@@ -350,7 +376,9 @@ class SkillSetupPanel extends HookConsumerWidget {
     }
 
     Future<void> exportInstalledSkills() async {
-      await exportSkills(installed);
+      await exportSkills(
+        installed.where((skill) => !skill.packageReadFailed).toList(),
+      );
     }
 
     // 全局技能承接了原「技能库」的职责；从条目上传时保留当前内容作为预填。
@@ -422,50 +450,53 @@ class SkillSetupPanel extends HookConsumerWidget {
             ),
           Expanded(
             child: switch (tab.value) {
-              _SkTab.installed => _InstalledList(
-                items: installed,
-                onToggle: (id) async {
-                  await ref
-                      .read(installedAgentSkillsProvider.notifier)
-                      .toggleEnabled(id);
-                },
-                onAction: (action, item) async {
-                  switch (action) {
-                    case _RowAction.remove:
-                      final confirmed = await showConfirmDialog(
-                        context,
-                        title: context.t(LocaleKeys.commonDelete),
-                        message: context.t(
-                          LocaleKeys.agentSkillDeleteConfirm,
-                          namedArgs: {'name': item.name},
-                        ),
-                        confirmLabel: context.t(LocaleKeys.agentSkillRemove),
-                        variant: ConfirmDialogVariant.error,
-                      );
-                      if (!confirmed) {
-                        return;
-                      }
-                      await ref
-                          .read(installedAgentSkillsProvider.notifier)
-                          .remove(item.id);
-                      if (!context.mounted) {
-                        return;
-                      }
-                      await flash(
-                        context.t(
-                          LocaleKeys.agentSkillToastRemoved,
-                          namedArgs: {'name': item.name},
-                        ),
-                      );
-                    case _RowAction.revoked:
-                      dialog.value = _SkDialog.revoked(item: item);
-                  }
-                },
-                onCreate: onCreateInstalledSkill,
-                onOpen: onOpenInstalledSkill,
-                onOpenDetail: (item) {
-                  installedDetail.value = item;
-                },
+              _SkTab.installed => KeyedSubtree(
+                key: listGuideKey,
+                child: _InstalledList(
+                  items: installed,
+                  onToggle: (id) async {
+                    await ref
+                        .read(installedAgentSkillsProvider.notifier)
+                        .toggleEnabled(id);
+                  },
+                  onAction: (action, item) async {
+                    switch (action) {
+                      case _RowAction.remove:
+                        final confirmed = await showConfirmDialog(
+                          context,
+                          title: context.t(LocaleKeys.commonDelete),
+                          message: context.t(
+                            LocaleKeys.agentSkillDeleteConfirm,
+                            namedArgs: {'name': item.name},
+                          ),
+                          confirmLabel: context.t(LocaleKeys.agentSkillRemove),
+                          variant: ConfirmDialogVariant.error,
+                        );
+                        if (!confirmed) {
+                          return;
+                        }
+                        await ref
+                            .read(installedAgentSkillsProvider.notifier)
+                            .remove(item.id);
+                        if (!context.mounted) {
+                          return;
+                        }
+                        await flash(
+                          context.t(
+                            LocaleKeys.agentSkillToastRemoved,
+                            namedArgs: {'name': item.name},
+                          ),
+                        );
+                      case _RowAction.revoked:
+                        dialog.value = _SkDialog.revoked(item: item);
+                    }
+                  },
+                  onCreate: onCreateInstalledSkill,
+                  onOpen: onOpenInstalledSkill,
+                  onOpenDetail: (item) {
+                    installedDetail.value = item;
+                  },
+                ),
               ),
               _SkTab.official => OfficialCatalogTab(
                 flash: flash,
@@ -473,8 +504,11 @@ class SkillSetupPanel extends HookConsumerWidget {
                   catalogDetail.value = OfficialSkillCatalogDetail(skill);
                 },
               ),
-              _SkTab.market => MarketplaceCatalogTab(
-                onImport: (url) => importInstalledSkills(initialUrl: url),
+              _SkTab.market => KeyedSubtree(
+                key: marketGuideKey,
+                child: MarketplaceCatalogTab(
+                  onImport: (url) => importInstalledSkills(initialUrl: url),
+                ),
               ),
             },
           ),
@@ -773,7 +807,8 @@ class _InstalledRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = RevericTheme.colorsOf(context);
     final typo = RevericTheme.typographyOf(context);
-    final blocked = item.executionBlockedReason != null;
+    final unreadable = item.packageReadFailed;
+    final blocked = item.executionBlockedReason != null || unreadable;
     final isLocal = item.sourceKind == AgentSkillSourceKind.novelLocal;
     return Container(
       padding: const EdgeInsets.all(RevericSpacing.x2l),
@@ -789,7 +824,7 @@ class _InstalledRow extends StatelessWidget {
         children: [
           Expanded(
             child: InkWell(
-              onTap: isLocal ? onOpen : onOpenDetail,
+              onTap: unreadable ? null : (isLocal ? onOpen : onOpenDetail),
               borderRadius: BorderRadius.circular(RevericRadius.large),
               child: Padding(
                 padding: const EdgeInsets.only(right: RevericSpacing.sm),
@@ -819,10 +854,12 @@ class _InstalledRow extends StatelessWidget {
                     ),
                     const SizedBox(height: RevericSpacing.sm),
                     Text(
-                      item.description,
+                      unreadable
+                          ? context.t(LocaleKeys.agentSkillLoadFailed)
+                          : item.description,
                       style: typo.uiSmall.copyWith(color: colors.textMuted),
                     ),
-                    if (blocked)
+                    if (blocked && !unreadable)
                       Padding(
                         padding: const EdgeInsets.only(top: RevericSpacing.md),
                         child: _InlineChip(
@@ -854,7 +891,10 @@ class _InstalledRow extends StatelessWidget {
                 ],
               ),
               const SizedBox(width: RevericSpacing.md),
-              RevericSwitch(value: item.enabled, onChanged: (_) => onToggle()),
+              RevericSwitch(
+                value: item.enabled && !unreadable,
+                onChanged: unreadable ? null : (_) => onToggle(),
+              ),
             ],
           ),
         ],

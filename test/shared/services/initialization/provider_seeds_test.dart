@@ -15,6 +15,108 @@ void main() {
   setUp(() => database = AppDatabase.forTest(NativeDatabase.memory()));
   tearDown(() => database.close());
 
+  test(
+    'CompShare is seeded on upgrade and preserves edits and deletion',
+    () async {
+      await database.appStateDao.set(
+        key: 'app_initialization.default_bach_provider_v1',
+        value: 'done',
+      );
+      final task = defaultAppInitializationTasks().singleWhere(
+        (task) => task.id == 'default_compshare_provider_v1',
+      );
+      await ensureAppInitializationTasks(database: database, tasks: [task]);
+      final provider = (await database.aiProviderDao.getById('compshare'))!;
+      expect(provider.builtin, isTrue);
+      expect(provider.enabled, isFalse);
+      expect(provider.apiKey, isEmpty);
+      expect(provider.supportedModelKinds, {
+        AiModelKind.image,
+        AiModelKind.video,
+        AiModelKind.audio,
+      });
+      expect(provider.videoModels, ['MiniMax-H3']);
+      expect(provider.imageModels, ['Qwen-Image-2.1', 'MiniMax-H3-Image']);
+      expect(provider.audioModels, ['indextts2', 'indextts2.5']);
+      expect(provider.effectiveBaseUrl, 'https://cp.compshare.cn/minimax');
+
+      await database.aiProviderDao.upsert(
+        provider.copyWith(
+          apiKey: 'configured-key',
+          enabled: true,
+          imageModels: const [],
+          audioModels: const [],
+        ),
+      );
+      await seedDefaultCompshareProvider(database);
+      await ensureAppInitializationTasks(
+        database: database,
+        tasks: defaultAppInitializationTasks()
+            .where((task) => task.id.contains('compshare'))
+            .toList(),
+      );
+      final edited = (await database.aiProviderDao.getById(provider.id))!;
+      expect(edited.enabled, isTrue);
+      expect(edited.apiKey, 'configured-key');
+      expect(edited.imageModels, isEmpty);
+      expect(edited.audioModels, isEmpty);
+
+      await database.aiProviderDao.softDelete(provider.id);
+      await ensureAppInitializationTasks(database: database, tasks: [task]);
+      await seedDefaultCompshareProvider(database);
+      expect(await database.aiProviderDao.getById(provider.id), isNull);
+      expect(
+        await database.aiProviderDao.getAllIncludingDeleted(),
+        hasLength(1),
+      );
+    },
+  );
+
+  test(
+    'Bach initializes on upgrade and preserves its settings and deletion',
+    () async {
+      await database.appStateDao.set(
+        key: 'app_initialization.default_noonoo_provider_v1',
+        value: 'done',
+      );
+      final tasks = defaultAppInitializationTasks()
+          .where((task) => task.id == 'default_bach_provider_v1')
+          .toList();
+      expect(tasks, hasLength(1));
+      await ensureAppInitializationTasks(database: database, tasks: tasks);
+      final provider = (await database.aiProviderDao.getById('bach'))!;
+      expect(provider.builtin, isTrue);
+      expect(provider.enabled, isFalse);
+      expect(provider.apiKey, isEmpty);
+      expect(provider.effectiveBaseUrl, 'https://api-gen-na.bach.art/api/vdr');
+      expect(provider.supportedModelKinds, {AiModelKind.video});
+      expect(provider.videoModels, [
+        'Bach-1.0-Pro',
+        'Bach-1.0-Pro-Ads',
+        'Bach-1.0-Pro-Film',
+      ]);
+      final configured = provider.copyWith(
+        apiKey: 'configured-key',
+        enabled: true,
+        videoModels: ['Bach-1.0-Pro-Ads'],
+      );
+      await database.aiProviderDao.upsert(configured);
+      await seedDefaultBachProvider(database);
+      final saved = (await database.aiProviderDao.getById(provider.id))!;
+      expect(saved.apiKey, configured.apiKey);
+      expect(saved.videoModels, configured.videoModels);
+      expect(saved.enabled, isTrue);
+      await database.aiProviderDao.softDelete(provider.id);
+      await ensureAppInitializationTasks(database: database, tasks: tasks);
+      await seedDefaultBachProvider(database);
+      expect(await database.aiProviderDao.getById(provider.id), isNull);
+      expect(
+        await database.aiProviderDao.getAllIncludingDeleted(),
+        hasLength(1),
+      );
+    },
+  );
+
   test('Infistar has no automatic initialization task', () {
     expect(
       defaultAppInitializationTasks().map((task) => task.id),
@@ -64,7 +166,7 @@ void main() {
       final provider = (await database.aiProviderDao.getById('api88'))!;
       expect(provider.type, 'api88');
       expect(provider.name, '88API');
-      expect(provider.effectiveBaseUrl, 'https://api.88api.ai/v1');
+      expect(provider.effectiveBaseUrl, 'https://api.88api.net/v1');
       expect(provider.enabled, false);
       expect(provider.apiKey, isEmpty);
       expect(provider.models, isEmpty);
@@ -80,59 +182,62 @@ void main() {
     },
   );
 
-  test(
-    '91Token seed preserves edits and deletion and follows 88API',
-    () async {
-      final tasks = defaultAppInitializationTasks()
-          .where((task) => task.id == 'default_token91_provider_v1')
-          .toList();
-      expect(tasks, hasLength(1));
-      await ensureAppInitializationTasks(database: database, tasks: tasks);
-      final provider = (await database.aiProviderDao.getById('token91'))!;
-      expect(provider.type, 'token91');
-      expect(provider.name, '91Token');
-      expect(provider.enabled, false);
-      expect(provider.apiKey, isEmpty);
-      expect(provider.models, isEmpty);
-      expect(provider.canDelete, true);
-      expect(provider.supportedModelKinds, AiModelKind.values.toSet());
-      expect(provider.effectiveBaseUrl, 'https://api.91token.com/v1');
-      final ordered = AiSettings.mergeWithRequiredProviders([
-        aiProviderBuiltinById('apikey')!,
-        aiProviderBuiltinById('deepseek')!,
-        provider,
-        aiProviderBuiltinById('metaso')!,
-        aiProviderBuiltinById('api88')!,
-      ]);
-      expect(ordered.map((p) => p.id), [
-        'metaso',
-        'api88',
-        'token91',
-        'apikey',
-        'deepseek',
-      ]);
-      await database.aiProviderDao.upsert(
-        provider.copyWith(
-          apiKey: 'user-key',
-          models: ['gpt-6.1-sol'],
-          enabled: true,
-        ),
-      );
-      await seedDefaultToken91Provider(database);
-      final edited = (await database.aiProviderDao.getById('token91'))!;
-      expect(edited.apiKey, 'user-key');
-      expect(edited.models, ['gpt-6.1-sol']);
-      expect(edited.enabled, true);
-      await database.aiProviderDao.softDelete('token91');
-      await seedDefaultToken91Provider(database);
-      await ensureAppInitializationTasks(database: database, tasks: tasks);
-      expect(await database.aiProviderDao.getById('token91'), isNull);
-      expect(
-        await database.aiProviderDao.getAllIncludingDeleted(),
-        hasLength(1),
-      );
-    },
-  );
+  test('91Token seed preserves edits and deletion and follows Bach', () async {
+    final tasks = defaultAppInitializationTasks()
+        .where((task) => task.id == 'default_token91_provider_v1')
+        .toList();
+    expect(tasks, hasLength(1));
+    await ensureAppInitializationTasks(database: database, tasks: tasks);
+    final provider = (await database.aiProviderDao.getById('token91'))!;
+    expect(provider.type, 'token91');
+    expect(provider.name, '91Token');
+    expect(provider.enabled, false);
+    expect(provider.apiKey, isEmpty);
+    expect(provider.models, isEmpty);
+    expect(provider.canDelete, true);
+    expect(provider.supportedModelKinds, {
+      AiModelKind.chat,
+      AiModelKind.image,
+      AiModelKind.video,
+      AiModelKind.audio,
+    });
+    expect(provider.effectiveBaseUrl, 'https://api.91token.com/v1');
+    final ordered = AiSettings.mergeWithRequiredProviders([
+      aiProviderBuiltinById('apikey')!,
+      aiProviderBuiltinById('deepseek')!,
+      provider,
+      aiProviderBuiltinById('bach')!,
+      aiProviderBuiltinById('compshare')!,
+      aiProviderBuiltinById('metaso')!,
+      aiProviderBuiltinById('api88')!,
+    ]);
+    expect(ordered.map((p) => p.id), [
+      'api88',
+      'metaso',
+      'compshare',
+      'bach',
+      'token91',
+      'apikey',
+      'deepseek',
+    ]);
+    await database.aiProviderDao.upsert(
+      provider.copyWith(
+        apiKey: 'user-key',
+        models: ['gpt-6.1-sol'],
+        enabled: true,
+      ),
+    );
+    await seedDefaultToken91Provider(database);
+    final edited = (await database.aiProviderDao.getById('token91'))!;
+    expect(edited.apiKey, 'user-key');
+    expect(edited.models, ['gpt-6.1-sol']);
+    expect(edited.enabled, true);
+    await database.aiProviderDao.softDelete('token91');
+    await seedDefaultToken91Provider(database);
+    await ensureAppInitializationTasks(database: database, tasks: tasks);
+    expect(await database.aiProviderDao.getById('token91'), isNull);
+    expect(await database.aiProviderDao.getAllIncludingDeleted(), hasLength(1));
+  });
 
   test('APIKEY seed preserves edits and deletion and follows 88API', () async {
     final tasks = defaultAppInitializationTasks()
@@ -145,7 +250,12 @@ void main() {
     expect(provider.apiKey, isEmpty);
     expect(provider.models, isEmpty);
     expect(provider.canDelete, true);
-    expect(provider.supportedModelKinds, AiModelKind.values.toSet());
+    expect(provider.supportedModelKinds, {
+      AiModelKind.chat,
+      AiModelKind.image,
+      AiModelKind.video,
+      AiModelKind.audio,
+    });
     expect(provider.effectiveBaseUrl, 'https://api.apikey.fan/v1');
     final ordered = AiSettings.mergeWithRequiredProviders([
       provider,
@@ -153,7 +263,7 @@ void main() {
       aiProviderBuiltinById('metaso')!,
       aiProviderBuiltinById('api88')!,
     ]);
-    expect(ordered.map((p) => p.id), ['metaso', 'api88', 'apikey', 'deepseek']);
+    expect(ordered.map((p) => p.id), ['api88', 'metaso', 'apikey', 'deepseek']);
     await database.aiProviderDao.upsert(
       provider.copyWith(
         apiKey: 'user-key',
@@ -172,6 +282,75 @@ void main() {
     expect(await database.aiProviderDao.getById('apikey'), isNull);
     expect(await database.aiProviderDao.getAllIncludingDeleted(), hasLength(1));
   });
+
+  test(
+    'noonoo.ai seed preserves edits and deletion and follows APIKEY',
+    () async {
+      final tasks = defaultAppInitializationTasks()
+          .where((task) => task.id == 'default_noonoo_provider_v1')
+          .toList();
+      expect(tasks, hasLength(1));
+      await ensureAppInitializationTasks(database: database, tasks: tasks);
+      final provider = (await database.aiProviderDao.getById('noonoo'))!;
+      expect(provider.type, 'noonoo');
+      expect(provider.name, 'noonoo.ai');
+      expect(provider.enabled, false);
+      expect(provider.apiKey, isEmpty);
+      expect(provider.models, isEmpty);
+      expect(provider.canDelete, true);
+      expect(provider.supportedModelKinds, {
+        AiModelKind.chat,
+        AiModelKind.image,
+        AiModelKind.video,
+        AiModelKind.audio,
+      });
+      expect(provider.effectiveBaseUrl, 'https://api.noonoo.ai/v1');
+      final ordered = AiSettings.mergeWithRequiredProviders([
+        provider,
+        aiProviderBuiltinById('deepseek')!,
+        aiProviderBuiltinById('apikey')!,
+        aiProviderBuiltinById('token91')!,
+        aiProviderBuiltinById('bach')!,
+        aiProviderBuiltinById('metaso')!,
+        aiProviderBuiltinById('api88')!,
+        provider.copyWith(
+          id: 'custom',
+          name: 'A Custom Provider',
+          builtin: false,
+        ),
+      ]);
+      expect(ordered.map((p) => p.id), [
+        'api88',
+        'metaso',
+        'bach',
+        'token91',
+        'apikey',
+        'noonoo',
+        'custom',
+        'deepseek',
+      ]);
+      await database.aiProviderDao.upsert(
+        provider.copyWith(
+          apiKey: 'user-key',
+          models: ['claude-sonnet-4-6'],
+          enabled: true,
+        ),
+      );
+      await seedDefaultNoonooProvider(database);
+      final edited = (await database.aiProviderDao.getById('noonoo'))!;
+      expect(edited.apiKey, 'user-key');
+      expect(edited.models, ['claude-sonnet-4-6']);
+      expect(edited.enabled, true);
+      await database.aiProviderDao.softDelete('noonoo');
+      await seedDefaultNoonooProvider(database);
+      await ensureAppInitializationTasks(database: database, tasks: tasks);
+      expect(await database.aiProviderDao.getById('noonoo'), isNull);
+      expect(
+        await database.aiProviderDao.getAllIncludingDeleted(),
+        hasLength(1),
+      );
+    },
+  );
 
   test(
     'METASO seed supplies video models once and preserves user configuration',
@@ -219,6 +398,7 @@ void main() {
           id: 'custom-api88',
           builtin: false,
           apiKey: 'existing-key',
+          baseUrl: 'https://api.88api.ai/v1',
           models: ['selected-model'],
           enabled: true,
         );
@@ -235,6 +415,7 @@ void main() {
           (provider) => provider.id == existing.id,
         );
         expect(custom.apiKey, existing.apiKey);
+        expect(custom.effectiveBaseUrl, 'https://api.88api.ai/v1');
         expect(custom.models, existing.models);
         expect(custom.enabled, true);
         expect(

@@ -16,13 +16,14 @@
 import 'dart:io';
 import 'package:reveric/shared/models/asset_purpose.dart';
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import '../../../shared/components/reveric_button.dart';
 import '../../../shared/components/reveric_icon_button.dart';
 import '../../../shared/components/reveric_more_menu_button.dart';
 import '../../../shared/components/reveric_segmented_control.dart';
+import '../../../shared/database/app_database.dart' show AssetMediaSummary;
 import '../../../shared/localization/app_localization.dart';
 import '../../../shared/localization/locale_keys.dart';
 import '../../../shared/providers/production_media.dart';
@@ -176,7 +177,7 @@ class EditingAssets extends HookConsumerWidget {
               namedArgs: {'count': '$count'},
             ),
         ].join(' · '),
-        action: asset == null
+        action: asset == null || asset.isProtectedBuiltin
             ? primary
             : Row(
                 mainAxisSize: MainAxisSize.min,

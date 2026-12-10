@@ -20,10 +20,8 @@
 //   .agents/rules/hooks.md
 //   .agents/rules/widget-decomposition.md
 
-import 'dart:async';
-
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
@@ -39,10 +37,10 @@ import '../../localization/locale_keys.dart';
 import '../../models/ai_provider.dart';
 import '../../providers/settings_providers.dart';
 import '../../theme/theme.dart';
-import '../guide/overlay.dart';
 import '../guide/tour.dart';
 import '../guide/trigger.dart';
 import '../unsaved_changes_dialog.dart';
+import 'default_models_bar.dart';
 import 'leave_guard.dart';
 import 'mobile_provider_list.dart';
 import 'provider_config_panel.dart';
@@ -53,13 +51,9 @@ import 'provider_overview.dart';
 import 'provider_type_picker.dart';
 import 'providers/registry.dart';
 
-/// AI providers section：左侧 provider 列表 + 右侧配置面板（桌面），
-/// 或纯列表 + push 到配置页（移动端及宽度 < 600 的窗口）。
+/// AI 模型配置区：顶部默认模型紧凑区 + 桌面两栏 / 移动列表的供应商管理。
 class AiProvidersSection extends ConsumerWidget {
-  const AiProvidersSection({super.key, this.onOpenModelSettings});
-
-  /// 引导最后一步跳转到「模型设置」页的可选回调。
-  final VoidCallback? onOpenModelSettings;
+  const AiProvidersSection({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -88,26 +82,19 @@ class AiProvidersSection extends ConsumerWidget {
             defaultTargetPlatform == TargetPlatform.iOS;
         final isDesktop = !isMobile && MediaQuery.sizeOf(context).width >= 600;
         return isDesktop
-            ? _DesktopProviders(
-                settings: settings,
-                onOpenModelSettings: onOpenModelSettings,
-              )
-            : _MobileProviders(
-                settings: settings,
-                onOpenModelSettings: onOpenModelSettings,
-              );
+            ? _DesktopProviders(settings: settings)
+            : _MobileProviders(settings: settings);
       },
     );
   }
 }
 
-/// 桌面两栏：持有选中项与新建草稿。草稿存在时一定处于选中状态，
+/// 桌面两栏：顶部默认模型紧凑区 + 左侧供应商列表 + 右侧配置面板。草稿存在时一定处于选中状态，
 /// 离开草稿（切换供应商、切换设置分区、关闭设置）前先确认。
 class _DesktopProviders extends HookConsumerWidget {
-  const _DesktopProviders({required this.settings, this.onOpenModelSettings});
+  const _DesktopProviders({required this.settings});
 
   final AppSettings settings;
-  final VoidCallback? onOpenModelSettings;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -125,6 +112,7 @@ class _DesktopProviders extends HookConsumerWidget {
     ]);
     final listGuideKey = useMemoized(GlobalKey.new);
     final addGuideKey = useMemoized(GlobalKey.new);
+    final defaultModelsGuideKey = useMemoized(GlobalKey.new);
     final panelGuideKeys = useMemoized(
       () => ProviderConfigGuideKeys(
         credentials: GlobalKey(),
@@ -133,7 +121,7 @@ class _DesktopProviders extends HookConsumerWidget {
       ),
     );
     final hasConfigured = hasConfiguredAiProvider(settings.aiSettings);
-    final guide = useAutoGuideTour(
+    useAutoGuideTour(
       ref: ref,
       tourId: GuideTourId.aiProviders,
       eligible: !hasConfigured,
@@ -172,13 +160,18 @@ class _DesktopProviders extends HookConsumerWidget {
         GuideStep(
           id: 'providers_enable',
           targetKey: panelGuideKeys.enableSwitch,
-          icon: RevericIcons.tune,
+          icon: RevericIcons.check_circle_outline,
           title: ctx.t(LocaleKeys.onboardingGuideProvidersEnableTitle),
           description: ctx.t(LocaleKeys.onboardingGuideProvidersEnableBody),
-          primaryActionLabel: onOpenModelSettings != null
-              ? ctx.t(LocaleKeys.onboardingGuideGoModelSettings)
-              : null,
-          onPrimaryAction: onOpenModelSettings,
+        ),
+        GuideStep(
+          id: 'providers_default_models',
+          targetKey: defaultModelsGuideKey,
+          icon: RevericIcons.tune,
+          title: ctx.t(LocaleKeys.onboardingGuideProvidersDefaultModelsTitle),
+          description: ctx.t(
+            LocaleKeys.onboardingGuideProvidersDefaultModelsBody,
+          ),
         ),
       ],
     );
@@ -261,88 +254,100 @@ class _DesktopProviders extends HookConsumerWidget {
       return () => leave.unregister(guard);
     }, [leave]);
 
-    return Row(
+    return Column(
       children: [
-        SizedBox(
-          width: RevericSizes.settingsProviderListWidth,
-          child: ProviderList(
-            configs: allConfigs,
-            draft: currentDraft,
-            selectedId: effectiveSelectedId,
-            listKey: listGuideKey,
-            addButtonKey: addGuideKey,
-            onReplayGuide: () => unawaited(guide.replay()),
-            onSelect: (id) async {
-              if (id == effectiveSelectedId || !await confirmLeave()) {
-                return;
-              }
-              selectedId.value = id;
-            },
-            onAddCustom: (type) {
-              returnTo.value = effectiveSelectedId;
-              draft.value = newProviderDraft(context, type);
-            },
-          ),
+        DesktopDefaultModelsBar(
+          aiSettings: settings.aiSettings,
+          guideKey: defaultModelsGuideKey,
         ),
-        Container(width: RevericSizes.dividerThickness, color: colors.border),
         Expanded(
-          child: currentDraft != null
-              ? ProviderConfigForm(
-                  key: ValueKey(currentDraft.id),
-                  config: currentDraft,
-                  pluginDraftController: pluginDraft,
-                  guideKeys: panelGuideKeys,
-                  onChanged: (config) async => draft.value = config,
-                  isDraft: true,
-                  badge: const ProviderDraftBadge(),
-                  headerActions: [
-                    RevericButton.text(
-                      label: context.t(LocaleKeys.commonDiscard),
-                      onPressed: saving.value ? null : discardDraft,
-                    ),
-                    const SizedBox(width: RevericSpacing.xs),
-                    RevericButton.primary(
-                      label: context.t(LocaleKeys.commonSave),
-                      loading: saving.value,
-                      onPressed: canSaveProviderDraft(currentDraft)
-                          ? saveDraft
-                          : null,
-                    ),
-                  ],
-                )
-              : selectedConfig != null
-              ? ProviderConfigPanel(
-                  key: ValueKey(selectedConfig.id),
-                  providerId: selectedConfig.id,
-                  guideKeys: panelGuideKeys,
-                )
-              : Center(
-                  child: Text(
-                    context.t(LocaleKeys.providerSelectPlaceholder),
-                    style: RevericTheme.typographyOf(
-                      context,
-                    ).ui.copyWith(color: colors.textMuted),
-                  ),
+          child: Row(
+            children: [
+              SizedBox(
+                width: RevericSizes.settingsProviderListWidth,
+                child: ProviderList(
+                  configs: allConfigs,
+                  draft: currentDraft,
+                  selectedId: effectiveSelectedId,
+                  listKey: listGuideKey,
+                  addButtonKey: addGuideKey,
+                  onSelect: (id) async {
+                    if (id == effectiveSelectedId || !await confirmLeave()) {
+                      return;
+                    }
+                    selectedId.value = id;
+                  },
+                  onAddCustom: (type) {
+                    returnTo.value = effectiveSelectedId;
+                    draft.value = newProviderDraft(context, type);
+                  },
                 ),
+              ),
+              Container(
+                width: RevericSizes.dividerThickness,
+                color: colors.border,
+              ),
+              Expanded(
+                child: currentDraft != null
+                    ? ProviderConfigForm(
+                        key: ValueKey(currentDraft.id),
+                        config: currentDraft,
+                        pluginDraftController: pluginDraft,
+                        guideKeys: panelGuideKeys,
+                        onChanged: (config) async => draft.value = config,
+                        isDraft: true,
+                        badge: const ProviderDraftBadge(),
+                        headerActions: [
+                          RevericButton.text(
+                            label: context.t(LocaleKeys.commonDiscard),
+                            onPressed: saving.value ? null : discardDraft,
+                          ),
+                          const SizedBox(width: RevericSpacing.xs),
+                          RevericButton.primary(
+                            label: context.t(LocaleKeys.commonSave),
+                            loading: saving.value,
+                            onPressed: canSaveProviderDraft(currentDraft)
+                                ? saveDraft
+                                : null,
+                          ),
+                        ],
+                      )
+                    : selectedConfig != null
+                    ? ProviderConfigPanel(
+                        key: ValueKey(selectedConfig.id),
+                        providerId: selectedConfig.id,
+                        guideKeys: panelGuideKeys,
+                      )
+                    : Center(
+                        child: Text(
+                          context.t(LocaleKeys.providerSelectPlaceholder),
+                          style: RevericTheme.typographyOf(
+                            context,
+                          ).ui.copyWith(color: colors.textMuted),
+                        ),
+                      ),
+              ),
+            ],
+          ),
         ),
       ],
     );
   }
 }
 
-/// 移动端：分组卡片列表，点击进入配置页；添加先选类型，再进入草稿页。
+/// 移动端：顶部默认模型卡片 + 分组供应商卡片列表，点击进入配置页；添加先选类型，再进入草稿页。
 class _MobileProviders extends HookConsumerWidget {
-  const _MobileProviders({required this.settings, this.onOpenModelSettings});
+  const _MobileProviders({required this.settings});
 
   final AppSettings settings;
-  final VoidCallback? onOpenModelSettings;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final listGuideKey = useMemoized(GlobalKey.new);
     final addGuideKey = useMemoized(GlobalKey.new);
+    final defaultModelsGuideKey = useMemoized(GlobalKey.new);
     final hasConfigured = hasConfiguredAiProvider(settings.aiSettings);
-    final guide = useAutoGuideTour(
+    useAutoGuideTour(
       ref: ref,
       tourId: GuideTourId.aiProviders,
       eligible: !hasConfigured,
@@ -372,26 +377,23 @@ class _MobileProviders extends HookConsumerWidget {
         ),
         GuideStep(
           id: 'mobile_providers_models',
+          targetKey: defaultModelsGuideKey,
           icon: RevericIcons.tune,
           title: ctx.t(LocaleKeys.onboardingGuideProvidersMobileModelsTitle),
           description: ctx.t(
             LocaleKeys.onboardingGuideProvidersMobileModelsBody,
           ),
-          primaryActionLabel: onOpenModelSettings != null
-              ? ctx.t(LocaleKeys.onboardingGuideGoModelSettings)
-              : null,
-          onPrimaryAction: onOpenModelSettings,
         ),
       ],
     );
 
     return MobileProviderList(
       configs: settings.aiSettings.allConfigs,
-
+      aiSettings: settings.aiSettings,
       selectedId: null,
       listKey: listGuideKey,
       addButtonKey: addGuideKey,
-      onReplayGuide: () => unawaited(guide.replay()),
+      defaultModelsKey: defaultModelsGuideKey,
 
       onSelect: (id) {
         final config = settings.aiSettings.findConfigById(id);
@@ -403,7 +405,6 @@ class _MobileProviders extends HookConsumerWidget {
             builder: (_) => _ProviderConfigRoute(
               title: localizedAiProviderName(context, config),
               providerId: config.id,
-              onOpenModelSettings: onOpenModelSettings,
             ),
           ),
         );
@@ -424,71 +425,16 @@ class _MobileProviders extends HookConsumerWidget {
   }
 }
 
-class _ProviderConfigRoute extends HookWidget {
-  const _ProviderConfigRoute({
-    required this.title,
-    required this.providerId,
-    this.onOpenModelSettings,
-  });
+class _ProviderConfigRoute extends StatelessWidget {
+  const _ProviderConfigRoute({required this.title, required this.providerId});
 
   final String title;
   final String providerId;
-  final VoidCallback? onOpenModelSettings;
 
   @override
   Widget build(BuildContext context) {
     final colors = RevericTheme.colorsOf(context);
     final typo = RevericTheme.typographyOf(context);
-    final guideKeys = useMemoized(
-      () => ProviderConfigGuideKeys(
-        credentials: GlobalKey(),
-        models: GlobalKey(),
-        enableSwitch: GlobalKey(),
-      ),
-    );
-
-    void replayDetailGuide() {
-      unawaited(
-        showGuideTour(
-          context,
-          steps: [
-            GuideStep(
-              id: 'mobile_provider_credentials',
-              targetKey: guideKeys.credentials,
-              icon: RevericIcons.lock_key,
-              title: context.t(
-                LocaleKeys.onboardingGuideProvidersCredentialsTitle,
-              ),
-              description: context.t(
-                LocaleKeys.onboardingGuideProvidersCredentialsBody,
-              ),
-            ),
-            GuideStep(
-              id: 'mobile_provider_models',
-              targetKey: guideKeys.models,
-              icon: RevericIcons.auto_awesome_outlined,
-              title: context.t(LocaleKeys.onboardingGuideProvidersModelsTitle),
-              description: context.t(
-                LocaleKeys.onboardingGuideProvidersModelsBody,
-              ),
-            ),
-            GuideStep(
-              id: 'mobile_provider_enable',
-              targetKey: guideKeys.enableSwitch,
-              icon: RevericIcons.tune,
-              title: context.t(LocaleKeys.onboardingGuideProvidersEnableTitle),
-              description: context.t(
-                LocaleKeys.onboardingGuideProvidersEnableBody,
-              ),
-              primaryActionLabel: onOpenModelSettings != null
-                  ? context.t(LocaleKeys.onboardingGuideGoModelSettings)
-                  : null,
-              onPrimaryAction: onOpenModelSettings,
-            ),
-          ],
-        ),
-      );
-    }
 
     return Scaffold(
       backgroundColor: colors.canvas,
@@ -503,14 +449,9 @@ class _ProviderConfigRoute extends HookWidget {
           title,
           style: typo.heading2.copyWith(color: colors.textPrimary),
         ),
-        actions: [
-          GuideReplayButton(onPressed: replayDetailGuide),
-          const SizedBox(width: RevericSpacing.xs),
-        ],
       ),
       body: ProviderConfigPanel(
         providerId: providerId,
-        guideKeys: guideKeys,
         onDeleted: () => Navigator.of(context).pop(),
       ),
     );
@@ -626,7 +567,6 @@ class ProviderList extends HookWidget {
     this.draft,
     this.listKey,
     this.addButtonKey,
-    this.onReplayGuide,
   });
   final List<AiProvider> configs;
   final String? selectedId;
@@ -637,7 +577,6 @@ class ProviderList extends HookWidget {
   final AiProvider? draft;
   final GlobalKey? listKey;
   final GlobalKey? addButtonKey;
-  final VoidCallback? onReplayGuide;
 
   @override
   Widget build(BuildContext context) {
@@ -667,10 +606,6 @@ class ProviderList extends HookWidget {
                     hint: context.t(LocaleKeys.providerSearchHint),
                   ),
                 ),
-                if (onReplayGuide != null) ...[
-                  const SizedBox(width: RevericSpacing.xxs),
-                  GuideReplayButton(onPressed: onReplayGuide),
-                ],
                 const SizedBox(width: RevericSpacing.xxs),
                 RevericPopover(
                   trigger: (context, open, toggle) => RevericIconButton(
@@ -810,6 +745,7 @@ class ProviderListItem extends StatelessWidget {
                       const SizedBox(height: RevericSpacing.xxs),
                       Text(
                         showcase?.listTagline?.call(context) ??
+                            providerListTaglines[config.type]?.call(context) ??
                             providerCapabilitySummary(context, config),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -819,18 +755,11 @@ class ProviderListItem extends StatelessWidget {
                     if (draft) ...[
                       const SizedBox(height: RevericSpacing.xxs),
                       const ProviderDraftBadge(),
-                    ] else if (!config.isTypeSupported ||
-                        !config.isBuiltin) ...[
+                    ] else if (!config.isTypeSupported) ...[
                       const SizedBox(height: RevericSpacing.xxs),
                       RevericBadge(
-                        label: context.t(
-                          config.isTypeSupported
-                              ? LocaleKeys.settingsCustomBadge
-                              : LocaleKeys.providerUnsupportedBadge,
-                        ),
-                        color: config.isTypeSupported
-                            ? colors.accentWarm
-                            : colors.warningText,
+                        label: context.t(LocaleKeys.providerUnsupportedBadge),
+                        color: colors.warningText,
                       ),
                     ],
                   ],
@@ -912,8 +841,14 @@ String localizedProviderTypeName(BuildContext context, String type) {
   if (type == 'metaso') {
     return context.t(LocaleKeys.settingsBuiltinProviderMetaso);
   }
+  if (type == 'compshare') {
+    return context.t(LocaleKeys.settingsBuiltinProviderCompshare);
+  }
   if (type == 'volcengine') {
     return context.t(LocaleKeys.providerTypeVolcengine);
+  }
+  if (type == 'mimo') {
+    return context.t(LocaleKeys.providerTypeMimo);
   }
   if (type == 'doubao_audio') {
     return context.t(LocaleKeys.providerTypeDoubaoAudio);

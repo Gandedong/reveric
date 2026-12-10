@@ -29,44 +29,46 @@
 
 ## スポンサー
 
+Revericを支援してくださるスポンサーの皆さまに感謝します。
+
 <table width="100%">
   <tr>
-    <td width="50%" align="center" valign="top">
-      <a href="https://88api.ai/sign-up?aff=5q8X">
-        <img src=".github/images/88api-logo.png" alt="88API トークン集約プラットフォーム" height="80"/>
+    <td width="33.3%" align="center" valign="top">
+      <a href="https://88api.net/sign-up?aff=5q8X">
+        <img src=".github/images/88api-banner.png" alt="88APIトークン集約プラットフォーム" height="60"/>
         <br/>
-        <strong>88API トークン集約プラットフォーム</strong>
+        <strong>88APIトークン集約プラットフォーム</strong>
       </a>
-      <p align="center">
-        <a href="https://88api.ai/sign-up?aff=5q8X">
-          <img src=".github/images/88api-banner.png" alt="88API · 88api.ai" width="600"/>
-        </a>
-      </p>
-      <p align="left"><strong>本プロジェクトにご協賛いただいている 88API に感謝します！</strong></p>
-      <p align="left">88API は香港の企業が運営する、開発者、クリエイター、AI アプリケーションのユーザー向けの統合マルチモデル API プラットフォームです。テキスト、画像、音声、動画のモデルを単一のインターフェースで利用でき、AI コーディング、翻訳、コンテンツ制作、ナレーション、画像生成、動画生成に対応しています。高品質な DeepSeek の計算資源、主要な国際決済手段、請求書の発行、エンタープライズ級の信頼性を提供しています。</p>
-      <p align="left"><a href="https://88api.ai/sign-up?aff=5q8X">紹介リンクから登録</a>すると、限定のボーナス クレジットを受け取れます！</p>
+      <p align="left">香港の企業が運営するマルチモデルAPIプラットフォームです。テキスト、画像、音声、動画のモデルを一つのAPIで利用できます。高品質な <strong>DeepSeek向け計算資源</strong>を提供し、主要な国際決済手段と請求書の発行に対応しています。企業向けにも安定したサービスを提供します。</p>
+      <p align="left">🎁 <a href="https://88api.net/sign-up?aff=5q8X">専用リンクから登録</a>すると、限定のボーナスクレジットを受け取れます。</p>
       <p align="left">
-        ウェブサイト: <a href="https://88api.ai/">88api.ai</a><br/>
-        API ベース URL: <code>https://api.88api.ai</code>
+        公式サイト：<a href="https://88api.net/">88api.net</a><br/>
+        ドキュメント：<a href="https://88api.net/ja/docs/api/">88APIリファレンス</a>
       </p>
     </td>
-    <td width="50%" align="center" valign="top">
+    <td width="33.3%" align="center" valign="top">
       <a href="https://metaso.cn/minimax-h3/?s=Reveric">
-        <img src=".github/images/metaso-logo.png" alt="METASO" height="80"/>
+        <img src=".github/images/metaso-banner.png" alt="METASO" height="60"/>
         <br/>
-        <strong>MiniMax H3 動画生成 API | METASO</strong>
+        <strong>METASO · MiniMax H3 API</strong>
       </a>
-      <p align="center">
-        <a href="https://metaso.cn/minimax-h3/?s=Reveric">
-          <img src=".github/images/metaso-banner.png" alt="METASO · metaso.cn" width="600"/>
-        </a>
-      </p>
-      <p align="left"><strong>本プロジェクトにご協賛いただいている METASO に感謝します！</strong></p>
-      <p align="left">METASO は、コストパフォーマンスに優れた MiniMax H3 の動画生成を提供しています: <strong>768P は 1 秒あたり ¥0.09 から、2K は 1 秒あたり ¥0.15 から</strong>。最長 30 秒のクリップ、ネイティブ 2K、同期した音声に対応しています。API は <strong>OpenAI 互換</strong>で、<strong>ComfyUI</strong> でも利用できるため、自分で GPU をデプロイする必要はありません。</p>
-      <p align="left">🎁 <a href="https://metaso.cn/minimax-h3/?s=Reveric">Reveric の紹介リンクから登録</a>すると、ボーナス クレジットと限定特典を受け取れます。</p>
+      <p align="left">8,000 基の GPU で支える高コスパな MiniMax H3 動画生成：<strong>768P は 1 秒あたり 0.01 元から、1080P は 0.016 元から</strong>。最長 30 秒の動画出力、<strong>OpenAI互換API</strong>、<strong>ComfyUI</strong> に対応し、ローカル構築より低コストで利用できます。</p>
+      <p align="left">🎁 <a href="https://metaso.cn/minimax-h3/?s=Reveric">Revericの専用リンクから登録</a>すると、ボーナスクレジットと限定特典を受け取れます。</p>
       <p align="left">
-        ウェブサイト: <a href="https://metaso.cn/minimax-h3/?s=Reveric">metaso.cn</a><br/>
-        API ベース URL: <code>https://metaso.cn/api/minimax</code>
+        公式サイト：<a href="https://metaso.cn/minimax-h3/?s=Reveric">metaso.cn</a>
+      </p>
+    </td>
+    <td width="33.3%" align="center" valign="top">
+      <a href="https://www.compshare.cn/video-studio?ytag=GPU_YY_YX_git_reveric">
+        <img src=".github/images/compshare-logo.png" alt="UCloud CompShare" height="60"/>
+        <br/>
+        <strong>UCloud CompShare · MiniMax H3</strong>
+      </a>
+      <p align="left">MiniMax H3 で動画を生成でき、<strong>768Pは 1 秒あたり 0.08 元から</strong>です。テキスト、開始・終了フレーム、マルチモーダル参照に対応し、最長 30 秒の動画を最大 4Kにアップスケールできます。API経由での利用、企業向けの高い同時処理能力、セルフサービスでの請求書発行に対応しています。</p>
+      <p align="left">🎁 <a href="https://www.compshare.cn/video-studio?ytag=GPU_YY_YX_git_reveric">Revericの専用リンクから登録</a>すると、無料クレジットを受け取れます。</p>
+      <p align="left">
+        公式サイト：<a href="https://www.compshare.cn/video-studio?ytag=GPU_YY_YX_git_reveric">compshare.cn</a><br/>
+        ドキュメント：<a href="https://www.compshare.cn/docs/minimax-h3/api/minimax-h3-video-api">H3 動画APIドキュメント</a>
       </p>
     </td>
   </tr>
@@ -81,7 +83,7 @@
 - **必要に応じて作品全体を読む**: エージェントが必要な章や設定を自分で探すので、キャラクター設定をチャットに貼り付ける必要はありません。
 - **エージェントがすべてのモジュールを操作**: 小説、脚本、キャンバス、3D Director Stage、Editing Suite のすべてで、エージェントが直接作業します。
 - **アセットを自動生成**: キャラクターのビジュアル、絵コンテの参考画像、動画クリップ、音声をエージェントが生成し、そのままキャンバスに配置します。
-- **ローカルファースト、自分の API キーを使用**: 作品はローカルの SQLite データベースに保存されます。OpenAI、Anthropic、Gemini、DeepSeek、Seedance、H3、またはセルフホストのゲートウェイに直接接続できます。
+- **ローカルファースト、自分の API キーを使用**: 作品はローカルの SQLite データベースに保存されます。OpenAI、Anthropic、Gemini、DeepSeek、Seedance、HappyWan、H3、MAGI-2、Bach、またはセルフホストのゲートウェイに直接接続できます。
 
 ![Reveric のホーム画面](.github/images/home.png)
 
@@ -239,23 +241,27 @@ Reveric は無限キャンバスと設定資料集で主要な画像生成モデ
 
 | モデル / ファミリー | 主なモデル | 主な機能 | 連携チャネル |
 | :--- | :--- | :--- | :--- |
-| **ByteDance Seedream** | Seedream 5.0 (Pro/Flash/Lite)、4.5、4.0 | 2K-4K 解像度、複数画像による条件付け (14 枚以上の参照)、アスペクト比の自動調整 | Volcengine Ark 公式 API |
-| **Alibaba Wan & Qwen Image** | Wan 2.7 Image Pro、Qwen Image 3.0 / 2.1 | 最大 4K 出力、参考画像のブレンド、高精度なインペインティングと画像編集 | Alibaba DashScope / 互換エンドポイント |
-| **OpenAI** | GPT Image (gpt-image-2 / 1.5)、DALL-E 3 | 2K-4K のレンダリング、コンセプト デザインのイラスト、キャラクターのビジュアル参考 | 公式 API |
-| **Google Gemini** | Gemini 3.1 Flash Image、Gemini Nano Banana 2.1 | 高速な生成、マルチモーダルな参照の解析、動的なアスペクト比 | 公式 API |
-| **ゲートウェイとカスタム リレー** | 上記すべてのモデルを統合して振り分け | 統一されたリクエスト スキーマ、負荷分散、自動フェイルオーバー | OpenRouter、AtlasCloud、AxonHub、OneAPI |
+| **ByteDance Seedream** | Seedream 5.5、5.0 (Pro/Flash/Lite)、4.5、4.0 | 2K-4K 解像度、複数画像による条件付け (14 枚以上の参照)、アスペクト比の自動調整 | Volcengine Ark 公式 API |
+| **Alibaba Wan & Qwen Image** | Wan 2.7 Image Pro、Qwen Image 3.0 (Pro) / 2.1 | 最大 4K 出力、参考画像のブレンド、高精度なインペインティングと画像編集 | Alibaba DashScope / UCloud CompShare / 互換エンドポイント |
+| **OpenAI** | GPT Image (gpt-image-2.6 / 2.5 / 2 / 1.5)、DALL-E 3 | 2K-4K のレンダリング、コンセプト デザインのイラスト、キャラクターのビジュアル参考 | 公式 API |
+| **Google Gemini** | Gemini 3.1 Flash Image、Gemini 3 Pro Image、Gemini Nano Banana 2.1 | 高速な生成、マルチモーダルな参照の解析、動的なアスペクト比 | 公式 API |
+| **MiniMax / Agnes / その他の画像モデル** | MiniMax-H3-Image、Agnes Image 2.5 / 2.1 Flash、FLUX 3 / FLUX.2、Midjourney v8.2 | 1K-4K 出力、複数参考画像のブレンド、多彩なスタイルのイラスト生成 | MiniMax / UCloud CompShare / Agnes AI / OpenRouter / AtlasCloud |
+| **ゲートウェイとカスタム リレー** | 上記すべてのモデルを統合して振り分け | 統一されたリクエスト スキーマ、負荷分散、自動フェイルオーバー | OpenRouter、AtlasCloud、88API、PureFox、AxonHub、OneAPI |
 
 ### 3. 動画生成モデル
 
-Reveric は主要な動画生成モデルをショートドラマの制作と無限キャンバスに統合しており、最初 / 最後のフレームの制御、複数の参考画像、柔軟なアスペクト比、カメラワークの制御に対応しています:
+Reveric は主要な動画生成モデルをショートドラマの制作と無限キャンバスに統合しており、最初 / 最後のフレームの制御、マルチモーダル参照、動画の編集・延長、柔軟なアスペクト比、カメラワークの制御に対応しています:
 
 | モデル / ファミリー | 主なモデル | 主な機能 | 連携チャネル |
 | :--- | :--- | :--- | :--- |
-| **ByteDance Seedance** | Doubao Seedance 2.5 / 2.0 | 最初 / 最後のフレームの制御、複数の参考画像 (最大 30 枚以上)、アスペクト比の自動調整 | Volcengine Ark 公式 API |
-| **Alibaba Wan** | Wan 2.7、Wan 2.6、Wan 2.5 | 映画のような質感、最初 / 最後のキーフレームの制御、動きの激しいシーンでの安定した動き | Alibaba DashScope / 互換エンドポイント |
-| **MiniMax Hailuo** | Hailuo 3 Max、Hailuo 2.3、Hailuo 02 | 繊細な人物の動き、柔軟なアスペクト比 (16:9、9:16、21:9)、最初 / 最後のフレームの制御 | MiniMax 公式 API / アグリゲーター |
-| **Kuaishou Kling** | Kling v3.0 (Pro/Std/4K/Turbo)、Kling O1 | 4K 解像度、最初 / 最後のフレームの固定、映画的なカメラワーク、複数のアスペクト比 | OpenRouter / AtlasCloud / 互換ゲートウェイ |
-| **ゲートウェイとカスタム リレー** | 上記すべてのモデルを統合して振り分け | 1 つのプロトコルで複数の動画モデルを利用でき、自動フェイルオーバーに対応 | OpenRouter、AtlasCloud、AxonHub、OneAPI |
+| **ByteDance Seedance** | Doubao Seedance 2.5 / 2.5 Flash / 2.0 (Fast/Mini) | 最初 / 最後のフレーム制御、マルチモーダル参照 (最大 50 素材・画像最大 30 枚)、最長 30 秒、音声同期 | Volcengine Ark / AtlasCloud / OpenRouter / 88API / METASO |
+| **Alibaba Wan (HappyWan / Wan)** | HappyWan / HappyWan Prime、Wan 3.0 / 3.0 Prime、Wan 2.7 / 2.6、HappyHorse 1.1 | 最長 45 秒 (HappyWan)、動画編集・延長、マルチモーダル参照 (最大 70 素材)、音声同期 | Qwen / Alibaba DashScope / AtlasCloud / 88API |
+| **Bach** | Bach-1.0-Pro、Bach-1.0-Pro-Ads | 1080P / 4K 出力、5–16 秒、最初 / 最後のフレーム、マルチモーダル参照 (最大 12 素材)、動画編集・ネイティブ音声同期 | Bach 公式 API |
+| **Sand AI (MAGI-2)** | MAGI-2 | 1080P、4–30 秒、最初 / 最後のフレーム、マルチモーダル参照 (画像 / 動画 / 音声 最大 20 素材)、ネイティブ音声同期 | Sand AI 公式 API / AtlasCloud / 88API |
+| **MiniMax Hailuo (H3 / Hailuo)** | MiniMax H3 (Max/Fast)、Hailuo 2.3 | ネイティブ 2K・4K アップスケーリング、最長 30 秒、音声同期、最初 / 最後のフレーム、マルチモーダル参照 (最大 12 素材) | MiniMax 公式 API / METASO / UCloud CompShare / AtlasCloud / OpenRouter |
+| **Kuaishou Kling** | Kling v4.0、Kling v3.0 (Pro/Std/4K/Turbo)、Kling O3 / O1 | 4K 解像度、最長 30 秒 (v4.0)、最初 / 中間 / 最後のフレーム制御、画像・動画参照、複数のアスペクト比 | AtlasCloud / OpenRouter / 互換ゲートウェイ |
+| **その他の主要動画モデル** | Google Veo 3.1、Vidu Q4 Preview / Q3、Agnes Video 2.5、Grok Imagine Video 1.5、Runway Gen-4.5、PixVerse V6 / C1 | 2K-4K 生成、最初 / 最後のフレーム固定、複数画像参照、多彩なスタイルの動画生成 | Agnes AI / OpenRouter / AtlasCloud / 88API / 互換ゲートウェイ |
+| **ゲートウェイとカスタム リレー** | 上記すべてのモデルを統合して振り分け | 1 つのプロトコルで複数の動画モデルを利用でき、自動フェイルオーバーに対応 | OpenRouter、AtlasCloud、88API、91Token、PureFox、AxonHub、OneAPI |
 
 ---
 
@@ -310,7 +316,13 @@ QR コードを読み取るか、[リンクから参加](https://qm.qq.com/q/Ap8
 
 ## ライセンス
 
-[AGPLv3](./LICENSE) のもとでライセンスされています。追加の条項とサードパーティの通知については [NOTICES](./NOTICES) をご覧ください。商用ライセンスについてのお問い合わせは [bababaa261@gmail.com](mailto:bababaa261@gmail.com) までご連絡ください。
+Reveric は [Reveric Source Available License 1.0](./LICENSE)（ソース利用可能ライセンスであり、OSI 承認のオープンソースライセンスではありません）のもとで提供されています。帰属表示およびサードパーティの通知については [NOTICES](./NOTICES) をご覧ください。
+
+- **無料で許可される利用**: 未改変の Reveric の個人利用・チーム/スタジオ内での利用（セルフホスト）、本ライセンスに基づき改変後のソースコード全体を公開するオープンソースとしての二次開発、および Reveric で制作した作品（小説、脚本、絵コンテ、動画など）の商用利用・販売。
+- **商用ライセンスが必要な行為**: 事前の書面による許諾なしに、非公開・クローズドソースでの改変（ソースコード非公開の二次開発）を行うこと、ならびに本ソフトウェア自体を再販・リブランド販売・有料配布すること、有料での導入・受託納品を行うこと、または外部向けホスティング / SaaS サービスとして提供することは禁止されています。
+- **過去のバージョン**: 以前 AGPLv3 で公開されたバージョンには、引き続き AGPLv3 が適用されます。
+
+商用ライセンスについてのお問い合わせは [bababaa261@gmail.com](mailto:bababaa261@gmail.com) までご連絡ください。
 
 ---
 

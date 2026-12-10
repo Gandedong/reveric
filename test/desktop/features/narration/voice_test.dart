@@ -6,7 +6,7 @@
 //   assets/translations/en/audio.json
 //   assets/translations/zh-CN/audio.json
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reveric/desktop/features/narration/voice.dart';
@@ -68,6 +68,12 @@ void main() {
         expect(selected, 'opaque-preset');
         final context = tester.element(find.byType(NarrationVoiceSelect));
         expect(localizedAudioVoiceName(context, 'my-voice'), 'my-voice');
+        expect(
+          localizedAudioVoiceName(context, 'gOupLcAkjEnguROwi4oS'),
+          locale.languageCode == 'zh'
+              ? 'Darian · 温暖沉稳的叙述声'
+              : 'Darian · Warm storyteller',
+        );
         expect(
           localizedAudioVoiceName(context, 'JBFqnCBsd6RMkjVDRZzb'),
           localizedAudioVoiceName(context, 'george'),

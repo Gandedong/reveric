@@ -1893,6 +1893,165 @@ void main() {
     },
   );
   test(
+    'video edit creates a connected node without scheduling a task',
+    () async {
+      await asset('original-video', type: 'video');
+      final source = await service.ensureShotNode(shot.id);
+      await service.adopt(source.id, 'original-video');
+      final media = await service.addMedia(source.canvasId, 'original-video');
+      final editWithoutProvider = await service.addVideoEdit(media.id);
+      final unconfigured = await service.shots.getShot(
+        editWithoutProvider.clipId!,
+      );
+      expect(unconfigured!.referenceMode, VideoMode.video_edit.name);
+      expect(unconfigured.providerId, isNull);
+      expect(unconfigured.prompt, isEmpty);
+
+      await appDb.aiProviderDao.upsert(
+        aiProviderBuiltinById('openai')!.copyWith(
+          id: 'bach-test',
+          type: 'bach',
+          enabled: true,
+          apiKey: 'bach-test-key',
+          videoModels: ['Bach-1.0-Pro'],
+        ),
+      );
+      final edit = await service.addVideoEdit(source.id);
+      final configured = await service.shots.getShot(edit.clipId!);
+      expect(configured!.referenceMode, VideoMode.video_edit.name);
+      expect(configured.providerId, 'bach-test');
+      expect(configured.modelId, 'Bach-1.0-Pro');
+      expect(configured.adoptedAssetId, isNull);
+      final inputs = await service.draftInputs(edit.id);
+      expect(inputs.single.role, VideoInputRole.reference_video);
+      expect(inputs.single.sourceNodeId, source.id);
+      expect((await service.inputAsset(inputs.single)).id, 'original-video');
+      expect(
+        (await service.content(source.canvasId)).edges,
+        contains(
+          isA<ProductionConnection>()
+              .having((e) => e.sourceNodeId, 'source', source.id)
+              .having((e) => e.targetNodeId, 'target', edit.id),
+        ),
+      );
+      expect(await appDb.select(appDb.generationTasks).get(), isEmpty);
+    },
+  );
+
+  test('video edit presets the configured HappyWan Prime model', () async {
+    await appDb.aiProviderDao.upsert(
+      aiProviderBuiltinById('openai')!.copyWith(
+        id: 'qwen-test',
+        type: 'qwen',
+        enabled: true,
+        apiKey: 'qwen-test-key',
+        videoModels: ['wan3.0-video', 'happywan-prime'],
+      ),
+    );
+    await asset('original-video', type: 'video');
+    final source = await service.ensureShotNode(shot.id);
+    await service.adopt(source.id, 'original-video');
+
+    final edit = await service.addVideoEdit(source.id);
+    final configured = (await service.shots.getShot(edit.clipId!))!;
+    expect(configured.referenceMode, VideoMode.video_edit.name);
+    expect(configured.providerId, 'qwen-test');
+    expect(configured.modelId, 'happywan-prime');
+    expect(configured.resolution, '1080P');
+  });
+
+  for (final (type, model, resolution) in [
+    ('qwen', 'happywan-prime', '1080P'),
+    ('api88', 'happywan', '1080P'),
+    ('atlascloud', 'alibaba/happywan', '1080p'),
+  ]) {
+    test(
+      '$type video extension keeps its source and settings through preview',
+      () async {
+        service = ProductionCanvasService(
+          service.shots,
+          MediaLibraryService(appDb, _VideoMedia(), root),
+          'work',
+        );
+        await appDb.aiProviderDao.upsert(
+          aiProviderBuiltinById('openai')!.copyWith(
+            id: 'bach-test',
+            type: 'bach',
+            enabled: true,
+            apiKey: 'bach-test-key',
+            videoModels: ['Bach-1.0-Pro'],
+          ),
+        );
+        await appDb.aiProviderDao.upsert(
+          aiProviderBuiltinById('openai')!.copyWith(
+            id: '$type-test',
+            type: type,
+            enabled: true,
+            apiKey: 'happywan-test-key',
+            videoModels: [model],
+          ),
+        );
+        await asset('source-video', type: 'video');
+        final original = await service.ensureShotNode(shot.id);
+        final source = await service.addMedia(
+          original.canvasId,
+          'source-video',
+        );
+        final extended = await service.addVideoExtension(source.id);
+        final draft = (await service.shots.getShot(extended.clipId!))!;
+        expect(draft.providerId, '$type-test');
+        expect(draft.modelId, model);
+        expect(draft.referenceMode, VideoMode.video_extend.name);
+        expect(draft.resolution, resolution);
+        expect(draft.ratio, 'adaptive');
+        final inputs = await service.draftInputs(extended.id);
+        expect(inputs.single.sourceNodeId, source.id);
+        expect(inputs.single.role, VideoInputRole.reference_video);
+        final reference = type == 'atlascloud'
+            ? ProductionInput.asset('image', VideoInputRole.reference_image)
+            : null;
+        if (reference != null) {
+          await asset('image');
+        }
+
+        await service.save(
+          nodeId: extended.id,
+          providerId: draft.providerId,
+          overlay: overlay,
+          inputs: [...inputs, ?reference],
+          request: VideoRequest(
+            modelId: draft.modelId!,
+            prompt: reference == null
+                ? 'Continue as the bird lands'
+                : 'Continue using ${StoryboardPrompt.reference(reference.id, 'reference')}',
+            mode: VideoMode.video_extend,
+            resolution: draft.resolution,
+            ratio: draft.ratio,
+            durationSeconds: 12,
+          ),
+        );
+        final preview = await ProductionGenerateOrchestrator().preview(
+          service,
+          extended.id,
+        );
+        expect(preview.request.mode, VideoMode.video_extend);
+        expect(preview.request.durationSeconds, 12);
+        expect(
+          preview.request.prompt,
+          reference == null
+              ? 'Continue as the bird lands'
+              : 'Continue using 图1',
+        );
+        expect(preview.inputs.map((input) => input.assetId), [
+          'source-video',
+          if (reference != null) 'image',
+        ]);
+        expect(await appDb.select(appDb.generationTasks).get(), isEmpty);
+      },
+    );
+  }
+
+  test(
     'video tools read the adopted or media video and hang outputs to its right',
     () async {
       final clip = await service.ensureShotNode(shot.id);
@@ -2328,7 +2487,11 @@ void main() {
         assetHelp.toString(),
         contains('assets certify: id and provider_id required'),
       );
-      expect(assetHelp.toString(), isNot(contains('asset_id required')));
+      expect(assetHelp['output'], contains('assets view-image: id required'));
+      expect(
+        assetHelp['output'],
+        contains('assets resolve-path: asset_id required'),
+      );
       TestWidgetsFlutterBinding.ensureInitialized();
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
@@ -2472,6 +2635,83 @@ void main() {
                 .map((row) => row.data)
                 .toList(),
     };
+
+    test(
+      'Agent writes identify invalid clip fields and input sources',
+      () async {
+        final target = await create({'episode_id': episode, 'kind': 'video'});
+        final image = await create({'episode_id': episode, 'kind': 'image'});
+        expect(target['ok'], true, reason: '$target');
+        expect(image['ok'], true, reason: '$image');
+        final imageNode = await service.shots.ensureClipNode(
+          image['id'] as String,
+        );
+        final episodeRow = (await db.screenplayDao.getEpisode(episode))!;
+        final otherEpisode = await ScreenplayService(
+          db,
+        ).createEpisode(seasonId: episodeRow.seasonId, title: 'Other canvas');
+        final otherImage = await create({
+          'episode_id': otherEpisode,
+          'kind': 'image',
+        });
+        expect(otherImage['ok'], true, reason: '$otherImage');
+        final otherNode = await service.shots.ensureClipNode(
+          otherImage['id'] as String,
+        );
+
+        final path = 'clips/${target['id']}';
+        const input = {'id': 'ref', 'ref_type': 'node'};
+        final before = await snapshot();
+        for (final (fields, field, reason) in [
+          ({'ratio': 'wide'}, 'ratio', '16:9'),
+          ({'resolution': ''}, 'resolution', 'non-empty'),
+          ({'provider_id': 'provider'}, 'model_id', 'provider_id and model_id'),
+          for (final (refId, role, field, reason) in [
+            ('missing-node', 'reference_image', 'ref_id', 'was not found'),
+            (otherNode.id, 'reference_image', 'ref_id', 'another canvas'),
+            (imageNode.id, 'reference_video', 'role', 'requires a video'),
+          ])
+            (
+              {
+                'inputs': [
+                  {...input, 'ref_id': refId, 'role': role},
+                ],
+              },
+              'inputs[0].$field',
+              reason,
+            ),
+        ]) {
+          final result = await tools.executeTool(
+            name: 'Write',
+            input: {'path': path, 'fields': fields},
+          );
+          expect(result['error_code'], 'invalid_argument', reason: '$result');
+          expect(
+            result['field_constraint'],
+            isA<Map>().having(
+              (constraint) => constraint['field'],
+              'field',
+              field,
+            ),
+          );
+          expect(result['error'], contains(reason));
+          expect(await snapshot(), before);
+        }
+
+        final saved = await tools.executeTool(
+          name: 'Write',
+          input: {
+            'path': path,
+            'fields': {
+              'inputs': [
+                {...input, 'ref_id': imageNode.id, 'role': 'reference_image'},
+              ],
+            },
+          },
+        );
+        expect(saved['updated'], true, reason: '$saved');
+      },
+    );
 
     test(
       'creates referenced clips and allows prompt reference changes',
@@ -3196,6 +3436,37 @@ void main() {
         ).prompt,
         'reference image 1 moves past reference image 2. reference image 1',
       );
+      final compshare = compileForTest(
+        'compshare',
+        VideoRequest(
+          modelId: 'MiniMax-H3',
+          prompt: prompt,
+          mode: VideoMode.reference,
+          resolution: '4K',
+          ratio: '16:9',
+          durationSeconds: 30,
+        ),
+        [
+          ProductionInput(
+            id: 'file_workspaces/work/b.png',
+            refType: ProductionInputType.asset,
+            refId: 'b',
+            role: VideoInputRole.reference_image,
+          ),
+          ProductionInput(
+            id: 'file_workspaces/work/a.png',
+            refType: ProductionInputType.asset,
+            refId: 'a',
+            role: VideoInputRole.reference_image,
+          ),
+        ],
+      );
+      expect(
+        compshare.prompt,
+        '<Picture 1> moves past <Picture 2>. <Picture 1>',
+      );
+      expect(compshare.audio, isTrue);
+      expect(compshare.promptExtend, isFalse);
     },
   );
   test(
@@ -4016,5 +4287,23 @@ class _ImageMedia extends MediaService {
     width: size,
     height: size,
     videoCodec: 'png',
+  );
+}
+
+class _VideoMedia extends MediaService {
+  _VideoMedia() : super(FfmpegRunner());
+
+  @override
+  Future<MediaInfo> probe(
+    String path, {
+    MediaCancellation? cancellation,
+  }) async => const MediaInfo(
+    duration: Duration(seconds: 4),
+    hasAudio: false,
+    hasVideo: true,
+    width: 1280,
+    height: 720,
+    frameRate: 24,
+    videoCodec: 'h264',
   );
 }

@@ -50,6 +50,11 @@
     "source": "https://www.minimax.io/favicon.ico",
     "file": "minimax.png"
   },
+  "mimo": {
+    "page": "https://mimo.mi.com/platform/console",
+    "source": "https://mimo.mi.com/platform/favicon.png",
+    "file": "mimo.png"
+  },
   "openrouter": {
     "page": "https://openrouter.ai",
     "source": "https://openrouter.ai/apple-touch-icon.png",
@@ -65,10 +70,22 @@
     "source": "https://agnes-ai.com/images/biglogo.png",
     "file": "agnes.png"
   },
+  "bach": {
+    "page": "https://www.bach.art",
+    "source": "https://www.bach.art/favicon.ico",
+    "file": "bach.png",
+    "processing": "Convert the official 64px favicon to PNG."
+  },
   "atlascloud": {
     "page": "https://www.atlascloud.ai",
     "source": "https://www.atlascloud.ai/favicon.ico?favicon.3tuhsz7wre5om.ico",
     "file": "atlascloud.png"
+  },
+  "sand_ai": {
+    "page": "https://huggingface.co/sand-ai",
+    "source": "https://cdn-avatars.huggingface.co/v1/production/uploads/62b166097b0035122b87cabb/wMBnuvXKzhZscyUZdHW1_.jpeg",
+    "file": "sand_ai.png",
+    "processing": "Resize the official organization avatar to 128 × 128 and convert to PNG."
   },
   "api88": {
     "page": "https://88api.ai",
@@ -78,6 +95,11 @@
   "metaso": {
     "source": "User-supplied META SOTA brand artwork",
     "file": "metaso.png"
+  },
+  "compshare": {
+    "source": "User-supplied UCloud CompShare brand artwork",
+    "file": "compshare.png",
+    "processing": "Crop the brand symbol and resize to 128 × 128."
   },
   "purefox": {
     "page": "https://purefox.org",

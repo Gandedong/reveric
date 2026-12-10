@@ -136,20 +136,6 @@ check_version_invariants() {
   [ "$lock_version" = "$PACKAGE_VERSION" ] ||
     fail "libfjs/Cargo.lock FJS version $lock_version does not match $PACKAGE_VERSION"
 
-  example_lock_version="$(awk '
-    /^  fjs:$/ { in_fjs = 1; next }
-    in_fjs && /^  [^ ]/ { exit }
-    in_fjs && /^    version: / {
-      value = $0
-      sub(/^    version: /, "", value)
-      gsub(/\"/, "", value)
-      print value
-      exit
-    }
-  ' example/pubspec.lock)"
-  [ "$example_lock_version" = "$PACKAGE_VERSION" ] ||
-    fail "example/pubspec.lock FJS version $example_lock_version does not match $PACKAGE_VERSION"
-
   for podspec in darwin/fjs.podspec ios/fjs.podspec macos/fjs.podspec; do
     podspec_version="$(sed -n "s/^[[:space:]]*s\.version[[:space:]]*=[[:space:]]*'\([^']*\)'.*/\1/p" "$podspec" | head -n 1)"
     [ "$podspec_version" = "$PACKAGE_VERSION" ] ||
@@ -257,21 +243,22 @@ check_structure() {
 
   expected_targets='aarch64-apple-ios
 aarch64-apple-ios-sim
-aarch64-apple-darwin'
+aarch64-apple-darwin
+x86_64-apple-darwin'
   recipe_targets="$(awk '
     $0 == "    rust_targets:" { targets = 1; next }
     targets && $0 == "  composite_groups:" { exit }
     targets && /^      - / { sub(/^      - /, ""); print }
   ' libfjs/cargokit.yaml)"
   [ "$recipe_targets" = "$expected_targets" ] ||
-    fail "libfjs/cargokit.yaml must pin exactly the three Apple Rust targets"
+    fail "libfjs/cargokit.yaml must pin exactly the Apple Rust targets"
   composite_targets="$(awk '
     $0 == "      required_targets:" { targets = 1; next }
     targets && $0 == "      argv:" { exit }
     targets && /^        - / { sub(/^        - /, ""); print }
   ' libfjs/cargokit.yaml)"
   [ "$composite_targets" = "$expected_targets" ] ||
-    fail "SwiftPM composite must require exactly the three Apple Rust targets"
+    fail "SwiftPM composite must require exactly the Apple Rust targets"
   require_line_count "libfjs/cargokit.yaml" "    - name: swiftpm" 1
   require_exact_line "libfjs/cargokit.yaml" "      host: macos"
   composite_outputs="$(awk '
@@ -289,7 +276,8 @@ fjs.xcframework.zip.checksum'
   for rust_target in \
     aarch64-apple-ios \
     aarch64-apple-ios-sim \
-    aarch64-apple-darwin; do
+    aarch64-apple-darwin \
+    x86_64-apple-darwin; do
     require_contains "tool/assemble_fjs_xcframework.sh" "$rust_target"
   done
   if grep -Ei '(^|[^[:alnum:]_])cargo([^[:alnum:]_]|$)|rustup|build-pod|build-precompiled-generation' \
@@ -297,6 +285,7 @@ fjs.xcframework.zip.checksum'
     fail "tool/assemble_fjs_xcframework.sh must only assemble retained outputs"
   fi
   require_contains "tool/assemble_fjs_xcframework.sh" 'xcodebuild -create-xcframework'
+  require_contains "tool/assemble_fjs_xcframework.sh" 'lipo -create "$macos_binary" "$macos_x64"'
   require_contains "tool/assemble_fjs_xcframework.sh" '@rpath/fjs.framework/fjs'
   require_contains "tool/assemble_fjs_xcframework.sh" 'cp "$first_dylib" "$framework_binary"'
   require_contains "tool/assemble_fjs_xcframework.sh" 'ln -s A "$framework_dir/Versions/Current"'
@@ -320,12 +309,13 @@ fjs.xcframework.zip.checksum'
   for rust_target in \
     aarch64-apple-ios \
     aarch64-apple-ios-sim \
-    aarch64-apple-darwin; do
+    aarch64-apple-darwin \
+    x86_64-apple-darwin; do
     require_contains "tool/build_fjs_xcframework.sh" "--target $rust_target"
   done
   wrapper_target_count="$(grep -Ec '^    --target ' tool/build_fjs_xcframework.sh || true)"
-  [ "$wrapper_target_count" -eq 3 ] ||
-    fail "tool/build_fjs_xcframework.sh must request exactly three Rust targets"
+  [ "$wrapper_target_count" -eq 4 ] ||
+    fail "tool/build_fjs_xcframework.sh must request exactly four Rust targets"
   require_contains "tool/build_fjs_xcframework.sh" 'GENERATION_ROOT/composites/swiftpm'
   require_not_contains "tool/build_fjs_xcframework.sh" 'build-pod'
   require_not_contains "tool/build_fjs_xcframework.sh" 'xcodebuild -create-xcframework'
@@ -493,7 +483,7 @@ check_artifact() {
   require_file "$xcframework/Info.plist"
   ios_framework="$xcframework/ios-arm64/fjs.framework"
   simulator_framework="$xcframework/ios-arm64-simulator/fjs.framework"
-  macos_framework="$xcframework/macos-arm64/fjs.framework"
+  macos_framework="$xcframework/macos-arm64_x86_64/fjs.framework"
   require_file "$ios_framework/fjs"
   require_file "$ios_framework/Info.plist"
   require_file "$simulator_framework/fjs"
@@ -506,7 +496,7 @@ check_artifact() {
   require_plist_version "$macos_framework/Versions/A/Resources/Info.plist"
   require_architectures "$ios_framework/fjs" "arm64"
   require_architectures "$simulator_framework/fjs" "arm64"
-  require_architectures "$macos_framework/Versions/A/fjs" "arm64"
+  require_architectures "$macos_framework/Versions/A/fjs" "arm64 x86_64"
 
   require_symlink "$macos_framework/Versions/Current" "A"
   require_symlink "$macos_framework/fjs" "Versions/Current/fjs"
@@ -517,6 +507,7 @@ check_artifact() {
   require_macho_slice "$ios_framework/fjs" "arm64" "IOS" "12.0"
   require_macho_slice "$simulator_framework/fjs" "arm64" "IOSSIMULATOR" "14.0"
   require_macho_slice "$macos_framework/Versions/A/fjs" "arm64" "MACOS" "11.0"
+  require_macho_slice "$macos_framework/Versions/A/fjs" "x86_64" "MACOS" "11.0"
 
   "$DART_EXECUTABLE" tool/check_frb_content_hash.dart "$macos_framework/Versions/A/fjs" "$EXPECTED_FRB_CONTENT_HASH" ||
     fail "host macOS binary FRB content hash does not match generated bindings"

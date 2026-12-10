@@ -52,6 +52,21 @@ void main() {
     expect(aiProviderBuiltinById('token91'), isNotNull);
     expect(providerShowcases, contains('token91'));
   });
+  test('noonoo.ai is seeded by default with a sponsor showcase', () {
+    expect(customAiProviderTypes, contains(AiProviderType.noonoo.name));
+    expect(aiProviderBuiltinById('noonoo'), isNotNull);
+    expect(providerShowcases, contains('noonoo'));
+  });
+  test('88API uses the saved legacy endpoint for model discovery', () async {
+    final provider = _provider().copyWith(baseUrl: 'https://api.88api.ai/v1/');
+    final client = MockClient((request) async {
+      expect(request.url.toString(), 'https://api.88api.ai/v1/models');
+      expect(request.headers['Authorization'], 'Bearer test-key');
+      return _json({'data': []});
+    });
+    addTearDown(client.close);
+    expect(await NewApiClient(provider).models(httpClient: client), isEmpty);
+  });
   test(
     '91Token separates native video families from chat without an exact model whitelist',
     () async {
@@ -62,6 +77,7 @@ void main() {
           expect(await client.modelIds(AiModelKind.chat), ['claude-opus-5-5']);
           expect(await client.modelIds(AiModelKind.image), [
             'gemini-nano-banana-2.1',
+            'gemini-nano-banana-3',
             'gpt-image-2.5-flare',
           ]);
           expect(await client.modelIds(AiModelKind.video), [
@@ -86,6 +102,7 @@ void main() {
               _model('claude-opus-5-5', ['anthropic', 'openai']),
               _model('gpt-image-2.5-flare', ['image-generation', 'openai']),
               _model('gemini-nano-banana-2.1', ['gemini', 'openai']),
+              _model('gemini-nano-banana-3', ['gemini', 'openai']),
               for (final id in [
                 'doubao-seedance-2-0',
                 'doubao-seedance-2-0-fast',
@@ -145,9 +162,10 @@ void main() {
     },
   );
   for (final (type, baseUrl) in [
-    ('api88', 'https://api.88api.ai/v1'),
+    ('api88', 'https://api.88api.net/v1'),
     ('ooki', 'https://api.ookiapi.com/v1'),
     ('apikey', 'https://api.apikey.fan/v1'),
+    ('noonoo', 'https://api.noonoo.ai/v1'),
     ('infistar', 'https://infistar.cc/v1'),
     ('token91', 'https://api.91token.com/v1'),
   ]) {
@@ -160,7 +178,12 @@ void _testProvider(String type, String baseUrl) {
     'New API provider exposes its supported kinds without a separate client type',
     () {
       expect(_provider(type).effectiveBaseUrl, baseUrl);
-      expect(_provider(type).supportedModelKinds, AiModelKind.values.toSet());
+      expect(_provider(type).supportedModelKinds, {
+        AiModelKind.chat,
+        AiModelKind.image,
+        AiModelKind.video,
+        AiModelKind.audio,
+      });
       expect(customAiProviderTypes, contains(AiProviderType.api88.name));
       expect(
         AiProviderType.values.map((type) => type.name),
@@ -174,7 +197,14 @@ void _testProvider(String type, String baseUrl) {
     test(
       'all registered media channel entries resolve to usable capabilities',
       () {
-        for (final type in ['api88', 'ooki', 'apikey', 'infistar', 'token91']) {
+        for (final type in [
+          'api88',
+          'ooki',
+          'apikey',
+          'noonoo',
+          'infistar',
+          'token91',
+        ]) {
           for (final channel
               in imageChannelModels[ImageProtocol.new_api_images]!.values) {
             expect(channel.model, isNotNull);

@@ -42,6 +42,7 @@ enum AiProviderType {
   openai_compatible,
   api88,
   apikey,
+  noonoo,
   infistar,
   ooki,
   token91,
@@ -59,11 +60,15 @@ enum AiProviderType {
   doubao_audio,
   minimax,
   metaso,
+  compshare,
   agnes,
   atlascloud,
+  sand_ai,
+  bach,
   purefox,
   purefox_media,
   moss,
+  mimo,
 }
 
 enum ReasoningEffort { none, low, medium, high }
@@ -82,10 +87,13 @@ enum ModelIdSource {
 }
 
 enum UploadProtocol {
+  compshare_image_assets,
   api88_media,
   minimax_files,
   purefox_uploads,
   atlascloud_media,
+  sand_ai_assets,
+  bach_media,
 }
 
 class AiProviderTypeConfig {
@@ -137,6 +145,13 @@ class AiProviderTypeConfig {
 const Set<AiModelKind> _chatOnlyKinds = {AiModelKind.chat};
 
 final Map<String, AiProviderTypeConfig> aiProviderTypeConfigs = {
+  'mimo': AiProviderTypeConfig(
+    displayName: 'Xiaomi MiMo',
+    modelIdSource: ModelIdSource.registered,
+    textModelKinds: _chatOnlyKinds,
+    audioProtocol: AudioProtocol.mimo_tts,
+    fixedBaseUrl: true,
+  ),
   'moss': AiProviderTypeConfig(
     displayName: 'MOSS',
     modelIdSource: ModelIdSource.registered,
@@ -153,6 +168,13 @@ final Map<String, AiProviderTypeConfig> aiProviderTypeConfigs = {
     imageProtocol: ImageProtocol.atlascloud_image,
     videoProtocol: VideoProtocol.atlascloud_video,
     audioProtocol: AudioProtocol.atlascloud_audio,
+    fixedBaseUrl: true,
+  ),
+  'sand_ai': AiProviderTypeConfig(
+    displayName: 'Sand AI',
+    modelIdSource: ModelIdSource.registered,
+    videoProtocol: VideoProtocol.ark_video,
+    uploadProtocol: UploadProtocol.sand_ai_assets,
     fixedBaseUrl: true,
   ),
   'openai': AiProviderTypeConfig(
@@ -194,6 +216,12 @@ final Map<String, AiProviderTypeConfig> aiProviderTypeConfigs = {
   ),
   'token91': AiProviderTypeConfig(
     displayName: '91Token',
+    modelIdSource: ModelIdSource.open,
+    fixedBaseUrl: true,
+    usesNewApi: true,
+  ),
+  'noonoo': AiProviderTypeConfig(
+    displayName: 'noonoo.ai',
     modelIdSource: ModelIdSource.open,
     fixedBaseUrl: true,
     usesNewApi: true,
@@ -302,6 +330,22 @@ final Map<String, AiProviderTypeConfig> aiProviderTypeConfigs = {
     videoProtocol: VideoProtocol.minimax_video_v2,
     fixedBaseUrl: true,
   ),
+  'compshare': AiProviderTypeConfig(
+    displayName: 'UCloud CompShare',
+    modelIdSource: ModelIdSource.registered,
+    imageProtocol: ImageProtocol.compshare_image,
+    videoProtocol: VideoProtocol.minimax_video_v2,
+    audioProtocol: AudioProtocol.compshare_tts,
+    uploadProtocol: UploadProtocol.compshare_image_assets,
+    fixedBaseUrl: true,
+  ),
+  'bach': AiProviderTypeConfig(
+    displayName: 'Bach',
+    modelIdSource: ModelIdSource.registered,
+    videoProtocol: VideoProtocol.bach_video,
+    uploadProtocol: UploadProtocol.bach_media,
+    fixedBaseUrl: true,
+  ),
   'minimax': AiProviderTypeConfig(
     displayName: 'MiniMax',
     modelIdSource: ModelIdSource.open,
@@ -313,6 +357,7 @@ final Map<String, AiProviderTypeConfig> aiProviderTypeConfigs = {
   'agnes': AiProviderTypeConfig(
     displayName: 'Agnes',
     modelIdSource: ModelIdSource.open,
+    textModelKinds: _chatOnlyKinds,
     imageProtocol: ImageProtocol.agnes_image,
     videoProtocol: VideoProtocol.agnes_video,
     fixedBaseUrl: true,
@@ -343,25 +388,47 @@ Map<String, String> get aiProviderTypeDisplayNames => {
 List<String> get customAiProviderTypes =>
     List.unmodifiable(aiProviderTypeConfigs.keys);
 
+const api88DefaultBaseUrl = 'https://api.88api.net/v1';
+const api88LegacyBaseUrl = 'https://api.88api.ai/v1';
+
+const mimoDefaultBaseUrl = 'https://api.xiaomimimo.com/v1';
+const mimoTokenPlanBaseUrls = <String>[
+  'https://token-plan-cn.xiaomimimo.com/v1',
+  'https://token-plan-sgp.xiaomimimo.com/v1',
+  'https://token-plan-ams.xiaomimimo.com/v1',
+];
+
 String aiProviderFixedBaseUrl(AiProviderType type) => switch (type) {
+  AiProviderType.mimo => mimoDefaultBaseUrl,
   AiProviderType.qwen_token_plan =>
     'https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1',
   AiProviderType.moss => 'https://api.mosi.cn/v1',
   AiProviderType.metaso => 'https://metaso.cn/api/minimax',
-  AiProviderType.api88 => 'https://api.88api.ai/v1',
+  AiProviderType.compshare => 'https://cp.compshare.cn/minimax',
+  AiProviderType.api88 => api88DefaultBaseUrl,
   AiProviderType.apikey => 'https://api.apikey.fan/v1',
+  AiProviderType.noonoo => 'https://api.noonoo.ai/v1',
   AiProviderType.infistar => 'https://infistar.cc/v1',
   AiProviderType.ooki => 'https://api.ookiapi.com/v1',
   AiProviderType.token91 => 'https://api.91token.com/v1',
+  AiProviderType.bach => 'https://api-gen-na.bach.art/api/vdr',
   AiProviderType.atlascloud => 'https://api.atlascloud.ai/v1',
+  AiProviderType.sand_ai => 'https://api.sand.ai/compatible/ark/api/v3',
   AiProviderType.agnes => agnesDefaultBaseUrl,
   AiProviderType.codex => 'https://chatgpt.com/backend-api/codex',
   AiProviderType.openrouter => 'https://openrouter.ai/api/v1',
   AiProviderType.volcengine => 'https://ark.cn-beijing.volces.com/api/v3',
   AiProviderType.doubao_audio => 'https://openspeech.bytedance.com/api/v3',
-  AiProviderType.purefox => 'https://purefox.org/v1',
+  AiProviderType.purefox => 'https://vip.purefox.org/v1',
   AiProviderType.purefox_media => 'https://img.purefox.org/v1',
   _ => '',
+};
+
+List<String> aiProviderAlternateBaseUrls(AiProviderType type) => switch (type) {
+  AiProviderType.api88 => const [api88LegacyBaseUrl],
+  AiProviderType.agnes => const [agnesChinaBaseUrl],
+  AiProviderType.mimo => mimoTokenPlanBaseUrls,
+  _ => const [],
 };
 
 /// Codex 新配置的预设目录。
@@ -399,6 +466,11 @@ String minimaxAnthropicBaseUrl(String baseUrl) {
 }
 
 const agnesDefaultBaseUrl = 'https://apihub.agnes-ai.com/v1';
+const agnesChinaBaseUrl = 'https://api.agnes-ai.cn/v1';
+
+const agnesPresetChatModels = <String>['agnes-3.0-flash', 'agnes-3.0-pro'];
+
+const mimoPresetChatModels = <String>['mimo-v2.6-flash', 'mimo-v2.6-pro'];
 
 const qwenDefaultBaseUrl = 'https://maas.qianwenaiapi.com/compatible-mode/v1';
 
@@ -414,6 +486,28 @@ String qwenBaseUrl(String value) {
 // ==================== Builtin 默认值 ====================
 
 final List<AiProvider> aiProviderBuiltinDefaults = [
+  AiProvider(
+    asrModels: const [],
+    id: 'api88',
+    name: '88API',
+    builtin: true,
+    type: 'api88',
+    enabled: false,
+    apiKey: '',
+    baseUrl: aiProviderFixedBaseUrl(AiProviderType.api88),
+    models: const [],
+    imageModels: const [],
+    audioModels: const [],
+    videoModels: const [],
+    embeddingModels: const [],
+    temperature: 0.7,
+    maxTurns: 512,
+    proxyUrl: '',
+    proxyUsername: '',
+    proxyPassword: '',
+    updatedAt: _builtinEpoch,
+    deletedAt: notDeletedSentinel,
+  ),
   AiProvider(
     asrModels: const [],
     id: 'metaso',
@@ -443,17 +537,43 @@ final List<AiProvider> aiProviderBuiltinDefaults = [
   ),
   AiProvider(
     asrModels: const [],
-    id: 'api88',
-    name: '88API',
+    id: 'compshare',
+    name: '优云智算',
     builtin: true,
-    type: 'api88',
+    type: 'compshare',
     enabled: false,
     apiKey: '',
-    baseUrl: aiProviderFixedBaseUrl(AiProviderType.api88),
+    baseUrl: aiProviderFixedBaseUrl(AiProviderType.compshare),
+    models: const [],
+    imageModels: imageModelsForProvider('compshare'),
+    audioModels: audioModelsForProvider('compshare'),
+    videoModels: const ['MiniMax-H3'],
+    embeddingModels: const [],
+    temperature: 0.7,
+    maxTurns: 512,
+    proxyUrl: '',
+    proxyUsername: '',
+    proxyPassword: '',
+    updatedAt: _builtinEpoch,
+    deletedAt: notDeletedSentinel,
+  ),
+  AiProvider(
+    asrModels: const [],
+    id: 'bach',
+    name: 'Bach',
+    builtin: true,
+    type: 'bach',
+    enabled: false,
+    apiKey: '',
+    baseUrl: aiProviderFixedBaseUrl(AiProviderType.bach),
     models: const [],
     imageModels: const [],
     audioModels: const [],
-    videoModels: const [],
+    videoModels: const [
+      'Bach-1.0-Pro',
+      'Bach-1.0-Pro-Ads',
+      'Bach-1.0-Pro-Film',
+    ],
     embeddingModels: const [],
     temperature: 0.7,
     maxTurns: 512,
@@ -494,6 +614,28 @@ final List<AiProvider> aiProviderBuiltinDefaults = [
     enabled: false,
     apiKey: '',
     baseUrl: aiProviderFixedBaseUrl(AiProviderType.apikey),
+    models: const [],
+    imageModels: const [],
+    audioModels: const [],
+    videoModels: const [],
+    embeddingModels: const [],
+    temperature: 0.7,
+    maxTurns: 512,
+    proxyUrl: '',
+    proxyUsername: '',
+    proxyPassword: '',
+    updatedAt: _builtinEpoch,
+    deletedAt: notDeletedSentinel,
+  ),
+  AiProvider(
+    asrModels: const [],
+    id: 'noonoo',
+    name: 'noonoo.ai',
+    builtin: true,
+    type: 'noonoo',
+    enabled: false,
+    apiKey: '',
+    baseUrl: aiProviderFixedBaseUrl(AiProviderType.noonoo),
     models: const [],
     imageModels: const [],
     audioModels: const [],
@@ -652,6 +794,7 @@ final List<AiProvider> aiProviderBuiltinDefaults = [
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
     models: [
       'gemini-4-hydrogen',
+      'gemini-4-neon',
       'gemini-4-carbon',
       'gemini-4-argon',
       'gemini-3.1-pro-preview',
@@ -661,7 +804,7 @@ final List<AiProvider> aiProviderBuiltinDefaults = [
       'gemini-2.5-pro',
       'gemini-2.5-flash',
     ],
-    imageModels: ['gemini-3.1-flash-image-preview', 'gemini-2.5-flash-image'],
+    imageModels: ['gemini-nano-banana-3', 'gemini-nano-banana-2.1'],
     embeddingModels: const [],
     temperature: 0.7,
     maxTurns: 512,
@@ -887,7 +1030,14 @@ extension AiProviderX on AiProvider {
   String get effectiveImageBaseUrl =>
       type == 'token91' ? 'https://api-no.91token.com/v1' : effectiveBaseUrl;
 
-  String get fixedBaseUrl => aiProviderFixedBaseUrl(typeEnum);
+  String get fixedBaseUrl {
+    final type = typeEnum;
+    final normalizedUrl = baseUrl.trim().replaceFirst(RegExp(r'/+$'), '');
+    if (aiProviderAlternateBaseUrls(type).contains(normalizedUrl)) {
+      return normalizedUrl;
+    }
+    return aiProviderFixedBaseUrl(type);
+  }
 
   String get effectiveApiKey => apiKey;
 
@@ -998,29 +1148,56 @@ AiModelOption? resolveSelectableModelOption({
   return options.first;
 }
 
+const _unverifiedReasoningEfforts = [
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+];
+
 class AiModelOption {
   bool get supportsImageInput => lookupCatalogImageInput(model);
   final String providerId;
   final String providerDisplayName;
+
+  /// 渠道类型（如 `api88`、`deepseek`），品牌 logo 按它查找。
+  /// 自定义渠道的 [providerId] 是实例 id（`prv…`），和类型不是同一个值。
+  final String? providerType;
   final String model;
   final String? modelDisplayName;
   final AiModelKind kind;
   final bool isDefault;
 
-  /// 该模型支持的 reasoning effort 级别（low→high 顺序）；null 表示非推理模型。
-  final List<String>? reasoningEfforts;
+  /// 目录声明的 reasoning effort 级别（按强度升序）。
+  final List<String>? catalogReasoningEfforts;
+  final bool _offerUnverifiedReasoningEfforts;
 
   const AiModelOption({
     required this.providerId,
     required this.providerDisplayName,
+    this.providerType,
     required this.model,
     required this.kind,
     this.modelDisplayName,
     this.isDefault = false,
-    this.reasoningEfforts,
-  });
+    List<String>? reasoningEfforts,
+    this._offerUnverifiedReasoningEfforts = false,
+  }) : catalogReasoningEfforts = reasoningEfforts;
 
   String get id => '$providerId::$model';
+
+  /// 未知型号允许用户尝试各档位。
+  List<String>? get reasoningEfforts => _offerUnverifiedReasoningEfforts
+      ? _unverifiedReasoningEfforts
+      : catalogReasoningEfforts;
+
+  /// 未知型号默认使用 `none`，让请求省略推理档位。
+  String? get defaultReasoningEffort => _offerUnverifiedReasoningEfforts
+      ? 'none'
+      : defaultReasoningEffortFor(catalogReasoningEfforts);
 
   /// 有配置的模型展示名时使用展示名，
   /// 否则沿用模型 id。
@@ -1042,7 +1219,7 @@ String? defaultReasoningEffortFor(List<String>? efforts) {
 ///
 /// [persistedEffort] 来自 `ai_chat_sessions.metadata.reasoning_effort`；
 /// 缺失时，全局聊天默认模型优先使用其预设 effort；无效时回落到
-/// [defaultReasoningEffortFor]。
+/// 模型选项的默认档位。
 String? resolveSessionReasoningEffort({
   required String? providerId,
   required String? model,
@@ -1077,7 +1254,7 @@ String? reasoningEffortForOption(
   if (selectedEffort != null && efforts.contains(selectedEffort)) {
     return selectedEffort;
   }
-  return defaultReasoningEffortFor(efforts);
+  return option?.defaultReasoningEffort;
 }
 
 // ==================== AiSettings ====================
@@ -1087,7 +1264,6 @@ class AiSettings {
   final String? defaultChatModelId;
   final String? defaultChatReasoningEffort;
   final String? defaultImageModelId;
-  final String? defaultAsrModelId;
   final String? defaultPlannerModelId;
   final String? defaultWriterModelId;
 
@@ -1099,7 +1275,6 @@ class AiSettings {
     this.defaultChatModelId,
     this.defaultChatReasoningEffort,
     this.defaultImageModelId,
-    this.defaultAsrModelId,
     this.defaultPlannerModelId,
     this.defaultWriterModelId,
     this.modelNameLocale,
@@ -1126,7 +1301,6 @@ class AiSettings {
       defaultChatModelId: json['defaultChatModelId'] as String?,
       defaultChatReasoningEffort: json['defaultChatReasoningEffort'] as String?,
       defaultImageModelId: json['defaultImageModelId'] as String?,
-      defaultAsrModelId: json['defaultAsrModelId'] as String?,
       defaultPlannerModelId: json['defaultPlannerModelId'] as String?,
       defaultWriterModelId: json['defaultWriterModelId'] as String?,
     );
@@ -1137,7 +1311,6 @@ class AiSettings {
     if (defaultChatReasoningEffort != null)
       'defaultChatReasoningEffort': defaultChatReasoningEffort,
     if (defaultImageModelId != null) 'defaultImageModelId': defaultImageModelId,
-    'defaultAsrModelId': ?defaultAsrModelId,
     if (defaultPlannerModelId != null)
       'defaultPlannerModelId': defaultPlannerModelId,
     if (defaultWriterModelId != null)
@@ -1149,7 +1322,6 @@ class AiSettings {
     Object? defaultChatModelId = _sentinel,
     Object? defaultChatReasoningEffort = _sentinel,
     Object? defaultImageModelId = _sentinel,
-    Object? defaultAsrModelId = _sentinel,
     Object? defaultPlannerModelId = _sentinel,
     Object? defaultWriterModelId = _sentinel,
     Locale? modelNameLocale,
@@ -1166,9 +1338,6 @@ class AiSettings {
       defaultImageModelId: defaultImageModelId == _sentinel
           ? this.defaultImageModelId
           : defaultImageModelId as String?,
-      defaultAsrModelId: defaultAsrModelId == _sentinel
-          ? this.defaultAsrModelId
-          : defaultAsrModelId as String?,
       defaultPlannerModelId: defaultPlannerModelId == _sentinel
           ? this.defaultPlannerModelId
           : defaultPlannerModelId as String?,
@@ -1272,20 +1441,27 @@ class AiSettings {
         if (config.isPluginProvider && pluginModel == null) {
           continue;
         }
-        final efforts = config.isPluginProvider
+        final catalogEfforts = config.isPluginProvider
             ? null
             : normalizeReasoningEfforts(lookupCatalogReasoningEfforts(model));
+        final offerUnverifiedEfforts =
+            kind == AiModelKind.chat &&
+            !config.isPluginProvider &&
+            catalogEfforts == null &&
+            hasUnknownCatalogReasoningEfforts(model);
         options.add(
           AiModelOption(
             providerId: config.id,
             providerDisplayName: config.displayName,
+            providerType: config.type,
             model: model,
             modelDisplayName: pluginModel?.name?.resolve(
               modelNameLocale ?? const Locale('zh', 'CN'),
             ),
             kind: kind,
             isDefault: '${config.id}::$model' == selectedDefaultId,
-            reasoningEfforts: efforts,
+            reasoningEfforts: catalogEfforts,
+            offerUnverifiedReasoningEfforts: offerUnverifiedEfforts,
           ),
         );
       }
@@ -1307,8 +1483,7 @@ class AiSettings {
   String? defaultOptionIdForKind(AiModelKind kind) => switch (kind) {
     AiModelKind.chat => defaultChatModelId,
     AiModelKind.image => defaultImageModelId,
-    AiModelKind.asr => defaultAsrModelId,
-    AiModelKind.video || AiModelKind.audio => null,
+    AiModelKind.video || AiModelKind.audio || AiModelKind.asr => null,
   };
 
   String? defaultOptionIdForRole(AiModelRole role) => switch (role) {
@@ -1331,9 +1506,10 @@ class AiSettings {
               ),
       ),
       AiModelKind.image => copyWith(defaultImageModelId: optionId),
-      AiModelKind.asr => copyWith(defaultAsrModelId: optionId),
-      AiModelKind.video || AiModelKind.audio => throw UnsupportedError(
-        'Video requests choose their model explicitly',
+      AiModelKind.video ||
+      AiModelKind.audio ||
+      AiModelKind.asr => throw UnsupportedError(
+        '${kind.name} requests choose their model explicitly',
       ),
     };
   }
@@ -1367,7 +1543,6 @@ class AiSettings {
           ? defaultChatReasoningEffort
           : null,
       defaultImageModelId: keep(AiModelKind.image, defaultImageModelId),
-      defaultAsrModelId: keep(AiModelKind.asr, defaultAsrModelId),
       defaultPlannerModelId: keep(AiModelKind.chat, defaultPlannerModelId),
       defaultWriterModelId: keep(AiModelKind.chat, defaultWriterModelId),
     );
@@ -1383,17 +1558,19 @@ class AiSettings {
     for (final provider in input) {
       byId[provider.id] = provider;
     }
-    final builtins = <AiProvider>[
+    // Sort the DeepSeek preset by name with the remaining providers.
+    final fixedOrder = <AiProvider>[
       for (final provider in aiProviderBuiltinDefaults)
-        if (byId.containsKey(provider.id)) byId[provider.id]!,
+        if (provider.id != 'deepseek' && byId.containsKey(provider.id))
+          byId[provider.id]!,
     ];
-    final builtinIds = builtins.map((provider) => provider.id).toSet();
-    final customs =
+    final fixedIds = fixedOrder.map((provider) => provider.id).toSet();
+    final remaining =
         byId.values
-            .where((provider) => !builtinIds.contains(provider.id))
+            .where((provider) => !fixedIds.contains(provider.id))
             .toList()
           ..sort((a, b) => a.name.compareTo(b.name));
-    return [...builtins, ...customs];
+    return [...fixedOrder, ...remaining];
   }
 }
 

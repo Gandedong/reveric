@@ -34,6 +34,7 @@ import 'image/plugin.dart';
 import '../plugins/host.dart';
 import '../plugins/runtime.dart' show PluginExecutionError, PluginHostError;
 import 'image/minimax.dart';
+import 'image/compshare.dart';
 import 'image/moss.dart';
 import 'image/ark.dart';
 import 'image/atlascloud.dart';
@@ -311,6 +312,7 @@ class AiImageFetchException extends AiImageGenerationException {
     this.urls = const [],
     this.providerOutputs = const [],
     this.providerState,
+    this.providerSucceeded = false,
     super.debugMessage,
   });
 
@@ -319,6 +321,7 @@ class AiImageFetchException extends AiImageGenerationException {
   final List<String> urls;
   final List<ProviderOutput> providerOutputs;
   final Map<String, dynamic>? providerState;
+  final bool providerSucceeded;
 }
 
 class AiImageGenerationResult {
@@ -432,6 +435,7 @@ class AiImageGenerationService {
     final options = lookupImageChannelModel(
       _config.type,
       model ?? _model,
+      providerId: _config.id,
     )?.protocolOptions;
     if (options is MidjourneyImageOptions) {
       return MidjourneyImageClient(
@@ -441,6 +445,7 @@ class AiImageGenerationService {
       );
     }
     return switch (_config.typeConfig.imageProtocol) {
+      ImageProtocol.compshare_image => CompShareImageClient(_config),
       ImageProtocol.moss_image => MossImageClient(_config),
       ImageProtocol.agnes_image => AgnesImageClient(_config),
       ImageProtocol.qwen_image => QwenImageClient(_config),
@@ -1064,6 +1069,7 @@ class AiImageGenerationService {
           providerOutputs: outputs.hasGrid(confirmed)
               ? const []
               : confirmed.outputs,
+          providerSucceeded: true,
           debugMessage: error.debugMessage,
         );
       } catch (error) {
@@ -1080,6 +1086,7 @@ class AiImageGenerationService {
                     .toList(),
           providerTaskId: remoteId,
           providerState: state,
+          providerSucceeded: true,
           debugMessage: '$error',
         );
       }

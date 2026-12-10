@@ -12,7 +12,7 @@ import '../../../shared/app_config.dart';
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -384,8 +384,9 @@ class _LeftSidebarState extends ConsumerState<LeftSidebar> {
       // 不再展开中栏。
       case NovelWorkspaceSection.maps:
       case NovelWorkspaceSection.overview:
-      // 当前进展没有二级列表，和 overview 同类。
+      // 当前进展与媒体资产库没有二级列表，整体占用 Main。
       case NovelWorkspaceSection.story_progress:
+      case NovelWorkspaceSection.media_assets:
         return false;
     }
   }

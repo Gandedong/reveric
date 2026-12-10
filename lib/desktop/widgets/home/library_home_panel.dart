@@ -14,7 +14,7 @@
 // 遵循的 Rules:
 //   .agents/rules/hooks.md
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
@@ -41,10 +41,12 @@ class HomeLibraryPanel extends HookConsumerWidget {
     required this.novelsAsync,
     required this.headerGestureExclusionKey,
     required this.onQuickStart,
+    this.onDistill,
     required this.onCreateNovel,
     required this.onImportNovel,
     required this.onImportScreenplay,
     this.onOpenCanvasGallery,
+    this.galleryGuideKey,
     required this.onCreateDemoNovel,
     required this.onDeleteNovel,
     required this.onAdaptNovel,
@@ -59,12 +61,14 @@ class HomeLibraryPanel extends HookConsumerWidget {
   final AsyncValue<List<Novel>> novelsAsync;
   final GlobalKey headerGestureExclusionKey;
   final VoidCallback onQuickStart;
+  final VoidCallback? onDistill;
 
   /// 新建本库类型的作品。
   final VoidCallback onCreateNovel;
   final VoidCallback onImportNovel;
   final VoidCallback onImportScreenplay;
   final VoidCallback? onOpenCanvasGallery;
+  final GlobalKey? galleryGuideKey;
   final VoidCallback onCreateDemoNovel;
   final ValueSetter<Novel> onDeleteNovel;
   final ValueSetter<Novel> onAdaptNovel;
@@ -151,6 +155,9 @@ class HomeLibraryPanel extends HookConsumerWidget {
                       onQuickStart: contentKind == contentKindNovel
                           ? onQuickStart
                           : null,
+                      onDistill: contentKind == contentKindNovel
+                          ? onDistill
+                          : null,
                       onCreateNovel: onCreateNovel,
                       createLabel: context.t(
                         isCanvas
@@ -170,6 +177,7 @@ class HomeLibraryPanel extends HookConsumerWidget {
                             : LocaleKeys.libraryImportTxt,
                       ),
                       onOpenCanvasGallery: onOpenCanvasGallery,
+                      galleryGuideKey: galleryGuideKey,
                       username: username,
                       featuredTitle: recent.firstOrNull?.title,
                       headerGestureExclusionKey: headerGestureExclusionKey,

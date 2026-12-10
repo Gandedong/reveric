@@ -11,10 +11,27 @@ enum VideoProtocol {
   openrouter_video,
   new_api_video,
   atlascloud_video,
+  bach_video,
   purefox_media,
 }
 
-enum VideoMode { text, first_frame, first_last_frame, reference }
+enum VideoMode {
+  text,
+  first_frame,
+  first_last_frame,
+  reference,
+  video_edit,
+  video_extend;
+
+  bool get usesSourceVideo => this == video_edit || this == video_extend;
+
+  static const generationModes = [
+    text,
+    first_frame,
+    first_last_frame,
+    reference,
+  ];
+}
 
 enum VideoInputRole {
   first_frame,
@@ -195,7 +212,7 @@ class VideoReference {
   });
   final VideoInputRole role;
 
-  /// HTTP URL、渠道引用或图片／音频 data URI；只在运行时使用。
+  /// HTTP URL、渠道引用或 data URI；只在运行时使用。
   final String url;
   final String mimeType;
   final int fileSize;
@@ -241,8 +258,11 @@ bool isPurefoxUploadKey(String value) =>
 /// 内联参考的应用级请求体预算，含 Base64 膨胀与 JSON 开销。
 const videoInlineRequestMaxBytes = 64 * 1024 * 1024;
 
-bool isVideoInlineReference(VideoReference ref) =>
-    ref.role.kind != VideoMediaKind.video &&
+int videoInlineRequestLimit(String? providerType) =>
+    providerType == 'compshare' ? 72 * 1024 * 1024 : videoInlineRequestMaxBytes;
+
+bool isVideoInlineReference(VideoReference ref, {bool allowVideo = false}) =>
+    (allowVideo || ref.role.kind != VideoMediaKind.video) &&
     ref.mimeType.startsWith('${ref.role.kind.name}/') &&
     ref.url.startsWith('data:${ref.mimeType};base64,') &&
     ref.url.length ==

@@ -124,6 +124,7 @@ const AGENT_PARAMETERS = {
   type: 'object',
   properties: {
     workId: { type: 'string', description: 'Reveric 作品 ID。' },
+    sessionId: { type: 'string', description: '要续聊的 Reveric 会话 ID；省略则新建会话。' },
     message: {
       type: 'string',
       description: '交给 Reveric 内置智能体的自然语言任务。',
@@ -232,6 +233,9 @@ export function apply(ctx, config) {
           method: 'POST',
           body: {
             workId: input.workId,
+            ...(typeof input.sessionId === 'string' && input.sessionId.trim()
+              ? { sessionId: input.sessionId.trim() }
+              : {}),
             message: input.message,
             mode: input.mode === 'write' ? 'write' : 'readOnly',
             ...(typeof input.timeoutSeconds === 'number'

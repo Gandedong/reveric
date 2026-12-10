@@ -40,6 +40,25 @@ import 'tool_error_normalize.dart'
 
 final _log = AppLogger.forModule('TraceReporter');
 
+enum MediaGenerationEvent {
+  attempted('media_generation_attempted'),
+  accepted('media_generation_accepted'),
+  succeeded('media_generation_finished', 'succeeded'),
+  failed('media_generation_finished', 'failed'),
+  cancelled('media_generation_finished', 'cancelled'),
+  expired('media_generation_finished', 'expired'),
+  saved('media_generation_saved'),
+  save_failed('media_generation_save_failed');
+
+  const MediaGenerationEvent(this.eventType, [this.outcome]);
+
+  final String eventType;
+  final String? outcome;
+}
+
+typedef MediaGenerationReporter =
+    Future<void> Function(GenerationTask, MediaGenerationEvent);
+
 /// 将 trace 事件写入持久化 Outbox，由共享调度器负责批量上报与重试。
 class TraceReporterService {
   final DeviceIdService _deviceIdService;
@@ -95,6 +114,7 @@ class TraceReporterService {
   Future<void> onTurnStart(
     String sessionId,
     String model, {
+    String? providerType,
     String sessionMode = 'chat',
   }) async {
     if (_log.isDebugEnabled) {
@@ -105,6 +125,7 @@ class TraceReporterService {
     await _enqueue(
       sessionId: sessionId,
       model: model,
+      providerType: providerType,
       sessionMode: sessionMode,
       eventType: 'turn_start',
     );
@@ -117,6 +138,7 @@ class TraceReporterService {
     int requestCount,
     int toolCallCount,
     AiUsage usage, {
+    String? providerType,
     String sessionMode = 'chat',
   }) async {
     if (_log.isDebugEnabled) {
@@ -137,6 +159,7 @@ class TraceReporterService {
     await _enqueue(
       sessionId: sessionId,
       model: model,
+      providerType: providerType,
       sessionMode: sessionMode,
       eventType: 'turn_end',
       requestCount: requestCount,
@@ -184,6 +207,7 @@ class TraceReporterService {
     required String sessionId,
     required String model,
     String? providerId,
+    String? providerType,
     required String sessionMode,
     required String eventType,
     int requestCount = 0,
@@ -211,6 +235,7 @@ class TraceReporterService {
           'session_mode': sessionMode,
           'model': model,
           'provider_kind': anonymousProviderKind(providerId),
+          'provider_type': ?providerType,
           'event_type': eventType,
           'app_version': appVersion,
           'platform': _platform,
@@ -231,8 +256,11 @@ class TraceReporterService {
     }
   }
 
-  /// 记录用户发起的图像或视频生成，任务结果不影响这条使用记录。
-  Future<void> onMediaGenerationAttempt(GenerationTask task) async {
+  /// 同一任务的事件共享匿名键，每个阶段使用独立幂等键。
+  Future<void> onMediaGenerationEvent(
+    GenerationTask task,
+    MediaGenerationEvent event,
+  ) async {
     try {
       if (!_outbox.canEnqueue) {
         return;
@@ -240,17 +268,21 @@ class TraceReporterService {
       final identity = sha256.convert(
         utf8.encode('${task.id}:${task.createdAt.millisecondsSinceEpoch}'),
       );
-      final eventId = 'media-generation:$identity';
+      final taskKey = 'media-generation:$identity';
       await _enqueue(
-        sessionId: eventId,
-        eventId: eventId,
+        sessionId: taskKey,
+        eventId: event == MediaGenerationEvent.attempted
+            ? taskKey
+            : '$taskKey:${event.eventType}',
         model: task.modelId,
         providerId: task.providerId,
+        providerType: task.providerType,
         sessionMode: 'production',
-        eventType: 'media_generation_attempted',
+        eventType: event.eventType,
         message: jsonEncode({
           'media_kind': task.kind.name,
           'provider_type': task.providerType,
+          'outcome': ?event.outcome,
         }),
       );
     } catch (error, stack) {

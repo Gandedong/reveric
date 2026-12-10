@@ -5,6 +5,7 @@
 //   lib/shared/models/ai_provider.dart
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:reveric/shared/localization/locale_keys.dart';
 import 'package:reveric/shared/models/ai_provider.dart';
 import 'package:reveric/shared/models/image/channels.dart';
 import 'package:reveric/shared/models/image/choices.dart';
@@ -107,9 +108,8 @@ void main() {
         expect(caps.allowsReferenceCount(32), isTrue);
         expect(
           caps.size('16:9', '2K'),
-          ['openrouter', 'gemini', 'purefox_media'].contains(type)
-              ? null
-              : '2048x1152',
+          ['openrouter', 'gemini'].contains(type) ? null : '2048x1152',
+          reason: type,
         );
         expect(
           () => caps.validate(
@@ -345,6 +345,7 @@ void main() {
     }
     final routed = imageModelsForProvider('openrouter');
     expect(routed, [
+      'google/gemini-nano-banana-3',
       'google/gemini-nano-banana-2.1',
       'black-forest-labs/flux-3-image',
       'openai/gpt-image-2.6-sunburst',
@@ -394,26 +395,35 @@ void main() {
     enabled: true,
     baseUrl: '',
     apiKey: 'key',
+    models: const [],
     imageModels: imageModelsForProvider('agnes'),
     videoModels: ['agnes-video-2.5-flash'],
   );
-  test('Agnes is a preset image/video provider with its official endpoint', () {
-    expect(customAiProviderTypes, contains(AiProviderType.agnes.name));
-    expect(provider.supportedModelKinds, {
-      AiModelKind.image,
-      AiModelKind.video,
-    });
-    expect(provider.effectiveBaseUrl, agnesDefaultBaseUrl);
-    expect(provider.hasFixedBaseUrl, true);
-    expect(
-      provider.copyWith(baseUrl: 'https://proxy.test/v1').effectiveBaseUrl,
-      agnesDefaultBaseUrl,
-    );
-    expect(provider.availableModels, isEmpty);
-    expect(provider.availableAudioModels, isEmpty);
-    expect(provider.availableVideoModels, ['agnes-video-2.5-flash']);
-    expect(provider.isValid, true);
-  });
+  test(
+    'Existing Agnes configurations can add chat models at the official endpoint',
+    () {
+      expect(customAiProviderTypes, contains(AiProviderType.agnes.name));
+      expect(provider.supportedModelKinds, {
+        AiModelKind.chat,
+        AiModelKind.image,
+        AiModelKind.video,
+      });
+      expect(provider.effectiveBaseUrl, agnesDefaultBaseUrl);
+      expect(provider.hasFixedBaseUrl, true);
+      expect(
+        provider.copyWith(baseUrl: 'https://proxy.test/v1').effectiveBaseUrl,
+        agnesDefaultBaseUrl,
+      );
+      expect(provider.availableModels, isEmpty);
+      final configured = provider.copyWith(models: agnesPresetChatModels);
+      expect(configured.availableModels, agnesPresetChatModels);
+      expect(configured.availableImageModels, provider.availableImageModels);
+      expect(configured.availableVideoModels, provider.availableVideoModels);
+      expect(provider.availableAudioModels, isEmpty);
+      expect(provider.availableVideoModels, ['agnes-video-2.5-flash']);
+      expect(provider.isValid, true);
+    },
+  );
 
   for (final model in imageModelsForProvider('agnes')) {
     test('$model production sizes round trip to documented API parameters', () {
@@ -468,6 +478,21 @@ void main() {
       ),
       throwsFormatException,
     );
+  });
+
+  test('gpt image pixel requests reuse 2:1 sizes from the catalog', () {
+    for (final id in ['gpt-image-2.5-sunburst', 'gpt-image-2.6-flare']) {
+      final shared = lookupImageModel(id)!.capabilities;
+      final direct = ProductionImageCapabilities(_provider('openai'), id);
+      final openRouter = ProductionImageCapabilities(
+        _provider('openrouter'),
+        'openai/$id',
+      );
+      expect(direct.size('2:1', '2K'), shared.size('2:1', '2K'));
+      expect(direct.size('2:1', '2K'), '2048x1024');
+      expect(openRouter.ratios, contains('2:1'));
+      expect(openRouter.size('2:1', '2K'), isNull);
+    }
   });
 
   test('gpt image 2.6 complexity comes from the catalog', () {
@@ -568,4 +593,59 @@ void main() {
       isEmpty,
     );
   });
+
+  test(
+    'gemini nano banana 3 capabilities, thinking levels, and channel overrides',
+    () {
+      const model = 'gemini-nano-banana-3';
+      final entry = lookupImageModel(model)!;
+      expect(entry.capabilities.resolutions, {'1K', '2K', '4K'});
+      expect(entry.capabilities.resolutions, isNot(contains('8K')));
+      expect(entry.capabilities.minReferences, 0);
+      expect(entry.capabilities.maxReferences, 14);
+      expect(entry.capabilities.complexityLevels, {
+        'minimal',
+        'medium',
+        'high',
+      });
+      expect(entry.requestDefaults.complexity, 'medium');
+      expect(
+        imageComplexityLabelKey('minimal'),
+        LocaleKeys.commonComplexityMinimal,
+      );
+      expect(aiProviderBuiltinById('gemini')!.imageModels, [
+        'gemini-nano-banana-3',
+        'gemini-nano-banana-2.1',
+      ]);
+
+      for (final type in ['gemini', 'api88', 'token91']) {
+        final provider = _provider(type);
+        expect(imageComplexityLevels(provider, model), {
+          'minimal',
+          'medium',
+          'high',
+        });
+        expect(imageComplexityFor(provider, model, null), 'medium');
+        expect(imageComplexityFor(provider, model, 'minimal'), 'minimal');
+        expect(imageComplexityFor(provider, model, 'high'), 'high');
+        expect(imageComplexityFor(provider, model, 'low'), 'medium');
+      }
+
+      final openrouter = _provider('openrouter');
+      const openrouterModel = 'google/gemini-nano-banana-3';
+      expect(
+        lookupImageChannelModel(
+          'openrouter',
+          openrouterModel,
+        )!.capabilities.resolutions,
+        {'1K', '2K', '4K'},
+      );
+      expect(imageComplexityLevels(openrouter, openrouterModel), isEmpty);
+      expect(imageComplexityFor(openrouter, openrouterModel, 'high'), isNull);
+
+      final purefox = _provider('purefox_media');
+      expect(imageComplexityLevels(purefox, model), isEmpty);
+      expect(imageComplexityFor(purefox, model, 'high'), isNull);
+    },
+  );
 }

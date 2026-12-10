@@ -10,11 +10,12 @@ import 'package:drift/native.dart';
 import 'package:reveric/shared/services/initialization/collection_seeds.dart';
 import 'package:reveric/shared/providers/novel_providers.dart';
 import 'package:easy_localization/easy_localization.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:reveric/desktop/widgets/home/greeting_header.dart';
 import 'package:reveric/desktop/widgets/home/library_home_panel.dart';
 import 'package:reveric/desktop/widgets/novel_list.dart';
 import 'package:reveric/shared/database/app_database.dart'
@@ -27,6 +28,7 @@ import 'package:reveric/shared/models/ai_provider.dart';
 import 'package:reveric/shared/providers/settings_providers.dart';
 import 'package:reveric/shared/theme/theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:reveric/shared/localization/app_localization.dart';
 
 Novel _novel(String id, String category, {bool draft = false}) {
   final now = DateTime(2026);
@@ -105,7 +107,7 @@ void main() {
             fallbackLocale: const Locale('en'),
             child: Builder(
               builder: (context) => MaterialApp(
-                localizationsDelegates: context.localizationDelegates,
+                localizationsDelegates: context.revericLocalizationDelegates,
                 supportedLocales: context.supportedLocales,
                 locale: context.locale,
                 theme: RevericThemeData.reveric.toThemeData(),
@@ -175,6 +177,7 @@ void main() {
     for (final novel in novels) {
       await db.into(db.novels).insert(novel.toCompanion(true));
     }
+    var distillRequests = 0;
     Future<void> pumpPanel(String contentKind) async {
       await tester.pumpWidget(
         ProviderScope(
@@ -190,7 +193,7 @@ void main() {
             startLocale: const Locale('en'),
             child: Builder(
               builder: (context) => MaterialApp(
-                localizationsDelegates: context.localizationDelegates,
+                localizationsDelegates: context.revericLocalizationDelegates,
                 supportedLocales: context.supportedLocales,
                 locale: context.locale,
                 theme: RevericThemeData.reveric.toThemeData(),
@@ -203,6 +206,7 @@ void main() {
                     novelsAsync: AsyncData(novels),
                     headerGestureExclusionKey: GlobalKey(),
                     onQuickStart: () {},
+                    onDistill: () => distillRequests++,
                     onCreateNovel: () {},
                     onImportNovel: () {},
                     onImportScreenplay: () {},
@@ -224,6 +228,7 @@ void main() {
     }
 
     await pumpPanel(contentKindScreenplay);
+    expect(find.text('Distill Novel'), findsNothing);
 
     // 继续写区也会列出作品，断言只看作品网格。
     Finder inGrid(String title) => find.descendant(
@@ -272,6 +277,15 @@ void main() {
 
     // 这些都是剧本：小说库里既没有作品也没有它们的草稿。
     await pumpPanel(contentKindNovel);
+    final header = find.byType(GreetingHeader);
+    expect(
+      find.descendant(of: header, matching: find.text('Import TXT')),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.descendant(of: header, matching: find.text('Distill Novel')),
+    );
+    expect(distillRequests, 1);
     expect(find.text('Shelf fantasy'), findsNothing);
     expect(find.text('Shelf urban'), findsNothing);
     expect(find.byTooltip('Drafts'), findsNothing);

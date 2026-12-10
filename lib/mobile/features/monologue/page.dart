@@ -15,14 +15,13 @@
 //   .agents/rules/state-management.md
 //   .agents/rules/design-system.md
 //   .agents/rules/i18n.md
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../../../shared/widgets/novel_open_boundary.dart';
 import '../../../shared/agent/agent_run_state.dart';
 import '../../../shared/database/app_database.dart' show AiChatSession;
 import '../../../shared/hooks/use_monologue_run.dart';
-import '../../../shared/components/reveric_button.dart';
 import '../../../shared/localization/app_localization.dart';
 import '../../../shared/localization/locale_keys.dart';
 import '../../../shared/models/ai_provider.dart';
@@ -32,6 +31,7 @@ import '../../../shared/providers/monologue_providers.dart';
 import '../../../shared/providers/novel_providers.dart';
 import '../../../shared/providers/settings_providers.dart';
 import '../../../shared/theme/theme.dart';
+import '../../../shared/widgets/ai/chat_model_config_hint.dart';
 import '../../../shared/widgets/ai/agent_round_detail_dialog.dart';
 import '../../../shared/widgets/ai/agent_message_card.dart';
 import '../../../shared/widgets/ai/monologue_body.dart';
@@ -230,7 +230,7 @@ class MobileMonologuePage extends HookConsumerWidget {
       onHistory: openHistory,
       onNew: startNewSession,
       body: !isConfigured
-          ? _buildConfigHint(context, colors, typo)
+          ? _buildConfigHint(context)
           : session == null
           ? _buildSetup(context, colors, typo, run: run)
           : _buildMonologue(

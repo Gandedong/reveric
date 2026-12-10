@@ -59,7 +59,7 @@ void main() {
 
   group('buildAgentSkillBlock', () {
     test(
-      'omits skill_resources when empty and exposes one Run directory command',
+      'omits skill_resources when empty and guides AgentSkill path reads',
       () {
         final plain = buildAgentSkillBlock(
           'demo',
@@ -71,33 +71,17 @@ void main() {
           'demo',
           instructions: 'Do the thing.',
           references: const [
-            AgentSkillReferenceDescriptor(path: 'references/forms.md'),
+            AgentSkillReferenceFile(
+              path: 'references/forms.md',
+              content: 'form docs',
+            ),
           ],
         );
-        expect(
-          withRefs.contains(
-            '<reference_files count="1" discovery="on_demand">',
-          ),
-          isTrue,
-        );
-        expect(
-          withRefs.contains(
-            '<command tool="Run" action="reference-list">\n'
-            '        {"command":"agent-skills","subcommand":"reference-list",'
-            '"options":{"name":"demo"}}\n'
-            '      </command>',
-          ),
-          isTrue,
-        );
+        expect(withRefs.contains('<skill_resources count="1">'), isTrue);
         expect(withRefs.contains('<file path='), isFalse);
-        expect(withRefs, contains('正文已给出准确附件路径时直接读取'));
-        expect(withRefs, contains('未知路径时再列目录'));
-        expect(withRefs, isNot(contains('需要附件时先列目录')));
+        expect(withRefs.contains('references/forms.md'), isFalse);
         expect(
-          withRefs.contains(
-            '{"command":"agent-skills","subcommand":"reference-get",'
-            '"options":{"name":"demo","path":"&lt;exact path&gt;"}}',
-          ),
+          withRefs.contains('{"name":"demo","path":"&lt;exact path&gt;"}'),
           isTrue,
         );
         expect(withRefs.contains('form docs'), isFalse);
@@ -128,16 +112,26 @@ Body instructions.
         File(p.join(proseDir.path, 'beats.md')).writeAsStringSync('# Beats');
 
         final service = const AgentSkillTransferService();
-        final candidates = service.discoverInDirectory(
+        final candidates = await service.discoverInDirectory(
           dirPath: temp.path,
           existing: const [],
         );
         expect(candidates, hasLength(1));
-        expect(candidates.single.references, hasLength(2));
-        final forms = candidates.single.references.firstWhere(
-          (ref) => ref.path == 'references/forms.md',
-        );
-        expect(forms.content, '# Forms');
+        final staged = await temp.createTemp('selected_');
+        await candidates.single.materialize!(staged);
+        final imported = [
+          for (final path in [
+            'references/forms.md',
+            'references/prose/beats.md',
+          ])
+            AgentSkillReferenceFile(
+              path: path,
+              content: await File(
+                p.joinAll([staged.path, ...path.split('/')]),
+              ).readAsString(),
+            ),
+        ];
+        expect(imported.first.content, '# Forms');
 
         final exportRoot = Directory(p.join(temp.path, 'out'))..createSync();
         await service.exportToDirectory(
@@ -149,7 +143,7 @@ Body instructions.
               name: 'demo-skill',
               description: 'Demo skill for references',
               prompt: 'Body instructions.',
-              references: candidates.single.references,
+              references: imported,
             ),
           ],
         );

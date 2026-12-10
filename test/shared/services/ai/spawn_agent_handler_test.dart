@@ -2183,7 +2183,7 @@ void main() {
       final selections = <String>[];
       var releases = 0;
       final parentCancellation = AgentCancellationController();
-      final trace = diagnosticHook();
+      final trace = diagnosticHook().copyWith(providerType: () => 'gemini');
       final run =
           buildHandler(
             parentClient,
@@ -2205,6 +2205,7 @@ void main() {
                   return SpawnAgentResources(
                     client: child,
                     toolManager: FakeAgentToolDispatcher(),
+                    providerType: 'api88',
                     release: () => releases++,
                   );
                 },
@@ -2249,6 +2250,12 @@ void main() {
       final persisted = await persistence.getSession(run.subSessionId);
       expect(persisted?.provider, 'provider_parent');
       expect(persisted?.model, 'model_parent');
+      final events = await appDb.select(appDb.anonymousOutboxEvents).get();
+      final turn = events
+          .map((event) => jsonDecode(event.payloadJson) as Map<String, dynamic>)
+          .singleWhere((payload) => payload['event_type'] == 'turn_end');
+      expect(turn['session_id'], run.subSessionId);
+      expect(turn['provider_type'], 'api88');
       // 回退成功属于设计内降级，不上报匿名错误。
       expect(await toolErrorPayloads(), isEmpty);
     },
@@ -2702,7 +2709,7 @@ void main() {
   );
 
   test(
-    'explorer preserves MCP Run while rejecting ordinary Run and Write',
+    'explorer uses unified subagent tool policy and keeps MCP Run available',
     () async {
       final connection = ExecutionConnection();
       await McpSettingsOrchestrator().save(
@@ -2758,17 +2765,9 @@ void main() {
               },
             ),
             ToolCall(
-              callId: 'ordinary',
-              toolName: 'Run',
-              arguments: {'command': 'novel'},
-            ),
-            ToolCall(
-              callId: 'write',
-              toolName: 'Write',
-              arguments: {
-                'path': '/chapters/test/content',
-                'value': 'forbidden',
-              },
+              callId: 'ask',
+              toolName: 'AskUser',
+              arguments: {'question': 'forbidden'},
             ),
           ]),
           FakeProviderClientResponse.text('done'),
@@ -2786,7 +2785,8 @@ void main() {
         (tool) => tool.name,
       );
       expect(names, contains('Run'));
-      expect(names, isNot(contains('Write')));
+      expect(names, contains('Write'));
+      expect(names, isNot(contains('AskUser')));
       final results = {
         for (final block
             in client.capturedStreamRequests.last.messages
@@ -2806,19 +2806,17 @@ void main() {
       }
       expect(results['help'].toString(), contains('MCP commands:'));
       expect(connection.calls, 1);
-      for (final call in ['ordinary', 'write']) {
-        expect(results[call]?['error_code'], 'permission_denied');
-      }
+      expect(results['ask']?['error_code'], 'permission_denied');
     },
   );
 
   test(
-    'explorer rejects direct writes despite a model emitting an undeclared call',
+    'subagent rejects disabled host tools despite a model emitting an undeclared call',
     () async {
-      var writes = 0;
+      var forbiddenCalls = 0;
       final dispatcher = FakeAgentToolDispatcher(
         tools: {
-          for (final name in ['Read', 'Write', 'Run'])
+          for (final name in ['Read', 'SpawnAgent', 'AskUser'])
             name: FakeAgentTool(
               def: ToolDef(
                 name: name,
@@ -2827,7 +2825,7 @@ void main() {
               ),
               handler: (_, _) async {
                 if (name != 'Read') {
-                  writes++;
+                  forbiddenCalls++;
                 }
                 return {'ok': true};
               },
@@ -2838,17 +2836,14 @@ void main() {
         responses: const [
           FakeProviderClientResponse.toolCalls([
             ToolCall(
-              callId: 'write',
-              toolName: 'Write',
-              arguments: {
-                'path': '/chapters/test/content',
-                'value': 'forbidden',
-              },
+              callId: 'spawn',
+              toolName: 'SpawnAgent',
+              arguments: {'agent': 'writer', 'name': '嵌套', 'task': 'forbidden'},
             ),
             ToolCall(
-              callId: 'run',
-              toolName: 'Run',
-              arguments: {'command': 'novel'},
+              callId: 'ask',
+              toolName: 'AskUser',
+              arguments: {'question': 'forbidden'},
             ),
           ]),
           FakeProviderClientResponse.text('done'),
@@ -2864,13 +2859,13 @@ void main() {
             callId: 'explorer',
           );
       expect(result['ok'], true);
-      expect(writes, 0);
+      expect(forbiddenCalls, 0);
       final names = client.capturedStreamRequests.first.tools!
           .map((tool) => tool.name)
           .toSet();
       expect(names, contains('Read'));
-      expect(names, isNot(contains('Write')));
-      expect(names, isNot(contains('Run')));
+      expect(names, isNot(contains('SpawnAgent')));
+      expect(names, isNot(contains('AskUser')));
       final returned = client.capturedStreamRequests.last.messages
           .expand((message) => message.blocks)
           .whereType<ToolResultBlock>()

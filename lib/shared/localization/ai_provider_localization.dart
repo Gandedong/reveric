@@ -30,6 +30,7 @@ String localizedBuiltinAiProviderName(
 }) {
   final key = switch (providerId) {
     'metaso' => LocaleKeys.settingsBuiltinProviderMetaso,
+    'compshare' => LocaleKeys.settingsBuiltinProviderCompshare,
     'purefox' => LocaleKeys.settingsBuiltinProviderPurefox,
     'purefox_media' => LocaleKeys.settingsBuiltinProviderPurefoxMedia,
     'deepseek' => LocaleKeys.settingsBuiltinProviderDeepseek,
@@ -66,6 +67,7 @@ String localizedProviderTypeDescription(
       LocaleKeys.providerDescriptionOpenaiCompatible,
     AiProviderType.api88 => LocaleKeys.providerDescriptionApi88,
     AiProviderType.apikey => LocaleKeys.providerDescriptionApikey,
+    AiProviderType.noonoo => LocaleKeys.providerDescriptionNoonoo,
     AiProviderType.infistar => LocaleKeys.providerDescriptionInfistar,
     AiProviderType.ooki => LocaleKeys.providerDescriptionOoki,
     AiProviderType.token91 => LocaleKeys.providerDescriptionToken91,
@@ -82,11 +84,15 @@ String localizedProviderTypeDescription(
     AiProviderType.doubao => LocaleKeys.providerDescriptionDoubao,
     AiProviderType.volcengine => LocaleKeys.providerDescriptionVolcengine,
     AiProviderType.doubao_audio => LocaleKeys.providerDescriptionDoubaoAudio,
+    AiProviderType.bach => LocaleKeys.providerDescriptionBach,
     AiProviderType.metaso => LocaleKeys.providerDescriptionMetaso,
+    AiProviderType.compshare => LocaleKeys.providerDescriptionCompshare,
     AiProviderType.minimax => LocaleKeys.providerDescriptionMinimax,
     AiProviderType.moss => LocaleKeys.providerDescriptionMoss,
+    AiProviderType.mimo => LocaleKeys.providerDescriptionMimo,
     AiProviderType.agnes => LocaleKeys.providerDescriptionAgnes,
     AiProviderType.atlascloud => LocaleKeys.providerDescriptionAtlascloud,
+    AiProviderType.sand_ai => LocaleKeys.providerDescriptionSandAi,
     AiProviderType.purefox => LocaleKeys.providerDescriptionPurefox,
     AiProviderType.purefox_media => LocaleKeys.providerDescriptionPurefoxMedia,
   };

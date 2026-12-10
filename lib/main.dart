@@ -17,6 +17,7 @@
 //   assets/translations/zh-CN/common.json
 import 'shared/providers/plugin_providers.dart';
 import 'shared/providers/mcp_providers.dart';
+import 'shared/providers/mcp_server_providers.dart';
 import 'debug/control_server.dart';
 import 'dart:async';
 import 'settings_navigation_host.dart';
@@ -27,12 +28,13 @@ import 'dart:ui' show AppExitResponse;
 import 'package:drift/drift.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
+import 'package:reveric/shared/localization/app_localization.dart';
 
 import 'desktop/pages/home.dart';
 import 'desktop/widgets/desktop_window_frame.dart';
@@ -60,6 +62,9 @@ import 'shared/providers/production_audio.dart';
 import 'shared/providers/agent_skill_catalog_providers.dart';
 import 'shared/providers/official_skill_sync_providers.dart';
 import 'shared/providers/anonymous_reporting_providers.dart';
+import 'shared/providers/community_group_providers.dart';
+import 'shared/providers/device_id_providers.dart';
+import 'shared/services/app_activity_reporter.dart';
 import 'shared/providers/purefox_media_providers.dart';
 import 'shared/providers/remote_bridge_providers.dart';
 import 'shared/providers/settings_providers.dart';
@@ -104,9 +109,10 @@ Future<void> main() async {
 
   // 首先初始化日志服务，确保能捕获所有启动日志
   await LogManager.instance.initialize();
+  final unhandledErrorReporter = UnhandledErrorReporter();
   installFlutterErrorLogger(
     reportErrorOverride: (error, stackTrace) {
-      return StartupFailureReporter().report(
+      return unhandledErrorReporter.report(
         phase: 'flutter_framework',
         error: error,
         stackTrace: stackTrace,
@@ -120,7 +126,7 @@ Future<void> main() async {
       stackTrace: stackTrace,
     );
     unawaited(
-      StartupFailureReporter().report(
+      unhandledErrorReporter.report(
         phase: 'uncaught_async',
         error: error,
         stackTrace: stackTrace,
@@ -455,6 +461,12 @@ Future<bool> onboardingCompleted(Ref ref) async {
   return result;
 }
 
+typedef _MyAppAppearance = ({
+  RevericThemeData lightTheme,
+  RevericThemeData darkTheme,
+  double uiTextScale,
+});
+
 class MyApp extends ConsumerWidget {
   const MyApp({super.key});
 
@@ -462,9 +474,19 @@ class MyApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     _log.info('MyApp build START');
     final themeMode = ref.watch(currentThemeModeProvider);
-    final settingsAsync = ref.watch(appSettingsNotifierProvider);
+    final appearanceAsync = ref.watch(
+      appSettingsNotifierProvider.select(
+        (async) => async.whenData(
+          (settings) => (
+            lightTheme: settings.themeDataForBrightness(Brightness.light),
+            darkTheme: settings.themeDataForBrightness(Brightness.dark),
+            uiTextScale: settings.uiTextScale,
+          ),
+        ),
+      ),
+    );
     final onboardingAsync = ref.watch(onboardingCompletedProvider);
-    final uiTextScale = settingsAsync.value?.uiTextScale ?? 1.0;
+    final uiTextScale = appearanceAsync.value?.uiTextScale ?? 1.0;
 
     // Keep cleanup scheduler alive for the app lifetime.
     ref.watch(storageCleanupSchedulerProvider);
@@ -484,7 +506,7 @@ class MyApp extends ConsumerWidget {
 
     _log.info(
       'MyApp providers loaded '
-      'settingsState=${settingsAsync.runtimeType} '
+      'settingsState=${appearanceAsync.runtimeType} '
       'onboardingState=${onboardingAsync.runtimeType}',
     );
 
@@ -492,7 +514,7 @@ class MyApp extends ConsumerWidget {
       context: context,
       ref: ref,
       themeMode: themeMode,
-      settingsAsync: settingsAsync,
+      appearanceAsync: appearanceAsync,
       onboardingAsync: onboardingAsync,
       uiTextScale: uiTextScale,
     );
@@ -502,11 +524,11 @@ class MyApp extends ConsumerWidget {
     required BuildContext context,
     required WidgetRef ref,
     required AppThemeMode themeMode,
-    required AsyncValue<AppSettings> settingsAsync,
+    required AsyncValue<_MyAppAppearance> appearanceAsync,
     required AsyncValue<bool> onboardingAsync,
     required double uiTextScale,
   }) {
-    return settingsAsync.when(
+    return appearanceAsync.when(
       loading: () {
         _log.info('MyApp: settings loading');
         return _buildApp(
@@ -542,10 +564,10 @@ class MyApp extends ConsumerWidget {
           uiTextScale: uiTextScale,
         );
       },
-      data: (settings) {
+      data: (appearance) {
         _log.info('MyApp: settings loaded');
-        final lightTheme = settings.themeDataForBrightness(Brightness.light);
-        final darkTheme = settings.themeDataForBrightness(Brightness.dark);
+        final lightTheme = appearance.lightTheme;
+        final darkTheme = appearance.darkTheme;
 
         final Widget home;
         if (_isMobilePlatform) {
@@ -634,7 +656,7 @@ class MyApp extends ConsumerWidget {
       themeMode: flutterThemeMode,
       locale: context.locale,
       supportedLocales: context.supportedLocales,
-      localizationsDelegates: context.localizationDelegates,
+      localizationsDelegates: context.revericLocalizationDelegates,
       builder: (context, child) {
         final brightness = Theme.of(context).brightness;
         final activeData = brightness == Brightness.dark
@@ -705,20 +727,22 @@ class _EagerInitialization extends ConsumerWidget {
     // release 构建里 `kDebugMode` 为常量 false，整条分支与实现会被裁剪掉。
     if (kDebugMode) {
       unawaited(
-        DebugControlServer.start(ProviderScope.containerOf(context, listen: false)),
+        DebugControlServer.start(
+          ProviderScope.containerOf(context, listen: false),
+        ),
       );
     }
     // 同步本地官方目录：安装新增技能，升级已有官方安装，保留用户删除选择。
     ref.watch(officialAgentSkillsProvider(agentSkillCatalogFilter()));
     ref.watch(officialSkillSyncProvider);
-    // PureFox Media 的型号能力只存在内存目录，冷启动后按已保存配置重新登记；
-    // 失败由 provider 内部记录，不阻塞启动。
-    ref.watch(purefoxMediaModelsProvider);
+    ref.watch(mediaModelCatalogsProvider);
+    ref.watch(communityGroupsProvider.select((_) => null));
     // 预热远程桥接：coordinator 会级联实例化 bridge/forwarder 并触发
     // remoteBridgeAutoRestoreProvider（免扫码恢复 + 重挂 run 订阅 + 孤儿 run 对账 +
     // 仅桌面端：headless run 宿主与 bridge 都只存在于桌面端。
     if (_isDesktopPlatform) {
       ref.watch(assistantCoordinatorProvider);
+      ref.watch(mcpServerServiceProvider);
     }
     return child;
   }
@@ -769,9 +793,14 @@ class _AppLifecycleWatcherState extends ConsumerState<AppLifecycleWatcher>
   void _flushPendingReports() {
     // 等用户同意状态加载完成后再按上报条件投递；
     // 不阻塞 UI —— 仅异步 then，失败静默。
-    ref.read(anonymousReportingConsentProvider.future).then((_) {
+    ref.read(anonymousReportingConsentProvider.future).then((_) async {
       if (!mounted) return;
-      unawaited(ref.read(anonymousOutboxServiceProvider).flush());
+      await reportAppLaunch(
+        deviceIdService: ref.read(deviceIdServiceProvider),
+        outbox: ref.read(anonymousOutboxServiceProvider),
+      );
+      if (!mounted) return;
+      await ref.read(anonymousOutboxServiceProvider).flush();
     });
   }
 
@@ -783,6 +812,9 @@ class _AppLifecycleWatcherState extends ConsumerState<AppLifecycleWatcher>
 
   @override
   Future<AppExitResponse> didRequestAppExit() async {
+    if (_isDesktopPlatform) {
+      await ref.read(mcpServerServiceProvider)?.close();
+    }
     await ref.read(mcpSettingsServiceProvider).close();
     if (Platform.isMacOS || Platform.isWindows) {
       await ref.read(depthTaskProvider).stop();

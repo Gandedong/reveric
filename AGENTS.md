@@ -4,7 +4,7 @@
 
 ## 本地项目背景
 
-涉及项目来源、上游对照、版本分叉、双向合并、开源范围，或新增、移动、重命名文件及调整目录结构时，若存在 `.agents/local/project-context.md`，先读取该文件。该文件仅供本地参考，不得将其内容复制到提交、PR 或公开文档中。
+涉及项目来源、上游对照、版本分叉、双向合并、开源范围，新增、移动、重命名文件及调整目录结构，或创建、修改 commit 时，若存在 `.agents/local/project-context.md`，先读取该文件。该文件仅供本地参考，不得将其内容复制到提交、PR 或公开文档中。
 
 ## 支持平台
 
@@ -42,6 +42,7 @@
 
 - `docs/` 是方案归档目录。除非用户明确要求查看、修改或同步具体文档，否则不要读取、搜索或修改；常规残留扫描默认排除 `docs/`。
 - 用户业务数据默认软删除。新增任何 DAO `hardDelete`、SQL `DELETE` 或业务数据文件删除前，必须获得用户对具体范围的明确确认；已有例外见 `.agents/rules/data-deletion.md`。
+- **SharedPreferences 使用前必须确认**：非必要不使用。每次新增或修改用法，或通过工具直接读写用户偏好前，先说明用途、必要性和替代方案，获得用户明确确认后再动手。严格禁止使用 `SharedPreferences` 做缓存，包括接口响应、模型目录和其他可重新获取或计算的数据。此规则也适用于 `SharedPreferencesAsync`、`SharedPreferencesWithCache` 和间接封装。
 - 不得静默修改需求、公共 API 或外部系统状态。修改 entitlement、manifest、plist、sandbox 等平台权限时，同步检查所有目标平台。
 - **设计 mockup 前必须确认落点**：每次要产出或修改设计稿时，先向用户确认是新建独立文件，还是在 `designs/desktop/`、`designs/mobile/` 等已有 mockup 上改。不要默认新建一个独立 HTML/JSX 项目——`designs/` 下已有成套的 UI Kit、组件和数据，另起炉灶会分叉设计系统。
 - **发布状态只核对最新正式发布 tag**：判断当前 schema、打包官方技能版本等是否已发布，核对本地最新正式发布 tag 及该 tag 中的相关代码即可，不遍历全部历史 tag。仅在用户明确要求历史追溯，或已有证据表明存在多条发布线、最新 tag 无法代表目标发布线时，才扩大核查范围。
@@ -62,10 +63,12 @@
 | UI、主题、间距、背景、输入框与下拉控件、操作菜单与 Select、横向滚动、内容刷新或高频重建 | `.agents/rules/design-system.md`、`.agents/rules/performance.md`；桌面页面根、页头（包括嵌入区域）或窗口按钮避让再读 `.agents/rules/desktop-window-frame.md` |
 | 新增或修改图标 | `.agents/rules/icons.md` |
 | 新增、修改或删除用户可见文案、AI 提示词 | `.agents/rules/i18n.md` |
+| 撰写应用内更新说明、补录历史版本或准备发布文案 | `.agents/rules/change-logs.md` |
 | 搜索、过滤或昂贵 query | `.agents/rules/search-debounce.md` |
 | 作品归属与身份、内容库路径、文件选择、目录选择、附件、导入、导出、备份、临时文件或移动端路径 | `.agents/rules/file-access.md` |
 | 错误、fallback、必备依赖或 DB 写日志 | `.agents/rules/error-handling.md` |
 | 第三方 library / SDK 或本地 dependency override | `.agents/rules/local-dependencies.md` |
+| Flutter 框架或引擎缺陷及其规避措施 | `.agents/rules/flutter-workarounds.md` |
 | AI 文本生成或 Agent Read field path | `.agents/rules/ai-calling.md`、`.agents/rules/tools_path.md` |
 | AI 工具行为、参数兼容、描述、input schema 或结果序列化 | `.agents/rules/ai-calling.md`；错误结果再读 `.agents/rules/error-handling.md` |
 | 新增或调整应用内 bundled / official Skill、触发条件、references、注册或加载入口 | `.agents/rules/agent-skills.md` |
@@ -81,6 +84,9 @@
 ## 生成与验证
 
 - 本地 Flutter 构建、运行、测试、静态分析、依赖与代码生成命令必须使用 `fvm flutter ...`，通过 `.fvmrc` 锁定 SDK；本地禁止使用 PATH 中未确认版本的 `flutter`。仓库 `Makefile` 中的 Flutter targets 保持走 FVM。
+- **未改动 `pubspec.yaml` 时，本地 `fvm flutter analyze`、`fvm flutter test` 等命令必须带 `--no-pub`，禁止隐式触发 `pub get`**。
+  - 子 shell 可能未设置 `pubspec.lock` 所用的 `PUB_HOSTED_URL`（如镜像源）；隐式 `pub get` 会切源重解并改写 `pubspec.lock` 与 `.dart_tool/package_config.json`。即使随后 `git checkout -- pubspec.lock`，残留的新版 `.dart_tool/package_config.json` 仍会与正在运行的 `flutter run` 加载的旧原生动态库（如 `objective_c.dylib`）符号不匹配，导致 Hot Restart 崩溃。
+  - 确实需要重同步或误改后恢复时，先按 `pubspec.lock` 中的 `url` 显式设置 `PUB_HOSTED_URL`，再执行 `fvm flutter pub get --offline --enforce-lockfile`（缓存缺失时再去掉 `--offline`），确保 `.dart_tool/package_config.json` 与 `pubspec.lock` 一致，且不产生多余的 `pubspec.lock` diff。
 - CI 不安装或调用 FVM。GitHub Actions 使用 `subosito/flutter-action` 安装工作流固定的 Flutter SDK，直接调用 `flutter`、`dart` 和 `fastforge`；固定版本必须与 `.fvmrc` 一致。被 CI 调用的共用脚本必须支持该 SDK，不能强制依赖 FVM 或 `.fvm/flutter_sdk`。以下 FVM 代码生成示例适用于本地，CI 使用对应的 `flutter` 命令。
 - 修改 `@riverpod`、`@DriftAccessor`、Drift schema、JSON 序列化等生成源后，使用 `make codegen` 或 `fvm flutter pub run build_runner build`，并检查生成 diff；禁止使用 `dart run build_runner ...`。
 - **移动或重命名带 `part '*.g.dart'` 的生成源文件时，先删掉旧的 `.g.dart`**。`.g.dart` 顶部的 `part of '<旧文件名>.dart'` 指向一个已经不存在的文件，build_runner 不会报错，而是静默卡死：进程活着但 CPU 归零、无任何输出，看起来像「编译很慢」。用 `git mv` 一起搬 `.g.dart` 也一样会卡，因为文件内容里的 `part of` 不会自动跟着改。
@@ -96,6 +102,10 @@
 - 修改文件后运行受影响目录最窄且有意义的测试，具体选择和隔离要求见 `.agents/rules/testing.md`。
 - **验证中遇到失败直接修**：测试、静态分析等失败时自行排查根因并修复，不要停下来区分是否本次改动引入，也不要只报告「原有问题」；修复后重跑确认，最终汇报中逐项列出失败现象、根因和修法。
 - 只报告实际执行的命令与结果；测试被跳过、没有对应测试或环境无法运行时，说明原因和替代验证。
+
+## macOS Cua Driver 权限核查
+
+先用 `cua-driver status` 检查 daemon。未启动时用 `open -n -g -a CuaDriver --args serve` 从 LaunchServices 后台启动。再用 `cua-driver permissions status --json` 核对 `source.bundle_id` 为 `com.trycua.driver`，`source.responsible_ppid` 为 `1`。终端启动的 daemon 可能因 macOS TCC 身份归属不同，把已有授权报告为 `unknown` 或 `permissions_pending`。若本轮由终端启动了 daemon，先停止该实例、按上述方式重启并复查。只有正确应用身份下的检查仍显示缺权限，才请用户授权。详见 `cua-driver` skill 的 `MACOS.md`。
 
 ## 运行时日志位置
 

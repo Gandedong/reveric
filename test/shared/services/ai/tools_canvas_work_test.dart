@@ -189,6 +189,7 @@ void main() {
       db,
       content,
       novelActionsService: NovelActionsService(app),
+      novelId: 'work',
     );
     sessions = EditingSessions();
     operations = ToolOperationManager(
@@ -235,6 +236,181 @@ void main() {
     await app.close();
     await root.delete(recursive: true);
   });
+
+  test(
+    'assets resolve-path returns only visible, existing media files',
+    () async {
+      Future<void> addAsset(String id, String? owner, String path) =>
+          app.assetDao.insertAsset(
+            AssetsCompanion.insert(
+              id: id,
+              type: 'video',
+              purpose: 'production',
+              novelId: Value(owner),
+              path: Value(path),
+              content: const Value(VideoAssetContent(mimeType: 'video/mp4')),
+            ),
+          );
+      const path = 'file_workspaces/work/videos/素材 示例.mp4';
+      const sharedPath = 'file_workspaces/shared/videos/共享 示例.mp4';
+      final media = File(canvas.library.resolvePath(path));
+      await media.parent.create(recursive: true);
+      await media.writeAsBytes([1]);
+      final shared = File(canvas.library.resolvePath(sharedPath));
+      await shared.parent.create(recursive: true);
+      await shared.writeAsBytes([2]);
+      await addAsset('local', 'work', path);
+      await addAsset('shared', null, sharedPath);
+      await addAsset('shared-file-reference', 'work', sharedPath);
+      await addAsset(
+        'foreign',
+        'other',
+        'file_workspaces/other/videos/clip.mp4',
+      );
+      await addAsset(
+        'missing',
+        'work',
+        'file_workspaces/work/videos/missing.mp4',
+      );
+      await addAsset('deleted', 'work', path);
+      await addAsset(
+        'mismatched',
+        'work',
+        'file_workspaces/other/videos/clip.mp4',
+      );
+      final invalidPaths = {
+        'parent-segment': 'file_workspaces/work/videos/../clip.mp4',
+        'outside-storage': '${root.parent.path}/outside.mp4',
+        'wrong-prefix': 'videos/clip.mp4',
+      };
+      for (final MapEntry(:key, :value) in invalidPaths.entries) {
+        await addAsset(key, 'work', value);
+      }
+      await app.assetDao.softDeleteAsset('deleted');
+      Future<Map<String, dynamic>> resolve(String id) =>
+          run('assets', 'resolve-path', {'asset_id': id});
+
+      expect((await resolve('local'))['absolute_path'], media.absolute.path);
+      expect((await resolve('shared'))['absolute_path'], shared.absolute.path);
+      expect(
+        (await resolve('shared-file-reference'))['absolute_path'],
+        shared.absolute.path,
+      );
+      for (final id in ['foreign', 'missing', 'deleted']) {
+        final result = await resolve(id);
+        expect(result['error_code'], 'not_found', reason: '$id: $result');
+        expect(result, isNot(contains('absolute_path')));
+      }
+      expect((await resolve('mismatched'))['error_code'], 'permission_denied');
+      for (final id in invalidPaths.keys) {
+        final result = await resolve(id);
+        expect(result['ok'], false, reason: '$id: $result');
+        expect(
+          result['error_code'],
+          'failed_precondition',
+          reason: '$id: $result',
+        );
+        expect(result, isNot(contains('absolute_path')));
+      }
+    },
+  );
+
+  test(
+    'assets list selects a work and sharing uses the asset ID alone',
+    () async {
+      await app.novelDao.create(
+        id: 'other',
+        title: 'Other',
+        description: '',
+        contentDatabasePath: db.filePath,
+      );
+      Future<File> addAsset(
+        String id,
+        String owner, {
+        bool inLibrary = true,
+      }) async {
+        final path = 'file_workspaces/$owner/videos/$id.mp4';
+        final file = File(canvas.library.resolvePath(path));
+        await file.parent.create(recursive: true);
+        await file.writeAsBytes([1, 2, 3]);
+        await app.assetDao.insertAsset(
+          AssetsCompanion.insert(
+            id: id,
+            type: 'video',
+            purpose: 'production',
+            novelId: Value(owner),
+            inLibrary: Value(inLibrary),
+            path: Value(path),
+            content: const Value(VideoAssetContent(mimeType: 'video/mp4')),
+          ),
+        );
+        return file;
+      }
+
+      final source = await addAsset('local', 'work');
+      final foreign = await addAsset('foreign', 'other');
+      final unlisted = await addAsset('unlisted', 'work', inLibrary: false);
+      final board = await canvas.ensureCanvas('');
+      final node = await canvas.addMedia(board.id, 'local');
+      Future<Map<String, dynamic>> share(String id) =>
+          run('assets', 'share', {'id': id});
+      Future<List<dynamic>> listedIds([String? workId]) async {
+        final result = await run('assets', 'list', {'work_id': ?workId});
+        expect(result['ok'], true, reason: '$result');
+        return [for (final entry in result['entries'] as List) entry['id']];
+      }
+
+      final help = await run('help', 'assets', {});
+      expect(help['output'], contains('assets share: id required'));
+      expect(help['output'], contains('list accepts an optional work_id'));
+      expect(await listedIds(), unorderedEquals(['local', 'unlisted']));
+      expect(await listedIds('other'), ['foreign']);
+      expect(
+        (await run('assets', 'list', {'work_id': 'missing'}))['error_code'],
+        'not_found',
+      );
+      expect(
+        (await run('assets', 'share', {
+          'id': 'foreign',
+          'work_id': 'other',
+        }))['error_code'],
+        'invalid_argument',
+      );
+      expect((await share('unlisted'))['error_code'], 'failed_precondition');
+      expect(await foreign.exists(), isTrue);
+      expect(await unlisted.exists(), isTrue);
+
+      final promoted = await share('foreign');
+      expect(promoted['ok'], true, reason: '$promoted');
+      expect(promoted['id'], 'foreign');
+      expect(await foreign.exists(), isFalse);
+      expect((await canvas.requireAsset('foreign')).novelId, isNull);
+      expect(
+        await listedIds(),
+        unorderedEquals(['local', 'foreign', 'unlisted']),
+      );
+      expect(await listedIds('other'), ['foreign']);
+      expect(await share('foreign'), promoted);
+
+      final result = await share('local');
+      expect(result['ok'], true, reason: '$result');
+      expect(result['id'], 'local');
+      expect(result['shared'], true);
+      expect(result['file_path'], startsWith('file_workspaces/shared/videos/'));
+      expect(await source.exists(), isFalse);
+      final asset = await canvas.requireAsset(node.mediaAssetId!);
+      expect(asset.id, 'local');
+      expect(asset.novelId, isNull);
+      expect(asset.inLibrary, isTrue);
+      expect(asset.path, result['file_path']);
+      expect(await File(canvas.library.resolve(asset)).readAsBytes(), [
+        1,
+        2,
+        3,
+      ]);
+      expect(await share('local'), result);
+    },
+  );
 
   test(
     'clip summary is opt-in and keeps filtering, paging and full prompts',
@@ -557,14 +733,18 @@ void main() {
       '${root.path}/file_workspaces/work',
     ).create(recursive: true);
     try {
-      for (final type in ['image', 'audio']) {
+      for (final (assetId, type) in [
+        ('image', 'image'),
+        ('audio', 'audio'),
+        ('unregistered_audio', 'audio'),
+      ]) {
         final file = File(
-          '${temp.path}/$type.${type == 'image' ? 'png' : 'wav'}',
+          '${temp.path}/$assetId.${type == 'image' ? 'png' : 'wav'}',
         );
         await file.writeAsBytes([1, 2, 3]);
         await app.assetDao.insertAsset(
           AssetsCompanion.insert(
-            id: type,
+            id: assetId,
             type: type,
             name: Value(type),
             path: Value(file.path.substring(root.path.length + 1)),
@@ -625,8 +805,51 @@ void main() {
         ],
       });
       expect(video['ok'], true, reason: '$video');
-      final detail = await call('Read', 'production/clips/${video['id']}');
-      expect((detail['inputs'] as List).single['voice_asset_id'], 'audio');
+      final videoPath = 'production/clips/${video['id']}';
+      final detail = await call('Read', videoPath);
+      final input = (detail['inputs'] as List).single as Map<String, dynamic>;
+      expect(input['voice_asset_id'], 'audio');
+
+      final unlinkedImage = await call('Create', 'production/clips', {
+        'kind': 'image',
+      });
+      expect(unlinkedImage['ok'], true, reason: '$unlinkedImage');
+      final unlinkedNode = await call('Create', 'production/canvas/nodes', {
+        'type': 'image',
+        'ref_id': unlinkedImage['id'],
+      });
+      expect(unlinkedNode['ok'], true, reason: '$unlinkedNode');
+      final unlinkedAdoption = await call(
+        'Write',
+        'production/clips/${unlinkedImage['id']}',
+        {'adopted_asset_id': 'image'},
+      );
+      expect(unlinkedAdoption['ok'], true, reason: '$unlinkedAdoption');
+
+      for (final (change, reason) in [
+        (
+          {'ref_id': unlinkedNode['id']},
+          'is not linked to a valid character profile',
+        ),
+        (
+          {'voice_asset_id': 'unregistered_audio'},
+          'is not registered in characters/$id/voices',
+        ),
+      ]) {
+        final rejected = await call('Write', videoPath, {
+          'inputs': [
+            {...input, ...change},
+          ],
+        });
+        expect(rejected['ok'], false, reason: '$rejected');
+        expect(rejected['error_code'], 'invalid_argument');
+        expect(
+          rejected['error'],
+          allOf(contains('voice_asset_id'), contains(reason)),
+        );
+        expect((await call('Read', videoPath))['inputs'], [input]);
+      }
+
       final invalid = await call('Write', 'characters/$id', {
         'voices': [
           {'asset_id': 'image', 'name': 'Wrong type'},

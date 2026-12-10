@@ -27,7 +27,7 @@
 
 ## 素材与输入关系
 
-`Run assets list` 查询当前作品可用的素材（含全局共享素材），options 可按 `type`、`search` 筛选；`Run assets read` 传 `id` 读取真实 ID、文件路径与规格。完整参数通过 `Run help assets` 查询。名称不是内容证据；需要观察图片时用 `Run assets view-image` 传 `id` 直接查看内容，仅接受图片素材，需在 Codemode 外调用。音视频规格通过 `assets read` 查询。素材引用使用返回的 `id`，文件处理直接使用返回的 `file_path`，不要根据 ID 拼接文件名。外部文件先读取到会话副本，或按制作画布附件导入素材节点。
+`Run assets list` 查询当前作品可用的素材（含全局共享素材；传 `type="audio"` 可列出已初始化的内置音色，标志为 `source="bundled"` 且 `shared=true`，可直接取 `id` 写入角色 `voices` 或作为参考音频绑定），options 可按 `type`、`search` 筛选；`Run assets read` 传 `id` 读取真实 ID、文件路径与规格。完整参数通过 `Run help assets` 查询。名称不是内容证据；需要观察图片时用 `Run assets view-image` 传 `id` 直接查看内容，仅接受图片素材，需在 Codemode 外调用。音视频规格通过 `assets read` 查询。素材引用使用返回的 `id`，文件处理直接使用返回的 `file_path`，不要根据 ID 拼接文件名。外部文件先读取到会话副本，或按制作画布附件导入素材节点。
 
 `inputs` 是完整有序数组。修改前先读齐旧数组，只改获准调整的输入，保留其他项的 ID、顺序和用途。输入结构以片段的 schema 为准：`ref_type=asset` 指向素材 ID，`ref_type=node` 指向当前制作画布的来源节点 ID，不能用片段 ID 代替节点 ID。节点输入取来源当前采用的文件，来源换结果会影响后续生成。
 
@@ -83,7 +83,9 @@
 
 ## 生成与结果采用
 
-有首尾帧依赖的分镜串行提交：先生成上游分镜，确认采用结果，从中取得衔接帧并绑定为下游的首帧，再提交下游分镜。
+生成前先根据用户要求和分镜衔接方案确定提交顺序。需要用上一镜尾帧作为下一镜首帧时，规划阶段就排定依赖，即使上一镜尚未生成、下一镜的 `inputs` 尚未绑定首帧。读取 `inputs` 是为了核对衔接帧是否就绪。
+
+有依赖时，先提交上一镜，等生成完成并确认采用结果，再取衔接帧、绑定为下一镜的 `first_frame`，然后提交下一镜。已有可用的采用结果时可直接取帧。衔接方案中独立生成的分镜在输入就绪后可并行提交。
 
 用户要求生成时，保存本次片段配置与输入的变更，再调用与 `kind` 对应的 `Run production generate-image`、`generate-video` 或 `generate-audio`。options 必填 `clip_id`。视频生成还支持下述草稿参数；图片和音频不接收这些参数。例如：
 

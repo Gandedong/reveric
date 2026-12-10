@@ -43,6 +43,7 @@ class AudioModelCapabilities {
     this._supportsAudioReferencePlaceholders,
     this._speech,
     this._requiresVoice,
+    this._requiresAudioReference,
     this._requiresInstructions,
     this._supportsInstructions,
     this._voices,
@@ -52,6 +53,8 @@ class AudioModelCapabilities {
   bool get requiresInstructions => _requiresInstructions ?? false;
   final bool? _requiresVoice;
   bool get requiresVoice => _requiresVoice ?? speech;
+  final bool? _requiresAudioReference;
+  bool get requiresAudioReference => _requiresAudioReference ?? false;
   final bool? _speech;
   bool get speech => _speech ?? false;
   final bool? _supportsInstructions;
@@ -60,7 +63,7 @@ class AudioModelCapabilities {
   List<String> get voices => _voices ?? const [];
 
   final int? _maxPromptCharacters;
-  int get maxPromptCharacters => _maxPromptCharacters ?? 0;
+  int? get maxPromptCharacters => _maxPromptCharacters;
 
   /// 覆盖层中值为 null 的类型表示该渠道不接受这种参考素材。
   final Map<String, AudioReferenceLimits?>? _references;
@@ -81,6 +84,8 @@ class AudioModelCapabilities {
   ) => AudioModelCapabilities(
     speech: overrides._speech ?? _speech,
     requiresVoice: overrides._requiresVoice ?? _requiresVoice,
+    requiresAudioReference:
+        overrides._requiresAudioReference ?? _requiresAudioReference,
     requiresInstructions:
         overrides._requiresInstructions ?? _requiresInstructions,
     supportsInstructions:

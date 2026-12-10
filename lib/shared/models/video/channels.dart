@@ -8,13 +8,18 @@
 import 'dart:math';
 
 import '../ai_provider.dart' show ModelIdSource, aiProviderTypeConfigFor;
+import '../openrouter_media.dart';
 import 'catalog.dart';
 import 'request.dart';
 
 class VideoProtocolOptions {
-  const VideoProtocolOptions({this.supportsOmniReferenceTaskType = false});
+  const VideoProtocolOptions({
+    this.supportsOmniReferenceTaskType = false,
+    this.supportsReferenceTaskType = false,
+  });
 
   final bool supportsOmniReferenceTaskType;
+  final bool supportsReferenceTaskType;
 }
 
 /// AtlasCloud 的不同生成端点使用不同字段，不能统一套用 Seedance 请求。
@@ -24,11 +29,15 @@ class AtlasCloudVideoOptions extends VideoProtocolOptions {
     this.frames,
     this.firstLastFrames,
     this.reference,
+    this.edit,
+    this.extend,
   });
   final AtlasCloudVideoRoute text;
   final AtlasCloudVideoRoute? frames;
   final AtlasCloudVideoRoute? firstLastFrames;
   final AtlasCloudVideoRoute? reference;
+  final AtlasCloudVideoRoute? edit;
+  final AtlasCloudVideoRoute? extend;
 
   AtlasCloudVideoRoute? routeFor(VideoMode mode) => switch (mode) {
     VideoMode.text => text,
@@ -39,6 +48,8 @@ class AtlasCloudVideoOptions extends VideoProtocolOptions {
               ? frames
               : null),
     VideoMode.reference => reference,
+    VideoMode.video_edit => edit,
+    VideoMode.video_extend => extend,
   };
 }
 
@@ -53,6 +64,7 @@ class AtlasCloudVideoRoute {
     this.referenceCounts = const {},
     this.objectImages = false,
     this.mixedReferences = false,
+    this.adaptiveRatio = 'adaptive',
     this.sizes = const {},
     this.eightSecondResolutions = const {},
   });
@@ -67,10 +79,78 @@ class AtlasCloudVideoRoute {
   final Map<VideoMediaKind, int> referenceCounts;
   final bool objectImages;
   final bool mixedReferences;
+  final String adaptiveRatio;
 
   /// 使用 size 的端点按 resolution/ratio 查找官方尺寸枚举。
   final Map<String, String> sizes;
   final Set<String> eightSecondResolutions;
+}
+
+final _atlasMagi2Durations = {
+  for (var seconds = 5; seconds <= 30; seconds++) seconds,
+};
+const _magi2ClipLimits = VideoReferenceLimits(
+  minDurationMs: ConfigValue(2000),
+  maxDurationMs: ConfigValue(30000),
+  maxTotalDurationMs: ConfigValue(30000),
+);
+
+// https://www.atlascloud.ai/models/sand-ai/magi-2/text-to-video
+AtlasCloudVideoRoute _atlasMagi2Route(
+  String suffix, {
+  bool followsFirstFrame = false,
+  Map<VideoInputRole, String> mediaFields = const {},
+  Map<VideoMediaKind, int> referenceCounts = const {},
+}) => AtlasCloudVideoRoute(
+  modelId: 'sand-ai/magi-2/$suffix',
+  resolutions: const {'1080p'},
+  ratios: followsFirstFrame
+      ? const {'adaptive'}
+      : videoModelsCatalog['magi-2']!.capabilities.ratios,
+  durations: _atlasMagi2Durations,
+  fields: {
+    'duration': 'duration',
+    if (!followsFirstFrame) 'ratio': 'aspect_ratio',
+  },
+  mediaFields: mediaFields,
+  referenceCounts: referenceCounts,
+);
+
+const _atlasHappyWanResolutions = {'480p', '720p', '1080p'};
+const _atlasHappyWanReferenceFields = {
+  VideoInputRole.reference_image: 'reference_images',
+  VideoInputRole.reference_audio: 'reference_audios',
+};
+const _atlasHappyWanSourceFields = {
+  ..._atlasHappyWanReferenceFields,
+  VideoInputRole.reference_video: 'video',
+};
+
+// https://www.atlascloud.ai/models/alibaba/happywan/video-extend
+AtlasCloudVideoRoute _atlasHappyWanRoute(
+  String suffix, {
+  Map<VideoInputRole, String> mediaFields = const {},
+  Map<VideoMediaKind, int> referenceCounts = const {},
+  bool followsSourceDuration = false,
+}) {
+  final singleVideo = mediaFields[VideoInputRole.reference_video] == 'video';
+  return AtlasCloudVideoRoute(
+    modelId: 'alibaba/happywan/$suffix',
+    resolutions: _atlasHappyWanResolutions,
+    ratios: singleVideo ? const {'adaptive'} : videoRatios,
+    durations: videoModelsCatalog['happywan']!.capabilities.durations,
+    fields: {
+      'resolution': 'resolution',
+      'audio': 'generate_audio',
+      if (!followsSourceDuration) ...{
+        'duration': 'duration',
+        'ratio': 'aspect_ratio',
+      },
+    },
+    mediaFields: mediaFields,
+    referenceCounts: referenceCounts,
+    adaptiveRatio: 'auto',
+  );
 }
 
 /// 模型选择处展示的卖点标签；文案由 UI 层按枚举本地化。
@@ -96,6 +176,8 @@ enum VideoModelNotice {
 class VideoChannelModel {
   const VideoChannelModel({
     required this.catalogId,
+    this.discovered,
+    this.catalogEntry,
     this._capabilities = const VideoModelCapabilities(),
     this._requestDefaults = const VideoRequestDefaults(),
     this.protocolOptions = const VideoProtocolOptions(),
@@ -103,16 +185,29 @@ class VideoChannelModel {
     this.notices = const [],
   });
   final String catalogId;
+  final OpenRouterVideoSpec? discovered;
+  final VideoModelCatalogEntry? catalogEntry;
   final List<VideoModelHighlight> highlights;
   final List<VideoModelNotice> notices;
   final VideoModelCapabilities _capabilities;
   final VideoRequestDefaults _requestDefaults;
   final VideoProtocolOptions protocolOptions;
-  VideoModelCatalogEntry get model => videoModelsCatalog[catalogId]!;
-  VideoModelCapabilities get capabilities =>
-      model.capabilities.merge(_capabilities);
-  VideoRequestDefaults get requestDefaults =>
-      model.requestDefaults.merge(_requestDefaults);
+  VideoModelCatalogEntry get model =>
+      catalogEntry ??
+      videoModelsCatalog[catalogId] ??
+      VideoModelCatalogEntry(
+        capabilities: VideoModelCapabilities(
+          modes: discovered!.modes,
+          frameRoles: const {},
+          maxReferences: discovered!.maxReferences,
+        ),
+      );
+  VideoModelCapabilities get capabilities => model.capabilities
+      .merge(discovered?.capabilities ?? const VideoModelCapabilities())
+      .merge(_capabilities);
+  VideoRequestDefaults get requestDefaults => model.requestDefaults
+      .merge(discovered?.defaults ?? const VideoRequestDefaults())
+      .merge(_requestDefaults);
   Set<String> get resolutions => capabilities.resolutions;
   Set<String> get ratios => capabilities.ratios;
   Set<int> get durations => capabilities.durations;
@@ -251,8 +346,80 @@ final videoChannelModels = <VideoProtocol, Map<String, VideoChannelModel>>{
       catalogId: 'doubao-seedance-2-0-mini-260615',
     ),
   },
+  VideoProtocol.bach_video: {
+    'Bach-1.0-Pro': VideoChannelModel(catalogId: 'Bach-1.0-Pro'),
+    'Bach-1.0-Pro-Ads': VideoChannelModel(catalogId: 'Bach-1.0-Pro-Ads'),
+    'Bach-1.0-Pro-Film': VideoChannelModel(catalogId: 'Bach-1.0-Pro-Film'),
+  },
   // https://www.atlascloud.ai/docs/more-models/bytedance/seedance-2.5-reference-to-video/generateVideo
   VideoProtocol.atlascloud_video: {
+    'alibaba/happywan': VideoChannelModel(
+      catalogId: 'happywan',
+      capabilities: const VideoModelCapabilities(
+        resolutions: _atlasHappyWanResolutions,
+        maxPromptCharacters: ConfigValue(20000),
+        supportsExtensionReferences: true,
+        references: {
+          VideoMediaKind.image: VideoReferenceLimits(
+            maxSizeMb: ConfigValue(30),
+            minDimension: ConfigValue(240),
+            maxDimension: ConfigValue(8000),
+            minRatio: ConfigValue(0.125),
+            maxRatio: ConfigValue(8),
+          ),
+          VideoMediaKind.video: VideoReferenceLimits(
+            mimeTypes: ConfigValue({'video/mp4', 'video/quicktime'}),
+            minDimension: ConfigValue(240),
+            maxDimension: ConfigValue(4096),
+            minRatio: ConfigValue(0.125),
+            maxRatio: ConfigValue(8),
+            minDurationMs: ConfigValue(2000),
+            maxDurationMs: ConfigValue(45000),
+            maxTotalDurationMs: ConfigValue(45000),
+            minFrameRate: ConfigValue(24),
+            maxFrameRate: ConfigValue(60),
+          ),
+          VideoMediaKind.audio: VideoReferenceLimits(
+            mimeTypes: ConfigValue({'audio/mpeg', 'audio/wav', 'audio/x-wav'}),
+            maxSizeMb: ConfigValue(15),
+            minDurationMs: ConfigValue(2000),
+            maxDurationMs: ConfigValue(45000),
+            maxTotalDurationMs: ConfigValue(45000),
+          ),
+        },
+      ),
+      protocolOptions: AtlasCloudVideoOptions(
+        text: _atlasHappyWanRoute('text-to-video'),
+        frames: _atlasHappyWanRoute(
+          'image-to-video',
+          mediaFields: const {
+            VideoInputRole.first_frame: 'image',
+            VideoInputRole.last_frame: 'last_image',
+          },
+        ),
+        reference: _atlasHappyWanRoute(
+          'reference-to-video',
+          mediaFields: const {
+            ..._atlasHappyWanReferenceFields,
+            VideoInputRole.reference_video: 'reference_videos',
+          },
+          referenceCounts: const {
+            VideoMediaKind.image: 50,
+            VideoMediaKind.video: 10,
+            VideoMediaKind.audio: 10,
+          },
+        ),
+        edit: _atlasHappyWanRoute(
+          'video-edit',
+          followsSourceDuration: true,
+          mediaFields: _atlasHappyWanSourceFields,
+        ),
+        extend: _atlasHappyWanRoute(
+          'video-extend',
+          mediaFields: _atlasHappyWanSourceFields,
+        ),
+      ),
+    ),
     'bytedance/seedance-2.5': VideoChannelModel(
       catalogId: 'doubao-seedance-2-5-260628',
       capabilities: VideoModelCapabilities(
@@ -342,7 +509,7 @@ final videoChannelModels = <VideoProtocol, Map<String, VideoChannelModel>>{
         durations: {3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15},
         frameRoles: {VideoInputRole.first_frame},
         maxReferences: 9,
-        modes: VideoMode.values,
+        modes: VideoMode.generationModes,
         supportsAdaptiveTextRatio: false,
         supportsAudioOnlyReference: false,
         references: {
@@ -503,7 +670,7 @@ final videoChannelModels = <VideoProtocol, Map<String, VideoChannelModel>>{
         durations: {2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15},
         frameRoles: {VideoInputRole.first_frame, VideoInputRole.last_frame},
         maxReferences: 6,
-        modes: VideoMode.values,
+        modes: VideoMode.generationModes,
         supportsAdaptiveTextRatio: false,
         supportsAudioOnlyReference: false,
         references: {
@@ -586,7 +753,7 @@ final videoChannelModels = <VideoProtocol, Map<String, VideoChannelModel>>{
         // dart format on
         frameRoles: {VideoInputRole.first_frame, VideoInputRole.last_frame},
         maxReferences: 20,
-        modes: VideoMode.values,
+        modes: VideoMode.generationModes,
         supportsAdaptiveTextRatio: true,
         supportsAudioOnlyReference: false,
         references: {
@@ -696,7 +863,7 @@ final videoChannelModels = <VideoProtocol, Map<String, VideoChannelModel>>{
         // dart format on
         frameRoles: {VideoInputRole.first_frame, VideoInputRole.last_frame},
         maxReferences: 20,
-        modes: VideoMode.values,
+        modes: VideoMode.generationModes,
         supportsAdaptiveTextRatio: true,
         supportsAudioOnlyReference: false,
         references: {
@@ -871,7 +1038,7 @@ final videoChannelModels = <VideoProtocol, Map<String, VideoChannelModel>>{
         durations: {4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15},
         frameRoles: {VideoInputRole.first_frame, VideoInputRole.last_frame},
         maxReferences: 15,
-        modes: VideoMode.values,
+        modes: VideoMode.generationModes,
         supportsAdaptiveTextRatio: true,
         supportsAudioOnlyReference: false,
         references: {
@@ -963,7 +1130,7 @@ final videoChannelModels = <VideoProtocol, Map<String, VideoChannelModel>>{
         durations: {4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15},
         frameRoles: {VideoInputRole.first_frame, VideoInputRole.last_frame},
         maxReferences: 15,
-        modes: VideoMode.values,
+        modes: VideoMode.generationModes,
         supportsAdaptiveTextRatio: true,
         supportsAudioOnlyReference: false,
         references: {
@@ -1223,7 +1390,7 @@ final videoChannelModels = <VideoProtocol, Map<String, VideoChannelModel>>{
         durations: {4, 6, 8},
         frameRoles: {VideoInputRole.first_frame, VideoInputRole.last_frame},
         maxReferences: 3,
-        modes: VideoMode.values,
+        modes: VideoMode.generationModes,
         supportsAdaptiveTextRatio: false,
         supportsAudioOnlyReference: false,
         references: {
@@ -1668,7 +1835,7 @@ final videoChannelModels = <VideoProtocol, Map<String, VideoChannelModel>>{
         durations: {4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15},
         frameRoles: {VideoInputRole.first_frame, VideoInputRole.last_frame},
         maxReferences: 12,
-        modes: VideoMode.values,
+        modes: VideoMode.generationModes,
         supportsAdaptiveTextRatio: false,
         supportsAudioOnlyReference: false,
         references: {
@@ -1793,7 +1960,7 @@ final videoChannelModels = <VideoProtocol, Map<String, VideoChannelModel>>{
         durations: {5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15},
         frameRoles: {VideoInputRole.first_frame, VideoInputRole.last_frame},
         maxReferences: 12,
-        modes: VideoMode.values,
+        modes: VideoMode.generationModes,
         supportsAdaptiveTextRatio: false,
         supportsAudioOnlyReference: false,
         references: {
@@ -1898,7 +2065,7 @@ final videoChannelModels = <VideoProtocol, Map<String, VideoChannelModel>>{
         durations: {4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15},
         frameRoles: {VideoInputRole.first_frame, VideoInputRole.last_frame},
         maxReferences: 12,
-        modes: VideoMode.values,
+        modes: VideoMode.generationModes,
         supportsAdaptiveTextRatio: false,
         supportsAudioOnlyReference: false,
         references: {
@@ -2102,7 +2269,7 @@ final videoChannelModels = <VideoProtocol, Map<String, VideoChannelModel>>{
         durations: {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15},
         frameRoles: {VideoInputRole.first_frame},
         maxReferences: 7,
-        modes: VideoMode.values,
+        modes: VideoMode.generationModes,
         supportsAdaptiveTextRatio: false,
         supportsAudioOnlyReference: false,
         references: {
@@ -2196,6 +2363,45 @@ final videoChannelModels = <VideoProtocol, Map<String, VideoChannelModel>>{
         ),
       ),
     ),
+    'sand-ai/magi-2': VideoChannelModel(
+      catalogId: 'magi-2',
+      capabilities: VideoModelCapabilities(
+        ratios: {
+          ...videoModelsCatalog['magi-2']!.capabilities.ratios,
+          'adaptive',
+        },
+        durations: _atlasMagi2Durations,
+        framesRequireAdaptiveRatio: true,
+        references: const {
+          VideoMediaKind.video: _magi2ClipLimits,
+          VideoMediaKind.audio: _magi2ClipLimits,
+        },
+      ),
+      protocolOptions: AtlasCloudVideoOptions(
+        text: _atlasMagi2Route('text-to-video'),
+        frames: _atlasMagi2Route(
+          'image-to-video',
+          followsFirstFrame: true,
+          mediaFields: const {
+            VideoInputRole.first_frame: 'image',
+            VideoInputRole.last_frame: 'last_image',
+          },
+        ),
+        reference: _atlasMagi2Route(
+          'reference-to-video',
+          mediaFields: const {
+            VideoInputRole.reference_image: 'reference_images',
+            VideoInputRole.reference_video: 'reference_videos',
+            VideoInputRole.reference_audio: 'reference_audios',
+          },
+          referenceCounts: const {
+            VideoMediaKind.image: 10,
+            VideoMediaKind.video: 5,
+            VideoMediaKind.audio: 5,
+          },
+        ),
+      ),
+    ),
   },
   VideoProtocol.ark_video: {
     'doubao-seedance-2-5-260628': VideoChannelModel(
@@ -2254,6 +2460,11 @@ final videoChannelModels = <VideoProtocol, Map<String, VideoChannelModel>>{
         promptExtend: ConfigValue(true),
       ),
     ),
+    for (final id in ['happywan', 'happywan-prime'])
+      id: const VideoChannelModel(
+        catalogId: 'happywan',
+        protocolOptions: VideoProtocolOptions(supportsReferenceTaskType: true),
+      ),
   },
   VideoProtocol.agnes_video: {
     'agnes-video-2.5': VideoChannelModel(catalogId: 'agnes-video-2.5'),
@@ -2272,8 +2483,7 @@ final videoChannelModels = <VideoProtocol, Map<String, VideoChannelModel>>{
         durations: {4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30},
         // dart format on
         frameRoles: {VideoInputRole.first_frame, VideoInputRole.last_frame},
-        references: {VideoMediaKind.video: null, VideoMediaKind.audio: null},
-        modes: VideoMode.values,
+        modes: VideoMode.generationModes,
       ),
     ),
     'bytedance/seedance-2.5-flash': VideoChannelModel(
@@ -2281,7 +2491,6 @@ final videoChannelModels = <VideoProtocol, Map<String, VideoChannelModel>>{
       capabilities: VideoModelCapabilities(
         ratios: {'16:9', '4:3', '1:1', '3:4', '9:16', '21:9'},
         maxReferences: 10,
-        references: {VideoMediaKind.video: null, VideoMediaKind.audio: null},
         supportsAudioOnlyReference: false,
         framesRequireAdaptiveRatio: false,
       ),
@@ -2293,15 +2502,18 @@ final videoChannelModels = <VideoProtocol, Map<String, VideoChannelModel>>{
         ratios: {'1:1', '3:4', '9:16', '4:3', '16:9', '21:9', '9:21'},
         durations: {4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15},
         frameRoles: {VideoInputRole.first_frame, VideoInputRole.last_frame},
-        references: {VideoMediaKind.video: null, VideoMediaKind.audio: null},
-        modes: VideoMode.values,
+        modes: VideoMode.generationModes,
       ),
     ),
     'bytedance/seedance-2.0-fast': VideoChannelModel(
       catalogId: 'seedance-2.0-fast',
       capabilities: VideoModelCapabilities(
-        references: {VideoMediaKind.video: null, VideoMediaKind.audio: null},
-        modes: VideoMode.values,
+        maxReferences: 15,
+        supportsAudioOnlyReference: false,
+        references: videoModelsCatalog['doubao-seedance-2-0-fast-260128']!
+            .capabilities
+            .references,
+        modes: VideoMode.generationModes,
       ),
       requestDefaults: VideoRequestDefaults(audio: ConfigValue(true)),
     ),
@@ -2312,15 +2524,14 @@ final videoChannelModels = <VideoProtocol, Map<String, VideoChannelModel>>{
         ratios: {'1:1', '3:4', '9:16', '4:3', '16:9', '21:9', '9:21'},
         durations: {4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15},
         frameRoles: {VideoInputRole.first_frame, VideoInputRole.last_frame},
-        references: {VideoMediaKind.video: null, VideoMediaKind.audio: null},
-        modes: VideoMode.values,
+        modes: VideoMode.generationModes,
       ),
     ),
     'google/veo-3.1': VideoChannelModel(
       catalogId: 'veo-3.1',
       capabilities: VideoModelCapabilities(
         references: {VideoMediaKind.video: null, VideoMediaKind.audio: null},
-        modes: VideoMode.values,
+        modes: VideoMode.generationModes,
       ),
       requestDefaults: VideoRequestDefaults(audio: ConfigValue(true)),
     ),
@@ -2378,9 +2589,8 @@ final videoChannelModels = <VideoProtocol, Map<String, VideoChannelModel>>{
         // dart format off
         durations: {2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30},
         // dart format on
-        frameRoles: {VideoInputRole.first_frame},
-        references: {VideoMediaKind.video: null, VideoMediaKind.audio: null},
-        modes: VideoMode.values,
+        frameRoles: {VideoInputRole.first_frame, VideoInputRole.last_frame},
+        modes: VideoMode.generationModes,
       ),
       requestDefaults: VideoRequestDefaults(audio: ConfigValue(true)),
     ),
@@ -2406,7 +2616,7 @@ final videoChannelModels = <VideoProtocol, Map<String, VideoChannelModel>>{
       catalogId: 'wan-2.7',
       capabilities: VideoModelCapabilities(
         references: {VideoMediaKind.video: null, VideoMediaKind.audio: null},
-        modes: VideoMode.values,
+        modes: VideoMode.generationModes,
       ),
       requestDefaults: VideoRequestDefaults(audio: ConfigValue(true)),
     ),
@@ -2465,12 +2675,7 @@ final videoChannelModels = <VideoProtocol, Map<String, VideoChannelModel>>{
         ratios: {'21:9', '16:9', '4:3', '1:1', '3:4', '9:16'},
         durations: {5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15},
         frameRoles: {VideoInputRole.first_frame, VideoInputRole.last_frame},
-        references: {VideoMediaKind.video: null, VideoMediaKind.audio: null},
-        modes: [
-          VideoMode.text,
-          VideoMode.first_frame,
-          VideoMode.first_last_frame,
-        ],
+        modes: VideoMode.generationModes,
       ),
       requestDefaults: VideoRequestDefaults(audio: ConfigValue(true)),
     ),
@@ -2522,19 +2727,21 @@ final videoChannelModels = <VideoProtocol, Map<String, VideoChannelModel>>{
     'heygen/heygen-video-1': VideoChannelModel(
       catalogId: 'heygen-video-1',
       capabilities: VideoModelCapabilities(
-        references: {VideoMediaKind.video: null, VideoMediaKind.audio: null},
-        modes: [
-          VideoMode.text,
-          VideoMode.first_frame,
-          VideoMode.first_last_frame,
-        ],
+        modes: VideoMode.generationModes,
+        maxReferences: 12,
+        supportsAudioOnlyReference: false,
+        references: {
+          VideoMediaKind.image: VideoReferenceLimits(maxCount: 9),
+          VideoMediaKind.video: VideoReferenceLimits(maxCount: 3),
+          VideoMediaKind.audio: VideoReferenceLimits(maxCount: 3),
+        },
       ),
     ),
     'alibaba/happyhorse-1.1': VideoChannelModel(
       catalogId: 'happyhorse-1.1',
       capabilities: VideoModelCapabilities(
         references: {VideoMediaKind.video: null, VideoMediaKind.audio: null},
-        modes: VideoMode.values,
+        modes: VideoMode.generationModes,
       ),
     ),
   },
@@ -2552,6 +2759,50 @@ const _metasoH3Capabilities = VideoModelCapabilities(
 
 // Public model catalog and API examples: https://metaso.cn/minimax-h3
 final _providerVideoModels = <String, Map<String, VideoChannelModel>>{
+  'sand_ai': {
+    'magi-2': VideoChannelModel(
+      catalogId: 'magi-2',
+      requestDefaults: const VideoRequestDefaults(audio: ConfigValue(true)),
+      capabilities: VideoModelCapabilities(
+        references: {
+          VideoMediaKind.image: const VideoReferenceLimits(
+            minDimension: ConfigValue(16),
+            maxDimension: ConfigValue(10000),
+            maxPixels: ConfigValue(16000000),
+          ),
+          VideoMediaKind.video: _magi2ClipLimits,
+          VideoMediaKind.audio: _magi2ClipLimits,
+        },
+      ),
+    ),
+  },
+  'api88': {
+    ...videoChannelModels[VideoProtocol.new_api_video]!,
+    // https://88api.ai/en/docs/api/video/magi-video/
+    'magi-2': const VideoChannelModel(
+      catalogId: 'magi-2',
+      capabilities: VideoModelCapabilities(
+        modes: [VideoMode.text, VideoMode.reference],
+        frameRoles: {},
+      ),
+      requestDefaults: VideoRequestDefaults(audio: ConfigValue(true)),
+    ),
+    // https://88api.net/zh/docs/api/video/wan-video/
+    'happywan': const VideoChannelModel(
+      catalogId: 'happywan',
+      capabilities: VideoModelCapabilities(
+        references: {
+          VideoMediaKind.video: VideoReferenceLimits(
+            maxTotalDurationMs: ConfigValue(45000),
+          ),
+          VideoMediaKind.audio: VideoReferenceLimits(
+            maxTotalDurationMs: ConfigValue(45000),
+          ),
+        },
+      ),
+      protocolOptions: VideoProtocolOptions(supportsReferenceTaskType: true),
+    ),
+  },
   // https://platform.qianwenai.com/docs/api-reference/video-generation/happyhorse-text-to-video/create-task
   // https://platform.qianwenai.com/docs/api-reference/video-generation/happyhorse-image-to-video/create-task
   // https://platform.qianwenai.com/docs/api-reference/video-generation/happyhorse-reference-to-video/create-task
@@ -2633,6 +2884,41 @@ final _providerVideoModels = <String, Map<String, VideoChannelModel>>{
       ),
     ),
   },
+  // https://www.compshare.cn/docs/minimax-h3/api/minimax-h3-video-api
+  'compshare': {
+    'MiniMax-H3': const VideoChannelModel(
+      catalogId: 'MiniMax-H3',
+      capabilities: VideoModelCapabilities(
+        resolutions: {'768P', '480P', '1080P', '2K', '4K'},
+        // dart format off
+        durations: {4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30},
+        // dart format on
+        maxPromptCharacters: ConfigValue(10000),
+        supportsLastFrameOnly: true,
+        references: {
+          VideoMediaKind.video: VideoReferenceLimits(
+            minDimension: ConfigValue(null),
+            maxDimension: ConfigValue(null),
+            minRatio: ConfigValue(null),
+            maxRatio: ConfigValue(null),
+            minFrameRate: ConfigValue(null),
+            maxFrameRate: ConfigValue(null),
+            maxDurationMs: ConfigValue(15080),
+            maxTotalDurationMs: ConfigValue(15080),
+          ),
+          VideoMediaKind.audio: VideoReferenceLimits(
+            maxDurationMs: ConfigValue(15080),
+            maxTotalDurationMs: ConfigValue(15080),
+          ),
+        },
+      ),
+      requestDefaults: VideoRequestDefaults(
+        audio: ConfigValue(true),
+        promptExtend: ConfigValue(false),
+      ),
+      highlights: [VideoModelHighlight.max_duration],
+    ),
+  },
   'metaso': {
     'MiniMax-H3': VideoChannelModel(
       catalogId: 'MiniMax-H3',
@@ -2671,13 +2957,11 @@ final _providerVideoModels = <String, Map<String, VideoChannelModel>>{
       ),
     ),
   },
-  // 站点只接受自己返回的模型 ID；目录在「获取模型」时按 `/v1/models` 登记。
-  'purefox_media': purefoxMediaVideoModels,
 };
 
 /// PureFox 媒体网关的视频型号目录：不预置，填 key 后按站点 `/v1/models`
 /// 返回的 kind / qualities / duration / ref* 登记。
-final purefoxMediaVideoModels = <String, VideoChannelModel>{};
+final purefoxMediaVideoModels = <String, Map<String, VideoChannelModel>>{};
 
 /// 部分网关将视频型号标为 openai，按协议系列识别而不限定具体型号。
 bool isNewApiVideoModel(String id) {
@@ -2703,8 +2987,12 @@ List<String> videoModelsForProvider(String providerType) =>
 /// 中识别目录型号。找不到时返回 null，是否允许使用由业务层决定。
 VideoChannelModel? lookupVideoChannelModel(
   String providerType,
-  String? modelId,
-) {
+  String? modelId, {
+  String? providerId,
+}) {
+  if (providerType == 'purefox_media') {
+    return purefoxMediaVideoModels[providerId]?[modelId?.trim()];
+  }
   final config = aiProviderTypeConfigFor(providerType);
   final models =
       _providerVideoModels[providerType] ??
@@ -2713,10 +3001,29 @@ VideoChannelModel? lookupVideoChannelModel(
     return null;
   }
   final exact = models[modelId?.trim()];
+  final discovered = config.videoProtocol == VideoProtocol.openrouter_video
+      ? (openRouterVideos[providerId]?[modelId?.trim()])
+      : null;
+  if (discovered != null && modelId != null) {
+    final catalogId = exact?.catalogId ?? recognizeVideoModel(modelId);
+    return VideoChannelModel(
+      catalogId: catalogId ?? modelId,
+      discovered: discovered,
+      capabilities: exact?._capabilities ?? const VideoModelCapabilities(),
+      requestDefaults: exact?._requestDefaults ?? const VideoRequestDefaults(),
+      protocolOptions: exact?.protocolOptions ?? const VideoProtocolOptions(),
+      highlights: exact?.highlights ?? const [],
+      notices: exact?.notices ?? const [],
+    );
+  }
   if (exact != null || config.modelIdSource == ModelIdSource.registered) {
     return exact;
   }
   final catalogId = recognizeVideoModel(modelId);
+  if (providerType == 'api88' &&
+      (catalogId == 'happywan' || catalogId == 'magi-2')) {
+    return null;
+  }
   final channel = models.values
       .where((channel) => channel.catalogId == catalogId)
       .firstOrNull;

@@ -8,34 +8,118 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:reveric/desktop/features/editing/assets.dart';
+import 'package:reveric/desktop/features/editing/controller.dart';
+import 'package:reveric/desktop/features/editing/preview.dart';
 import 'package:reveric/desktop/features/editing/region.dart';
+import 'package:reveric/desktop/features/editing/session.dart';
+import 'package:reveric/shared/components/reveric_more_menu_button.dart';
 import 'package:reveric/shared/database/app_database.dart';
 import 'package:reveric/shared/database/novel_content_database.dart';
 import 'package:reveric/shared/localization/merging_asset_loader.dart';
 import 'package:reveric/shared/providers/editing.dart';
 import 'package:reveric/shared/providers/novel_providers.dart';
+import 'package:reveric/shared/providers/production_media.dart';
 import 'package:reveric/shared/providers/production_view.dart';
 import 'package:reveric/shared/services/editing/service.dart';
 import 'package:reveric/shared/models/editing/document.dart';
 import 'package:reveric/shared/models/production/asset_content.dart';
+import 'package:reveric/shared/models/production/builtin_voices.dart';
+import 'package:reveric/shared/models/production/media.dart';
 import 'package:reveric/shared/services/editing/render_service.dart';
 import 'package:reveric/shared/services/production/ffmpeg_runner.dart';
 import 'package:reveric/shared/services/production/library_service.dart';
 import 'package:reveric/shared/services/production/media_service.dart';
+import 'package:reveric/shared/services/production/playback_service.dart';
 import 'package:reveric/shared/theme/theme.dart';
 import 'package:reveric/shared/widgets/app_background.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:reveric/shared/localization/app_localization.dart';
+import 'package:video_player/video_player.dart';
 import '../../../shared/production/editing/commands_test.dart' show fixture;
 
 class UiProjects extends EditingService {
   UiProjects(super.database, super.library);
   @override
   Future<void> verify(EditingDocument doc, MediaCancellation token) async {}
+}
+
+class _PreviewOutput extends EncodedMedia {
+  _PreviewOutput()
+    : super(
+        File('preview.mp4'),
+        const MediaInfo(
+          duration: Duration(seconds: 1),
+          hasAudio: false,
+          hasVideo: true,
+        ),
+        Directory.systemTemp,
+      );
+
+  @override
+  Future<void> dispose() async {}
+}
+
+class _PreviewRenderer extends EditingRenderService {
+  _PreviewRenderer(super.service, super.runner);
+
+  @override
+  Future<EncodedMedia> render(
+    EditingDocument document, {
+    required MediaCancellation cancellation,
+    required EditingProgress progress,
+    String resolution = '720p',
+    String subtitles = EditingSubtitles.burn,
+    EditingWatermarkCorner? watermark,
+    bool preview = false,
+  }) async => _PreviewOutput();
+}
+
+class _PreviewPlayback extends PlaybackService {
+  int opens = 0;
+  final _video = _PreviewVideo();
+
+  @override
+  VideoPlayerController get player =>
+      active.value == null ? super.player : _video;
+
+  @override
+  Future<void> open({
+    required String owner,
+    required String path,
+    bool play = false,
+  }) async {
+    opens++;
+    active.value = owner;
+  }
+
+  @override
+  Future<void> release(String owner) async {
+    if (active.value == owner) {
+      active.value = null;
+    }
+  }
+
+  @override
+  Future<void> dispose() async {
+    await super.dispose();
+    await _video.dispose();
+  }
+}
+
+class _PreviewVideo extends VideoPlayerController {
+  _PreviewVideo() : super.file(File('preview.mp4'));
+
+  @override
+  Future<void> seekTo(Duration position) async {}
+
+  @override
+  Future<void> play() async {}
 }
 
 void main() {
@@ -49,6 +133,77 @@ void main() {
           .load();
     }
   });
+
+  testWidgets(
+    'play reopens the preview after losing its player',
+    (tester) async {
+      final db = NovelContentDatabase.forTest(NativeDatabase.memory());
+      final app = AppDatabase.forTest(NativeDatabase.memory());
+      final runner = FfmpegRunner();
+      final projects = UiProjects(
+        db,
+        MediaLibraryService(app, MediaService(runner), Directory.systemTemp),
+      );
+      final session = EditingSession(projects, 'editing')..document = fixture();
+      final controller = EditingController(session);
+      final playback = _PreviewPlayback();
+      try {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [playbackServiceProvider.overrideWithValue(playback)],
+            child: EasyLocalization(
+              supportedLocales: const [Locale('en')],
+              path: 'assets/translations',
+              assetLoader: const MergingAssetLoader(),
+              startLocale: const Locale('en'),
+              saveLocale: false,
+              child: Builder(
+                builder: (context) => MaterialApp(
+                  localizationsDelegates: context.revericLocalizationDelegates,
+                  supportedLocales: context.supportedLocales,
+                  locale: context.locale,
+                  home: RevericTheme(
+                    data: RevericThemeData.reveric,
+                    child: Scaffold(
+                      body: EditingPreview(
+                        controller: controller,
+                        renderer: _PreviewRenderer(projects, runner),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final play = find.byTooltip('Play');
+        await tester.tap(play);
+        await tester.pumpAndSettle();
+        expect(playback.opens, 1);
+
+        playback.active.value = null;
+        await tester.tap(play);
+        await tester.pumpAndSettle();
+        expect(playback.opens, 2);
+
+        playback.active.value = null;
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() async {
+          controller.dispose();
+          session.dispose();
+          await playback.dispose();
+          await db.close();
+          await app.close();
+        });
+      }
+    },
+    timeout: const Timeout(Duration(seconds: 30)),
+  );
+
   for (final platform in [
     TargetPlatform.macOS,
     TargetPlatform.windows,
@@ -148,7 +303,7 @@ void main() {
               fallbackLocale: const Locale('en'),
               child: Builder(
                 builder: (context) => MaterialApp(
-                  localizationsDelegates: context.localizationDelegates,
+                  localizationsDelegates: context.revericLocalizationDelegates,
                   supportedLocales: context.supportedLocales,
                   locale: context.locale,
                   theme: RevericThemeData.reveric.toThemeData(
@@ -225,6 +380,42 @@ void main() {
         expect(find.text('library-work'), findsOneWidget);
         expect(find.text('library-shared'), findsOneWidget);
         expect(find.text('library-other'), findsNothing);
+
+        final voice = productionBuiltinVoices.first;
+        for (final (id, name) in [
+          (voice.assetId, voice.defaultName),
+          ('legacy_shared_voice', 'Legacy shared voice'),
+        ]) {
+          await app.assetDao.insertAsset(
+            AssetsCompanion.insert(
+              id: id,
+              type: 'audio',
+              purpose: 'production.upload',
+              source: const Value('bundled'),
+              name: Value(name),
+              path: Value('file_workspaces/shared/audio/$id.wav'),
+              inLibrary: const Value(true),
+              content: const Value(AudioAssetContent(mimeType: 'audio/wav')),
+            ),
+          );
+        }
+        final bin = find.byType(EditingAssets);
+        await tester.tap(
+          find.descendant(of: bin, matching: find.text('Audio')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(voice.defaultName), findsOneWidget);
+        final legacyRow = find.ancestor(
+          of: find.text('Legacy shared voice'),
+          matching: find.byType(Draggable<EditingMedia>),
+        );
+        final more = find.descendant(
+          of: bin,
+          matching: find.byType(RevericMoreMenuButton),
+        );
+        expect(more, findsOneWidget);
+        expect(find.descendant(of: legacyRow, matching: more), findsOneWidget);
+
         await tester.tap(find.text('Properties'));
         await tester.pumpAndSettle();
         Future<EditingDocument> saved() async {

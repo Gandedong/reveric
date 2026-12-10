@@ -5,7 +5,7 @@
 //   lib/shared/theme/reveric_spacing.dart
 //   designs/SYSTEM.md
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'reveric_colors.dart';
 import 'reveric_typography.dart';
@@ -67,6 +67,20 @@ class RevericThemeData {
     );
   }
 
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) {
+      return true;
+    }
+    return other is RevericThemeData &&
+        other.brightness == brightness &&
+        other.colors == colors &&
+        other.typography == typography;
+  }
+
+  @override
+  int get hashCode => Object.hash(brightness, colors, typography);
+
   /// System UI overlay for mobile status/navigation bars — matches canvas/surface.
   SystemUiOverlayStyle get systemUiOverlayStyle {
     final isDark = brightness == Brightness.dark;
@@ -86,10 +100,42 @@ class RevericThemeData {
   }
 
   /// Build a Flutter [ThemeData] from this design system theme.
-  ThemeData toThemeData({String? fontFamily}) {
+  ThemeData toThemeData({String? fontFamily, TargetPlatform? platform}) {
     final isDark = brightness == Brightness.dark;
     final overlayStyle = systemUiOverlayStyle;
+    final targetPlatform = platform ?? defaultTargetPlatform;
+    final isWindows = targetPlatform == TargetPlatform.windows;
+    // Windows 下固定 Segoe UI + 微软雅黑回退链，并显式带入按钮主题，避免
+    // ButtonStyle 覆盖外层 DefaultTextStyle 后退化为 fontFamily == null + w600，
+    // 导致 DirectWrite 命中用户本机第三方繁化字体或异体字形。
+    // 规避上游问题：
+    // - https://github.com/flutter/flutter/issues/103811
+    // - https://github.com/flutter/flutter/issues/105014
+    // 详见 `.agents/rules/flutter-workarounds.md`。
+    final effectiveTypography =
+        isWindows && fontFamily == null && typography == RevericTypography.desktop
+        ? RevericTypography.desktopWindows
+        : typography;
+    final effectiveFontFamily =
+        fontFamily ?? (isWindows ? RevericTypography.windowsUiFontFamily : null);
+    final effectiveFontFamilyFallback = isWindows && fontFamily == null
+        ? RevericTypography.windowsUiCjkFallback
+        : null;
+    final platformTypography = Typography.material2021(
+      platform: targetPlatform,
+    );
+    final buttonFontFamily =
+        effectiveFontFamily ??
+        (isDark
+                ? platformTypography.white.labelLarge
+                : platformTypography.black.labelLarge)
+            ?.fontFamily;
+    final buttonTextStyle = effectiveTypography.uiSemibold.copyWith(
+      fontFamily: buttonFontFamily,
+      fontFamilyFallback: effectiveFontFamilyFallback,
+    );
     return ThemeData(
+      platform: platform,
       brightness: brightness,
       scaffoldBackgroundColor: colors.canvas,
       appBarTheme: AppBarTheme(
@@ -99,7 +145,8 @@ class RevericThemeData {
         scrolledUnderElevation: 0,
         systemOverlayStyle: overlayStyle,
       ),
-      fontFamily: fontFamily,
+      fontFamily: effectiveFontFamily,
+      fontFamilyFallback: effectiveFontFamilyFallback,
       colorScheme: ColorScheme(
         brightness: brightness,
         primary: colors.accent,
@@ -127,21 +174,35 @@ class RevericThemeData {
         space: RevericSizes.dividerThickness,
       ),
       textTheme: TextTheme(
-        displayLarge: typography.display.copyWith(color: colors.textPrimary),
-        headlineMedium: typography.heading2.copyWith(color: colors.textPrimary),
+        displayLarge: effectiveTypography.display.copyWith(
+          color: colors.textPrimary,
+        ),
+        headlineMedium: effectiveTypography.heading2.copyWith(
+          color: colors.textPrimary,
+        ),
         // 输入框、ListTile 等 Material 组件默认取 bodyLarge，属于界面元素，
         // 沿用正文尺寸但不继承正文衬线字体；正文排版直接使用 typography.body。
         bodyLarge: TextStyle(
-          fontSize: typography.body.fontSize,
-          fontWeight: typography.body.fontWeight,
-          height: typography.body.height,
+          fontSize: effectiveTypography.body.fontSize,
+          fontWeight: effectiveTypography.body.fontWeight,
+          height: effectiveTypography.body.height,
           color: colors.textPrimary,
         ),
-        bodyMedium: typography.ui.copyWith(color: colors.textSecondary),
-        bodySmall: typography.uiSmall.copyWith(color: colors.textMuted),
-        labelLarge: typography.uiSemibold.copyWith(color: colors.textSecondary),
-        labelMedium: typography.uiSmall.copyWith(color: colors.textSubtle),
-        labelSmall: typography.uiTiny.copyWith(color: colors.textSubtle),
+        bodyMedium: effectiveTypography.ui.copyWith(
+          color: colors.textSecondary,
+        ),
+        bodySmall: effectiveTypography.uiSmall.copyWith(
+          color: colors.textMuted,
+        ),
+        labelLarge: effectiveTypography.uiSemibold.copyWith(
+          color: colors.textSecondary,
+        ),
+        labelMedium: effectiveTypography.uiSmall.copyWith(
+          color: colors.textSubtle,
+        ),
+        labelSmall: effectiveTypography.uiTiny.copyWith(
+          color: colors.textSubtle,
+        ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
@@ -156,7 +217,7 @@ class RevericThemeData {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(RevericRadius.button),
           ),
-          textStyle: typography.uiSemibold,
+          textStyle: buttonTextStyle,
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
@@ -173,7 +234,7 @@ class RevericThemeData {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(RevericRadius.button),
           ),
-          textStyle: typography.uiSemibold,
+          textStyle: buttonTextStyle,
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
@@ -187,7 +248,7 @@ class RevericThemeData {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(RevericRadius.button),
           ),
-          textStyle: typography.uiSemibold,
+          textStyle: buttonTextStyle,
         ),
       ),
       textButtonTheme: TextButtonThemeData(
@@ -200,7 +261,7 @@ class RevericThemeData {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(RevericRadius.button),
           ),
-          textStyle: typography.uiSemibold,
+          textStyle: buttonTextStyle,
         ),
       ),
       iconButtonTheme: IconButtonThemeData(
@@ -218,40 +279,34 @@ class RevericThemeData {
         ),
       ),
       switchTheme: SwitchThemeData(
-        thumbColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) {
-            return colors.onAccent;
-          }
-          return colors.textSecondary;
+        thumbColor: WidgetStateProperty<Color>.fromMap({
+          WidgetState.selected: colors.onAccent,
+          WidgetState.any: colors.textSecondary,
         }),
-        trackColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) {
-            return colors.accent;
-          }
-          return colors.borderSubtle;
+        trackColor: WidgetStateProperty<Color>.fromMap({
+          WidgetState.selected: colors.accent,
+          WidgetState.any: colors.borderSubtle,
         }),
-        trackOutlineColor: WidgetStateProperty.resolveWith((states) {
-          return Colors.transparent;
-        }),
+        trackOutlineColor: const WidgetStatePropertyAll<Color>(
+          Colors.transparent,
+        ),
         splashRadius: 0,
       ),
       // 选中段使用主题 accent，避免默认走 colorScheme.secondary（accentAmber）导致与主题不符。
       segmentedButtonTheme: SegmentedButtonThemeData(
         style: ButtonStyle(
-          backgroundColor: WidgetStateProperty.resolveWith((states) {
-            if (states.contains(WidgetState.selected)) {
-              return colors.accent;
-            }
-            return Colors.transparent;
+          backgroundColor: WidgetStateProperty<Color>.fromMap({
+            WidgetState.selected: colors.accent,
+            WidgetState.any: Colors.transparent,
           }),
-          foregroundColor: WidgetStateProperty.resolveWith((states) {
-            if (states.contains(WidgetState.selected)) {
-              return colors.onAccent;
-            }
-            return colors.textSecondary;
+          foregroundColor: WidgetStateProperty<Color>.fromMap({
+            WidgetState.selected: colors.onAccent,
+            WidgetState.any: colors.textSecondary,
           }),
-          side: WidgetStateProperty.all(BorderSide(color: colors.borderInput)),
-          textStyle: WidgetStateProperty.all(typography.uiSemibold),
+          side: WidgetStatePropertyAll<BorderSide>(
+            BorderSide(color: colors.borderInput),
+          ),
+          textStyle: WidgetStatePropertyAll<TextStyle>(buttonTextStyle),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
@@ -260,7 +315,7 @@ class RevericThemeData {
           horizontal: 14,
           vertical: 12,
         ),
-        hintStyle: typography.ui.copyWith(
+        hintStyle: effectiveTypography.ui.copyWith(
           color: colors.textSecondary.withValues(alpha: 0.35),
         ),
       ),
@@ -283,8 +338,17 @@ class RevericTheme extends InheritedWidget {
   static RevericColors colorsOf(BuildContext context) => of(context).colors;
 
   /// Convenience accessor for typography.
-  static RevericTypography typographyOf(BuildContext context) =>
-      of(context).typography;
+  static RevericTypography typographyOf(BuildContext context) {
+    final typo = of(context).typography;
+    final theme = Theme.of(context);
+    if (theme.platform == TargetPlatform.windows &&
+        typo == RevericTypography.desktop &&
+        theme.textTheme.bodyMedium?.fontFamily ==
+            RevericTypography.windowsUiFontFamily) {
+      return RevericTypography.desktopWindows;
+    }
+    return typo;
+  }
 
   @override
   bool updateShouldNotify(RevericTheme oldWidget) => data != oldWidget.data;

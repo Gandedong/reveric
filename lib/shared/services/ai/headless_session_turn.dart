@@ -135,6 +135,7 @@ Future<void> _persistHeadlessCompletedMessages(
   required String novelId,
   required String databasePath,
   required String eventName,
+  String? appendFromMessageId,
   bool rethrowOnError = false,
   List<AiMessage>? messagesOverride,
 }) async {
@@ -169,6 +170,7 @@ Future<void> _persistHeadlessCompletedMessages(
       messages: messages,
       novelDatabase: novelDb,
       contextSnapshot: contextSnapshot,
+      appendFromMessageId: appendFromMessageId,
     );
     _log.info(
       'persisted headless completed messages from $eventName '
@@ -216,8 +218,9 @@ void _addHeadlessSeedToMemory(
   ProviderContainer container, {
   required String sessionId,
   required String seed,
+  String? id,
 }) {
-  final seedMessageId = _headlessSeedMessageId(sessionId);
+  final seedMessageId = id ?? _headlessSeedMessageId(sessionId);
   final session = container.read(aiChatSessionProvider(sessionId));
   if (session.messages.any((message) => message.id == seedMessageId)) {
     return;
@@ -239,6 +242,8 @@ Future<ChatTurnOutcome> runHeadlessSessionTurn(
   required String databasePath,
   required Novel novel,
   required String seed,
+  String? seedMessageId,
+  int? activeRequestId,
   bool seedAlreadyAdded = false,
   AiRunNotifyCallback? notifyCallback,
 }) async {
@@ -253,7 +258,8 @@ Future<ChatTurnOutcome> runHeadlessSessionTurn(
   );
   final runtime = container.read(aiChatRuntimeProvider(sessionId).notifier);
   invalidateStaleHeadlessAgent(container, sessionId: sessionId);
-  final requestId = runtime.startRequest();
+  final requestId = activeRequestId ?? runtime.startRequest();
+  final turnId = seedMessageId ?? _headlessSeedMessageId(sessionId);
 
   AiClient? aiService;
   try {
@@ -298,19 +304,21 @@ Future<ChatTurnOutcome> runHeadlessSessionTurn(
       _excludePrePersistedSeedFromAgentHistory(container, sessionId: sessionId);
     }
 
-    aiService = await runner.resolveAiService(
+    final resolution = await runner.resolveAiService(
       requestId: requestId,
       sessionId: sessionId,
     );
+    aiService = resolution.client;
     if (aiService == null) {
       _log.error('headless AI service unavailable session=$sessionId');
       return ChatTurnOutcome.failed(
         sessionId: sessionId,
         requestId: requestId,
-        error: const ChatTurnError(
+        error: ChatTurnError(
           kind: ChatTurnErrorKind.serviceUnavailable,
           safeMessage: '',
-          technicalMessage: 'resolveAiService returned null',
+          technicalMessage:
+              'resolveAiService blocked: ${resolution.block!.name}',
         ),
       );
     }
@@ -331,13 +339,19 @@ Future<ChatTurnOutcome> runHeadlessSessionTurn(
         ),
       );
     }
-    _addHeadlessSeedToMemory(container, sessionId: sessionId, seed: seed);
+    _addHeadlessSeedToMemory(
+      container,
+      sessionId: sessionId,
+      seed: seed,
+      id: turnId,
+    );
     if (!seedAlreadyAdded) {
       await _persistHeadlessCompletedMessages(
         container,
         sessionId: sessionId,
         novelId: novelId,
         databasePath: databasePath,
+        appendFromMessageId: seedMessageId,
         eventName: 'HeadlessSeed',
         rethrowOnError: true,
       );
@@ -347,18 +361,18 @@ Future<ChatTurnOutcome> runHeadlessSessionTurn(
       seed,
       requestId: requestId,
       sessionId: sessionId,
-      userMessageId: seedAlreadyAdded
-          ? null
-          : _headlessSeedMessageId(sessionId),
+      userMessageId: seedAlreadyAdded ? null : turnId,
+      appendFromMessageId: seedMessageId,
       // 预先落库的 seed 不再作为 userMessageId 传入，但写入仍归属这一轮；
       // 缺少 turn id 时 Codemode 嵌套写入会在暂存后抛错。
-      sourceTurnId: _headlessSeedMessageId(sessionId),
+      sourceTurnId: turnId,
     );
     await _persistHeadlessCompletedMessages(
       container,
       sessionId: sessionId,
       novelId: novelId,
       databasePath: databasePath,
+      appendFromMessageId: seedMessageId,
       eventName: 'HeadlessTurnDone',
     );
     return outcome;
@@ -373,6 +387,7 @@ Future<ChatTurnOutcome> runHeadlessSessionTurn(
       sessionId: sessionId,
       novelId: novelId,
       databasePath: databasePath,
+      appendFromMessageId: seedMessageId,
       eventName: 'HeadlessTurnCatch',
     );
     return ChatTurnOutcome.failed(
@@ -420,7 +435,14 @@ enum HeadlessRunOutcome {
 }
 
 class HeadlessRunResult {
-  const HeadlessRunResult._(this.outcome, this.sessionId, this.error);
+  const HeadlessRunResult._(
+    this.outcome,
+    this.sessionId,
+    this.error, [
+    this.seedMessageId,
+  ]);
+
+  final String? seedMessageId;
 
   final HeadlessRunOutcome outcome;
 
@@ -430,8 +452,15 @@ class HeadlessRunResult {
   /// 失败时的错误描述（用于日志，不直接面向用户）。
   final String? error;
 
-  factory HeadlessRunResult.started(String sessionId) =>
-      HeadlessRunResult._(HeadlessRunOutcome.started, sessionId, null);
+  factory HeadlessRunResult.started(
+    String sessionId, {
+    String? seedMessageId,
+  }) => HeadlessRunResult._(
+    HeadlessRunOutcome.started,
+    sessionId,
+    null,
+    seedMessageId,
+  );
   factory HeadlessRunResult.alreadyRunning() =>
       HeadlessRunResult._(HeadlessRunOutcome.alreadyRunning, null, null);
   factory HeadlessRunResult.novelUnavailable(String detail) =>
@@ -440,6 +469,71 @@ class HeadlessRunResult {
       HeadlessRunResult._(HeadlessRunOutcome.noValidModel, null, null);
   factory HeadlessRunResult.failed(String error) =>
       HeadlessRunResult._(HeadlessRunOutcome.failed, null, error);
+}
+
+/// 在原会话运行新的一轮。恢复历史前先占用 runtime，避免重叠加载或派发。
+Future<HeadlessRunResult> startHeadlessSessionContinuation(
+  ProviderContainer container, {
+  required String novelId,
+  required String sessionId,
+  required String seed,
+  AiRunNotifyCallback? notifyCallback,
+}) async {
+  final novel = await container.read(appDatabaseProvider).novelDao.get(novelId);
+  final path = novel?.contentDatabasePath;
+  if (novel == null || path == null || path.isEmpty) {
+    return HeadlessRunResult.novelUnavailable('novelId=$novelId');
+  }
+  if (container.read(aiChatRuntimeProvider(sessionId)).isRequestInFlight) {
+    return HeadlessRunResult.alreadyRunning();
+  }
+  final keepAlive = container.listen(
+    aiChatSessionProvider(sessionId),
+    (_, _) {},
+  );
+  final runtime = container.read(aiChatRuntimeProvider(sessionId).notifier);
+  invalidateStaleHeadlessAgent(container, sessionId: sessionId);
+  final requestId = runtime.startRequest();
+  var dispatched = false;
+  try {
+    final loaded = await ensureHeadlessSessionLoaded(
+      container,
+      sessionId: sessionId,
+      novelId: novelId,
+      databasePath: path,
+    );
+    if (!loaded) {
+      return HeadlessRunResult.failed('Session metadata unavailable');
+    }
+    final id =
+        'headless_seed_${sessionId}_${DateTime.now().microsecondsSinceEpoch}';
+    unawaited(
+      runHeadlessSessionTurn(
+        container,
+        sessionId: sessionId,
+        novel: novel,
+        databasePath: path,
+        seed: seed,
+        seedMessageId: id,
+        activeRequestId: requestId,
+        notifyCallback: notifyCallback,
+      ).whenComplete(keepAlive.close),
+    );
+    dispatched = true;
+    return HeadlessRunResult.started(sessionId, seedMessageId: id);
+  } catch (error, stackTrace) {
+    _log.error(
+      'Failed to restore session=$sessionId',
+      error: error,
+      stackTrace: stackTrace,
+    );
+    return HeadlessRunResult.failed(error.toString());
+  } finally {
+    if (!dispatched) {
+      runtime.markRequestIdle(requestId);
+      keepAlive.close();
+    }
+  }
 }
 
 /// 共享 helper：为指定小说启动后台 headless Run。

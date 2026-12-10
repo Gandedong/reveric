@@ -7,7 +7,7 @@
 //   assets/translations/en/provider.json
 //   assets/translations/zh-CN/provider.json
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../components/reveric_badge.dart';
 import '../../../components/reveric_button.dart';
@@ -109,6 +109,7 @@ class _InfistarCard extends StatelessWidget {
                 onPressed: () => openProviderChannelUrl(
                   context,
                   providerChannelUrls['infistar']!,
+                  providerType: 'infistar',
                 ),
               ),
               RevericButton.secondary(
@@ -116,6 +117,7 @@ class _InfistarCard extends StatelessWidget {
                 onPressed: () => openProviderChannelUrl(
                   context,
                   'https://infistar.cc/pricing?aff=FQHYXMMS&ref_source=link',
+                  providerType: 'infistar',
                 ),
               ),
             ],

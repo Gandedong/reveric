@@ -16,7 +16,7 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
@@ -37,6 +37,7 @@ class AgentSkillImportSourceForm extends HookConsumerWidget {
   const AgentSkillImportSourceForm({
     super.key,
     required this.existingNames,
+    required this.repositoryImport,
     required this.pickFiles,
     this.pickDirectory,
     required this.onDiscovered,
@@ -45,6 +46,7 @@ class AgentSkillImportSourceForm extends HookConsumerWidget {
   });
 
   final Set<String> existingNames;
+  final AgentSkillImportOrchestrator repositoryImport;
   final Future<List<AgentSkillImportCandidate>?> Function() pickFiles;
   final Future<List<AgentSkillImportCandidate>?> Function()? pickDirectory;
   final ValueChanged<List<AgentSkillImportCandidate>> onDiscovered;
@@ -102,8 +104,6 @@ class AgentSkillImportSourceForm extends HookConsumerWidget {
           return;
         }
         errorKey.value = switch (error) {
-          AgentSkillImportLimitException() =>
-            LocaleKeys.agentSkillImportTooLarge,
           AgentSkillImportUnavailableException() =>
             LocaleKeys.agentSkillImportUnavailable,
           DioException(response: final response)
@@ -139,27 +139,21 @@ class AgentSkillImportSourceForm extends HookConsumerWidget {
       request.value = token;
       unawaited(
         scan(() async {
-          final acquired = await ref.read(skillHttpClientFactoryProvider)();
+          final openClient = ref.read(skillHttpClientFactoryProvider);
+          final acquired = await openClient();
           if (!context.mounted || token.isCancelled) {
             acquired.close(force: true);
             return null;
           }
           client.value = acquired;
           try {
-            return await AgentSkillImportOrchestrator()
-                .discover(
-                  source: source,
-                  existingNames: existingNames,
-                  client: acquired,
-                  cancelToken: token,
-                )
-                .timeout(
-                  const Duration(minutes: 2),
-                  onTimeout: () {
-                    token.cancel('Import timed out');
-                    throw TimeoutException('Repository scan timed out');
-                  },
-                );
+            return await repositoryImport.discover(
+              source: source,
+              existingNames: existingNames,
+              client: acquired,
+              cancelToken: token,
+              openPackageClient: openClient,
+            );
           } finally {
             acquired.close(force: true);
             client.value = null;

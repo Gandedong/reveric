@@ -2,6 +2,7 @@
 // 关联文件:
 //   lib/shared/services/ai/chat_session_controller.dart
 //   lib/shared/services/ai/handoff_service.dart
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -12,16 +13,22 @@ import 'package:reveric/shared/agent/agent.dart';
 import 'package:reveric/shared/agent/fake_agent.dart';
 import 'package:reveric/shared/database/app_database.dart';
 import 'package:reveric/shared/database/novel_content_database.dart';
+import 'package:reveric/shared/localization/locale_keys.dart';
 import 'package:reveric/shared/models/ai_chat_models.dart';
+import 'package:reveric/shared/models/novel_agent_skill.dart';
+import 'package:reveric/shared/models/novel_workspace.dart';
 import 'package:reveric/shared/models/ai_provider.dart';
 import 'package:reveric/shared/models/ai_session_mode.dart';
 import 'package:reveric/shared/models/subagent.dart';
 import 'package:reveric/shared/providers/ai_mode_processing.dart';
 import 'package:reveric/shared/providers/ai_providers.dart';
+import 'package:reveric/shared/providers/novel_agent_skill_providers.dart';
 import 'package:reveric/shared/providers/novel_providers.dart';
 import 'package:reveric/shared/providers/settings_providers.dart';
 import 'package:reveric/shared/providers/subagent_providers.dart';
 import 'package:reveric/shared/providers/trace_providers.dart';
+import 'package:reveric/shared/services/agent_skill_file_store.dart';
+import 'package:reveric/shared/services/agent_skill_transfer.dart';
 import 'package:reveric/shared/services/ai/chat_prompt_builder.dart';
 import 'package:reveric/shared/services/ai/chat_session_controller.dart';
 import 'package:reveric/shared/services/ai/handoff_service.dart';
@@ -76,11 +83,13 @@ void main() {
   late ProviderContainer container;
   late String databasePath;
   late DefaultChatComposerStore store;
+  late _ObservedSkillStore skillStore;
   late String activeId;
   late FakeProviderClient client;
   late Agent agent;
   late String composer;
   late List<String> adopted;
+  late List<String> warnings;
   var rejectAdoption = false;
   setUp(() async {
     final tempDir = await Directory.systemTemp.createTemp(
@@ -97,9 +106,13 @@ void main() {
       getEnabled: () => false,
       autoFlush: false,
     );
+    skillStore = _ObservedSkillStore(() async => tempDir);
+    await skillStore.migrateLegacy(appDb);
     container = ProviderContainer(
       overrides: [
         appDatabaseProvider.overrideWithValue(appDb),
+        agentSkillAppDatabaseProvider.overrideWithValue(appDb),
+        agentSkillFileStoreProvider.overrideWithValue(skillStore),
         novelActionsProvider.overrideWithValue(NovelActionsService(appDb)),
 
         // fake provider 是自定义 provider，Pro 门禁会在 AiClient.initialize 兜底拦下。
@@ -131,6 +144,7 @@ void main() {
 
     activeId = signal;
     adopted = [];
+    warnings = [];
     rejectAdoption = false;
     composer = 'Work on the next scene';
     client = FakeProviderClient(
@@ -178,45 +192,47 @@ void main() {
         );
   });
 
-  ChatSessionController controller() => ChatSessionController(
-    container: container,
-    scope: ChatScope(
-      activeSessionId: activeId,
-      novel: buildTestNovel(id: novelId, databasePath: databasePath),
-      databasePath: databasePath,
-    ),
-    host: ChatHost(
-      clearComposer: () => composer = '',
-      focusComposer: () {},
-      openModelSelector: () {},
-      resetScroll: () {},
-      isMounted: () => true,
-      restoreComposerText: (text) => composer = text,
-      onActiveSessionIdChanged: (id) async {
-        if (rejectAdoption) {
-          throw StateError('adoption failed');
-        }
-        activeId = id!;
-        adopted.add(id);
-        container
-            .read(aiModeProcessingTrackerProvider.notifier)
-            .setForegroundSession(
-              mode: AiSessionMode.chat,
-              sessionId: id,
-              foreground: true,
-            );
-        container.read(aiChatRuntimeProvider(id).notifier).agent = agent;
-      },
-    ),
-    store: store,
-    promptBuilder: ChatPromptBuilder(),
-    availableSubAgents: const [],
-    aiPromptService: AiPromptService(),
-    promptContext: AiSessionContext(
-      databasePath: databasePath,
-      novelName: 'Test Novel',
-    ),
-  );
+  ChatSessionController controller({ProviderContainer? scope}) =>
+      ChatSessionController(
+        container: scope ?? container,
+        scope: ChatScope(
+          activeSessionId: activeId,
+          novel: buildTestNovel(id: novelId, databasePath: databasePath),
+          databasePath: databasePath,
+        ),
+        host: ChatHost(
+          clearComposer: () => composer = '',
+          focusComposer: () {},
+          openModelSelector: () {},
+          resetScroll: () {},
+          isMounted: () => true,
+          restoreComposerText: (text) => composer = text,
+          onComposerWarning: warnings.add,
+          onActiveSessionIdChanged: (id) async {
+            if (rejectAdoption) {
+              throw StateError('adoption failed');
+            }
+            activeId = id!;
+            adopted.add(id);
+            container
+                .read(aiModeProcessingTrackerProvider.notifier)
+                .setForegroundSession(
+                  mode: AiSessionMode.chat,
+                  sessionId: id,
+                  foreground: true,
+                );
+            container.read(aiChatRuntimeProvider(id).notifier).agent = agent;
+          },
+        ),
+        store: store,
+        promptBuilder: ChatPromptBuilder(),
+        availableSubAgents: const [],
+        aiPromptService: AiPromptService(),
+        promptContext: AiSessionContext(
+          databasePath: databasePath,
+          novelName: 'Test Novel',
+        ),
+      );
   test(
     'draft is read only; source-only first send creates an independent top-level chat',
     () async {
@@ -236,7 +252,7 @@ void main() {
       final target = await appDb.aiChatSessionDao.getById(activeId);
       expect(target!.parentId, isNull);
       expect(target.mode, 'chat');
-      expect(target.reasoningEffort, isNull);
+      expect(target.reasoningEffort, 'none');
       expect(store.pendingHandoff, isNull);
       final inputs = client.capturedStreamRequests
           .expand((r) => r.messages)
@@ -259,10 +275,94 @@ void main() {
     },
   );
   test(
+    'slash selection injects the current local skill root and instructions',
+    () async {
+      final notifier = container.read(installedAgentSkillsProvider.notifier);
+      final entry = await notifier.install(
+        const InstallSkillInput(
+          sourceKind: AgentSkillSourceKind.novelLocal,
+          name: 'chapter-notes',
+          description: 'Notes',
+          prompt: 'old instructions',
+        ),
+      );
+      store.attachedReferences = [
+        AiContextReference(
+          kind: AiContextReferenceKind.skill,
+          section: NovelWorkspaceSection.overview,
+          itemId: entry.id,
+          label: entry.name,
+        ),
+      ];
+      await File('${entry.skillRoot}/SKILL.md').writeAsString(
+        '---\nname: chapter-notes\ndescription: Notes\n---\nUse current disk instructions',
+      );
+      skillStore.fullReads = 0;
+      await controller().send(composer);
+      final input = client.capturedStreamRequests
+          .expand((r) => r.messages)
+          .map((m) => m.content)
+          .join('\n');
+      expect(input, contains('<skill_root>${entry.skillRoot}</skill_root>'));
+      expect(input, contains('Use current disk instructions'));
+      expect(
+        skillStore.fullReads,
+        0,
+        reason: 'slash loads only its selected package',
+      );
+      expect(skillStore.packagesRead, [entry.id]);
+    },
+  );
+
+  test('a selected skill loads the package from an overwrite import', () async {
+    final notifier = container.read(installedAgentSkillsProvider.notifier);
+    final original = await notifier.install(
+      const InstallSkillInput(
+        sourceKind: AgentSkillSourceKind.novelLocal,
+        name: 'chapter-notes',
+        description: 'Notes',
+        prompt: 'Old package instructions',
+      ),
+    );
+    store.attachedReferences = [
+      AiContextReference(
+        kind: AiContextReferenceKind.skill,
+        section: NovelWorkspaceSection.overview,
+        itemId: original.id,
+        label: original.name,
+      ),
+    ];
+    const transfer = AgentSkillTransferService();
+    final candidate = transfer.parseSelectedMarkdown(
+      content:
+          '---\nname: chapter-notes\ndescription: Notes\n---\nImported replacement instructions',
+      fileName: 'SKILL.md',
+      existing: [original],
+    );
+    final result = await transfer.importCandidates(
+      candidates: [candidate],
+      notifier: notifier,
+      existing: [original],
+    );
+    expect(result.imported, 1);
+    final current = (await notifier.readCurrent()).single;
+
+    await controller().send(composer);
+    final input = client.capturedStreamRequests
+        .expand((r) => r.messages)
+        .map((m) => m.content)
+        .join('\n');
+    expect(input, contains('Imported replacement instructions'));
+    expect(input, contains('<skill_root>${current.skillRoot}</skill_root>'));
+    expect(current.id, original.id);
+  });
+
+  test(
     'failed adoption retains draft and retry adopts the already materialized B',
     () async {
       rejectAdoption = true;
       await controller().send(composer);
+      expect(warnings, [LocaleKeys.aiChatSessionOpenFailed]);
       expect(composer, 'Work on the next scene');
       expect(store.pendingHandoff!.sourceSessionId, 'source');
       expect(
@@ -277,6 +377,54 @@ void main() {
         hasLength(2),
       );
       expect(store.pendingHandoff, isNull);
+    },
+  );
+  test(
+    'failed chat creation reports the failed operation and keeps the draft',
+    () async {
+      await appDb.customStatement("""
+      CREATE TRIGGER reject_chat_create BEFORE INSERT ON ai_chat_sessions
+      BEGIN SELECT RAISE(ABORT, 'test chat create failure'); END
+      """);
+
+      await controller().send(composer);
+
+      expect(warnings, [LocaleKeys.aiChatSessionCreateFailed]);
+      expect(composer, 'Work on the next scene');
+      expect(adopted, isEmpty);
+    },
+  );
+
+  test(
+    'failed model change reports the save error and keeps the old model and draft',
+    () async {
+      await controller().send(composer);
+      expect(
+        (await appDb.aiChatSessionDao.getById(activeId))?.model,
+        _materializationModel,
+      );
+      warnings.clear();
+      composer = 'Try a different model';
+      await appDb.customStatement("""
+      CREATE TRIGGER reject_model_change BEFORE UPDATE OF model ON ai_chat_sessions
+      BEGIN SELECT RAISE(ABORT, 'test model update failure'); END
+      """);
+
+      await controller().send(
+        composer,
+        pendingModelSelection: PendingChatModelSelection(
+          providerId: _materializationProvider.id,
+          model: 'different-model',
+          reasoningEffort: null,
+        ),
+      );
+
+      expect(warnings, [LocaleKeys.aiChatModelSwitchSaveFailed]);
+      expect(composer, 'Try a different model');
+      expect(
+        (await appDb.aiChatSessionDao.getById(activeId))?.model,
+        _materializationModel,
+      );
     },
   );
   test(
@@ -310,6 +458,67 @@ void main() {
       expect(store.pendingHandoff, isNull);
     },
   );
+
+  for (final detached in [false, true]) {
+    test(
+      'disposing the ${detached ? 'detached scope' : 'root container'} during a send completes the request',
+      () async {
+        await controller().send(composer);
+        store.sendGuardUntil = null;
+        final requestStarted = Completer<void>();
+        final response = Completer<FakeProviderClientResponse>();
+        agent = FakeAgent.create(
+          client: FakeProviderClient(
+            responder: (_) {
+              requestStarted.complete();
+              return response.future;
+            },
+          ),
+          toolManager: FakeAgentToolDispatcher(),
+        );
+        final runtime = container.read(
+          aiChatRuntimeProvider(activeId).notifier,
+        );
+        runtime.agent = agent;
+        final sendScope = detached
+            ? ProviderContainer(parent: container)
+            : container;
+        addTearDown(sendScope.dispose);
+        final sending = controller(scope: sendScope).send('Continue');
+        await requestStarted.future.timeout(const Duration(seconds: 5));
+        final completed = runtime.waitForActiveRequests();
+        expect(runtime.hasActiveRequest, isTrue);
+
+        sendScope.dispose();
+        response.complete(
+          const FakeProviderClientResponse.text('late response'),
+        );
+
+        await sending;
+        await completed.timeout(const Duration(seconds: 5));
+        expect(runtime.hasActiveRequest, isFalse);
+      },
+    );
+  }
+}
+
+class _ObservedSkillStore extends AgentSkillFileStore {
+  _ObservedSkillStore(super.supportDirectory);
+
+  int fullReads = 0;
+  final packagesRead = <String>[];
+
+  @override
+  Future<List<NovelAgentSkillModel>> readCurrent() {
+    fullReads++;
+    return super.readCurrent();
+  }
+
+  @override
+  Future<NovelAgentSkillModel> readPackage(NovelAgentSkillModel installed) {
+    packagesRead.add(installed.id);
+    return super.readPackage(installed);
+  }
 }
 
 const _materializationModel = 'fake-chat';

@@ -7,7 +7,7 @@
 //   assets/translations/zh-CN/settings.json
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -17,6 +17,7 @@ import 'package:reveric/shared/theme/theme.dart';
 import 'package:reveric/shared/widgets/settings/provider_video_models.dart';
 import 'package:reveric/shared/widgets/settings/provider_models_editor.dart';
 import 'package:reveric/shared/models/ai_provider.dart';
+import 'package:reveric/shared/localization/app_localization.dart';
 
 void main() {
   setUpAll(() async {
@@ -42,7 +43,7 @@ void main() {
         platform,
         ['bytedance/seedance-2.5', 'bytedance/seedance-2.0'],
       ),
-    ('qwen', TargetPlatform.macOS, ['wan3.0-video', 'wan3.0-video-prime']),
+    ('qwen', TargetPlatform.macOS, ['wan3.0-video', 'happywan-prime']),
     (
       'volcengine',
       TargetPlatform.windows,
@@ -74,7 +75,7 @@ void main() {
             startLocale: const Locale('en'),
             child: Builder(
               builder: (context) => MaterialApp(
-                localizationsDelegates: context.localizationDelegates,
+                localizationsDelegates: context.revericLocalizationDelegates,
                 supportedLocales: context.supportedLocales,
                 locale: context.locale,
                 theme: RevericThemeData.reveric.toThemeData().copyWith(
@@ -157,7 +158,7 @@ void main() {
           startLocale: const Locale('en'),
           child: Builder(
             builder: (context) => MaterialApp(
-              localizationsDelegates: context.localizationDelegates,
+              localizationsDelegates: context.revericLocalizationDelegates,
               supportedLocales: context.supportedLocales,
               locale: context.locale,
               theme: RevericThemeData.reveric.toThemeData().copyWith(
@@ -182,14 +183,17 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Up to 30s'), findsNWidgets(2));
       expect(find.text('Priority'), findsOneWidget);
+      Finder tooltipWithMessage(String message) => find.byWidgetPredicate(
+        (widget) => widget is Tooltip && widget.message == message,
+      );
       // 说明图标与「优先通道」徽标共用同一条计费提示。
       expect(
-        find.byTooltip(
+        tooltipWithMessage(
           'Generation is scheduled first; video is billed at 2× the current price.',
         ),
         findsNWidgets(2),
       );
-      expect(find.byTooltip('Up to 30s'), findsNWidgets(2));
+      expect(tooltipWithMessage('Up to 30s'), findsNWidgets(2));
       expect(tester.takeException(), isNull);
     });
   }
@@ -211,7 +215,7 @@ void main() {
             fallbackLocale: const Locale('en'),
             child: Builder(
               builder: (context) => MaterialApp(
-                localizationsDelegates: context.localizationDelegates,
+                localizationsDelegates: context.revericLocalizationDelegates,
                 supportedLocales: context.supportedLocales,
                 locale: context.locale,
                 theme: RevericThemeData.reveric.toThemeData().copyWith(

@@ -10,6 +10,7 @@ import '../../../models/video/channels.dart';
 import '../../../models/video/request.dart';
 import '../../../models/video/task_result.dart';
 import 'client.dart';
+import 'wan.dart' show wanReferenceTaskType;
 
 final _log = AppLogger.forModule('NewApiVideo');
 
@@ -104,14 +105,66 @@ class NewApiVideoClient extends VideoClient {
     VideoRequest request,
     List<VideoReference> references,
   ) {
-    final catalogId =
-        lookupVideoChannelModel(providerType, request.modelId)?.catalogId ??
-        request.modelId;
-    if (request.prompt.trim().isEmpty || request.durationSeconds <= 0) {
+    final channel = lookupVideoChannelModel(providerType, request.modelId);
+    final catalogId = channel?.catalogId ?? request.modelId;
+    final supportsReferenceTaskType =
+        channel?.protocolOptions.supportsReferenceTaskType == true;
+    final edit =
+        supportsReferenceTaskType && request.mode == VideoMode.video_edit;
+    if (request.prompt.trim().isEmpty ||
+        (!edit && request.durationSeconds <= 0)) {
       throw const VideoException(
         VideoErrorCode.invalid_request,
         field: 'prompt',
       );
+    }
+    if (providerType == 'api88' && request.modelId == 'magi-2') {
+      for (final ref in references) {
+        final uri = Uri.tryParse(ref.url);
+        if (uri == null ||
+            uri.scheme != 'https' ||
+            uri.host.isEmpty ||
+            uri.userInfo.isNotEmpty ||
+            ref.url.length > 8192) {
+          throw const VideoException(
+            VideoErrorCode.invalid_request,
+            field: 'reference_url',
+          );
+        }
+      }
+      return {
+        'model': request.modelId,
+        'prompt': request.prompt,
+        'seconds': request.durationSeconds,
+        'aspect_ratio': request.ratio,
+        'generate_audio': ?request.audio,
+        for (final (role, field) in const [
+          (VideoInputRole.reference_image, 'images'),
+          (VideoInputRole.reference_video, 'videos'),
+          (VideoInputRole.reference_audio, 'audios'),
+        ])
+          if (references.any((ref) => ref.role == role))
+            field: [
+              for (final ref in references)
+                if (ref.role == role) ref.url,
+            ],
+      };
+    }
+    if (supportsReferenceTaskType) {
+      return {
+        'model': request.modelId,
+        'prompt': request.prompt,
+        'resolution': request.resolution,
+        'ratio': edit ? 'adaptive' : request.ratio,
+        'duration': edit ? -1 : request.durationSeconds,
+        'audio': ?request.audio,
+        'reference_task_type': wanReferenceTaskType(request.mode),
+        if (references.isNotEmpty)
+          'media': [
+            for (final ref in references)
+              {'type': ref.role.name, 'url': ref.url},
+          ],
+      };
     }
     if (catalogId.startsWith('doubao-seedance-')) {
       if (request.promptExtend != null) {
@@ -205,6 +258,11 @@ class NewApiVideoClient extends VideoClient {
             VideoMode.first_frame => 'image_to_video',
             VideoMode.first_last_frame => 'first_tail_to_video',
             VideoMode.reference => 'reference_to_video',
+            VideoMode.video_edit ||
+            VideoMode.video_extend => throw const VideoException(
+              VideoErrorCode.invalid_request,
+              field: 'references',
+            ),
           },
           'aspect_ratio': request.ratio,
           if (request.audio != null) 'audio': request.audio,
@@ -363,8 +421,30 @@ class NewApiVideoClient extends VideoClient {
     );
   }
 
+  bool _usesPublicVideoUrl(VideoSubmission task) =>
+      providerType == 'api88' &&
+      (task.modelId == 'happywan' || task.modelId == 'magi-2');
+
+  @override
+  VideoTaskResult decodeTaskResult(
+    Map<String, dynamic> json,
+    VideoSubmission task,
+  ) {
+    if (_usesPublicVideoUrl(task) && json['status'] == 'completed') {
+      final mediaUrl = json['url'] ?? json['video_url'] ?? json['result_url'];
+      if (mediaUrl is! String || Uri.tryParse(mediaUrl)?.scheme != 'https') {
+        throw const FormatException('Missing HTTPS video URL');
+      }
+      return videoResult('succeeded', mediaUrl);
+    }
+    return super.decodeTaskResult(json, task);
+  }
+
   @override
   Map<String, String> outputHeaders(Uri url, VideoSubmission task) {
+    if (_usesPublicVideoUrl(task)) {
+      return const {};
+    }
     final expected = this.url(
       'videos/${Uri.encodeComponent(task.taskId)}/content',
     );
@@ -380,6 +460,9 @@ class NewApiVideoClient extends VideoClient {
     Uri url,
     VideoSubmission task,
   ) async {
+    if (_usesPublicVideoUrl(task)) {
+      return super.download(transport, url, task);
+    }
     var target = url;
     final expected = this.url(
       'videos/${Uri.encodeComponent(task.taskId)}/content',

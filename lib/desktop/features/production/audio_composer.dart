@@ -17,7 +17,7 @@
 //   .agents/rules/design-system.md
 import '../../../shared/hooks/use_ai_providers.dart';
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import '../../../shared/components/reveric_context_menu.dart';
@@ -200,6 +200,11 @@ class _AudioForm extends HookConsumerWidget {
     }
     if (blockedReason == null && !capability!.accepts(inputKinds)) {
       blockedReason = context.t(LocaleKeys.productionAudioReferenceInvalid);
+    }
+    if (blockedReason == null &&
+        capability!.model.requiresAudioReference &&
+        !inputKinds.contains('audio')) {
+      blockedReason = context.t(LocaleKeys.productionSpeechReferenceRequired);
     }
     if (blockedReason == null &&
         capability!.model.requiresVoice &&
@@ -558,7 +563,7 @@ class _AudioForm extends HookConsumerWidget {
                   // 只有用户点开时抢焦点；带着已有说明打开节点时焦点留在台词。
                   autofocus: showInstructions.value && instructions.isEmpty,
                 ),
-              if (capability != null)
+              if (capability?.model.maxPromptCharacters case final limit?)
                 ValueListenableBuilder<TextEditingValue>(
                   valueListenable: prompt,
                   builder: (context, value, child) {
@@ -566,9 +571,9 @@ class _AudioForm extends HookConsumerWidget {
                     return Align(
                       alignment: Alignment.centerRight,
                       child: Text(
-                        '$count/${capability.model.maxPromptCharacters}',
+                        '$count/$limit',
                         style: typo.uiTiny.copyWith(
-                          color: count > capability.model.maxPromptCharacters
+                          color: count > limit
                               ? colors.error
                               : colors.textMuted,
                         ),
@@ -650,6 +655,7 @@ class _AudioForm extends HookConsumerWidget {
                                               lookupAudioChannelModel(
                                                 p.type,
                                                 m,
+                                                providerId: p.id,
                                               ) !=
                                               null,
                                         ))

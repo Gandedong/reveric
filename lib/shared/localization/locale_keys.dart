@@ -24,6 +24,7 @@ abstract final class LocaleKeys {
       'history.commit_message.plugin_update';
 
   // ── audio ──
+  static const audioVoiceAuto = 'audio.voice.auto';
   static const audioVoiceMinimaxKindheartedgirl =
       'audio.voice.minimaxKindheartedgirl';
   static const audioVoiceUnnamedPreset = 'audio.voice.unnamedPreset';
@@ -185,6 +186,26 @@ abstract final class LocaleKeys {
   static const audioVoiceElevenLily = 'audio.voice.elevenLily';
   static const audioVoiceElevenAdam = 'audio.voice.elevenAdam';
   static const audioVoiceElevenBill = 'audio.voice.elevenBill';
+  static const audioVoiceElevenDarian = 'audio.voice.elevenDarian';
+  static const audioVoiceElevenTalia = 'audio.voice.elevenTalia';
+  static const audioVoiceElevenElara = 'audio.voice.elevenElara';
+  static const audioVoiceElevenBaxter = 'audio.voice.elevenBaxter';
+  static const audioVoiceElevenEldrin = 'audio.voice.elevenEldrin';
+  static const audioVoiceElevenCallumInfinity =
+      'audio.voice.elevenCallumInfinity';
+  static const audioVoiceElevenElowen = 'audio.voice.elevenElowen';
+  static const audioVoiceElevenKaelen = 'audio.voice.elevenKaelen';
+  static const audioVoiceElevenLawrence = 'audio.voice.elevenLawrence';
+  static const audioVoiceElevenAlicia = 'audio.voice.elevenAlicia';
+  static const audioVoiceElevenMaisie = 'audio.voice.elevenMaisie';
+  static const audioVoiceElevenWarren = 'audio.voice.elevenWarren';
+  static const audioVoiceElevenJade = 'audio.voice.elevenJade';
+  static const audioVoiceElevenEddie = 'audio.voice.elevenEddie';
+  static const audioVoiceElevenCaleb = 'audio.voice.elevenCaleb';
+  static const audioVoiceElevenSawyer = 'audio.voice.elevenSawyer';
+  static const audioVoiceElevenFinley = 'audio.voice.elevenFinley';
+  static const audioVoiceElevenFlorence = 'audio.voice.elevenFlorence';
+  static const audioVoiceElevenWyatt = 'audio.voice.elevenWyatt';
   static const audioVoiceXaiEve = 'audio.voice.xaiEve';
   static const audioVoiceXaiAra = 'audio.voice.xaiAra';
   static const audioVoiceXaiLeo = 'audio.voice.xaiLeo';
@@ -339,6 +360,7 @@ abstract final class LocaleKeys {
   static const aiPermissionGenerationAudio = 'ai.permission_generation_audio';
   static const aiPermissionFilesRead = 'ai.permission_files_read';
   static const aiPermissionFilesRemove = 'ai.permission_files_remove';
+  static const aiPermissionShellExecute = 'ai.permission_shell_execute';
   static const aiOperationFileUnavailable = 'ai.operation_file_unavailable';
   static const aiOperationFailedHint = 'ai.operation_failed_hint';
   static const aiOperationWaitingApproval = 'ai.operation_waiting_approval';
@@ -364,6 +386,7 @@ abstract final class LocaleKeys {
   static const aiApprovalFactAudio = 'ai.approval_fact_audio';
   static const aiApprovalFactReferences = 'ai.approval_fact_references';
   static const aiApprovalFactPrompt = 'ai.approval_fact_prompt';
+  static const aiApprovalFactCommand = 'ai.approval_fact_command';
   static const aiApprovalFactPath = 'ai.approval_fact_path';
   static const aiApprovalFactInputFileCount =
       'ai.approval_fact_input_file_count';
@@ -444,6 +467,8 @@ abstract final class LocaleKeys {
       'screenplay.production.addLocationHint';
   static const productionSpeechVoiceRequired =
       'screenplay.production.speechVoiceRequired';
+  static const productionSpeechReferenceRequired =
+      'screenplay.production.speechReferenceRequired';
   static const productionSpeechText = 'screenplay.production.speechText';
   static const productionSpeechCustomVoice =
       'screenplay.production.speechCustomVoice';
@@ -690,6 +715,8 @@ abstract final class LocaleKeys {
   static const productionVideoFile = 'screenplay.production.videoFile';
   static const productionEmpty = 'screenplay.production.empty';
   static const productionResultPending = 'screenplay.production.resultPending';
+  static const productionGenerationElapsed =
+      'screenplay.production.generationElapsed';
   static const productionMiddleFrame = 'screenplay.production.middleFrame';
   static const productionMiddleFrameReference =
       'screenplay.production.middleFrameReference';
@@ -744,6 +771,17 @@ abstract final class LocaleKeys {
   static const storyboardMode = 'screenplay.storyboard.mode';
   static const storyboardFirstLastFrame =
       'screenplay.storyboard.first_last_frame';
+  static const productionVideoEdit = 'production.video_edit';
+  static const productionVideoExtend = 'production.video_extend';
+  static const productionVideoExtendOneVideo =
+      'production.video_extend_one_video';
+  static const productionVideoEditSourceSpec =
+      'production.video_edit_source_spec';
+  static const productionVideoEditFollowSource =
+      'production.video_edit_follow_source';
+  static const productionVideoEditDuration = 'production.video_edit_duration';
+  static const productionVideoEditOneVideo = 'production.video_edit_one_video';
+  static const providerDescriptionBach = 'provider.description_bach';
   static const storyboardReference = 'screenplay.storyboard.reference';
   static const storyboardDuration = 'screenplay.storyboard.duration';
   static const storyboardDurationMs = 'screenplay.storyboard.duration_ms';
@@ -1000,8 +1038,6 @@ abstract final class LocaleKeys {
   static const agentSkillMarketEmpty = 'agent_skill.market_empty';
   static const agentSkillMarketNoResults = 'agent_skill.market_no_results';
   static const agentSkillImportHasScripts = 'agent_skill.import_has_scripts';
-  static const agentSkillImportScriptsWarning =
-      'agent_skill.import_scripts_warning';
   static const agentSkillCreateAndInstall = 'agent_skill.create_and_install';
   static const agentSkillInstall = 'agent_skill.install';
   static const agentSkillDownloaded = 'agent_skill.downloaded';
@@ -1109,27 +1145,6 @@ abstract final class LocaleKeys {
   static const agentSkillVersionLabel = 'agent_skill.version_label';
   static const agentSkillSortOrder = 'agent_skill.sort_order';
   // ── 版本历史 ────────────────────────────────────────────────────────────
-  static const agentSkillHistory = 'agent_skill.history';
-  static const agentSkillHistoryEmpty = 'agent_skill.history_empty';
-  static const agentSkillHistoryCurrent = 'agent_skill.history_current';
-  static const agentSkillHistoryFileCount = 'agent_skill.history_file_count';
-  static const agentSkillHistoryDiffTitle = 'agent_skill.history_diff_title';
-  static const agentSkillHistoryNoPromptChange =
-      'agent_skill.history_no_prompt_change';
-  static const agentSkillHistoryFiles = 'agent_skill.history_files';
-  static const agentSkillHistoryCopyPrompt = 'agent_skill.history_copy_prompt';
-  static const agentSkillHistoryCopyFile = 'agent_skill.history_copy_file';
-  static const agentSkillHistoryCopied = 'agent_skill.history_copied';
-  static const agentSkillHistorySourceBaseline =
-      'agent_skill.history_source_baseline';
-  static const agentSkillHistorySourceInstall =
-      'agent_skill.history_source_install';
-  static const agentSkillHistorySourceUserEdit =
-      'agent_skill.history_source_user_edit';
-  static const agentSkillHistorySourceAiEdit =
-      'agent_skill.history_source_ai_edit';
-  static const agentSkillHistorySourceUpgrade =
-      'agent_skill.history_source_upgrade';
   // ── 官方/市场技能转本地 ──────────────────────────────────────────────────
   static const agentSkillConvertedToLocal = 'agent_skill.converted_to_local';
   // ── Legacy Skill 迁移通知 ──────────────────────────────────────────────
@@ -1154,7 +1169,6 @@ abstract final class LocaleKeys {
   static const agentSkillImportRateLimited = 'agent_skill.import_rate_limited';
   static const agentSkillImportNetworkFailed =
       'agent_skill.import_network_failed';
-  static const agentSkillImportTooLarge = 'agent_skill.import_too_large';
   static const agentSkillImportAction = 'agent_skill.import_action';
   static const agentSkillImportHint = 'agent_skill.import_hint';
   static const agentSkillImportSubtitle = 'agent_skill.import_subtitle';
@@ -1171,6 +1185,10 @@ abstract final class LocaleKeys {
   static const agentSkillImportExists = 'agent_skill.import_exists';
   static const agentSkillImportEmpty = 'agent_skill.import_empty';
   static const agentSkillImportSuccess = 'agent_skill.import_success';
+  static const agentSkillImportSourceUnavailable =
+      'agent_skill.import_source_unavailable';
+  static const agentSkillImportPackageInvalid =
+      'agent_skill.import_package_invalid';
   static const agentSkillImportPartial = 'agent_skill.import_partial';
   static const agentSkillImportFailed = 'agent_skill.import_failed';
   static const agentSkillExport = 'agent_skill.export';
@@ -1196,12 +1214,16 @@ abstract final class LocaleKeys {
   static const agentSkillExportFailed = 'agent_skill.export_failed';
   static const agentSkillExportEmpty = 'agent_skill.export_empty';
   // ── agent_studio ────────────────────────────────────────
+  static const agentStudioBuiltin = 'agent_studio.builtin';
   static const agentStudioChat = 'agent_studio.chat';
   static const agentStudioChatDescription = 'agent_studio.chat_description';
   static const agentStudioChronicler = 'agent_studio.chronicler';
   static const agentStudioChroniclerDescription =
       'agent_studio.chronicler_description';
   static const agentStudioCouncilExperts = 'agent_studio.council_experts';
+  static const agentStudioDefaultModels = 'agent_studio.default_models';
+  static const agentStudioDefaultModelsDescription =
+      'agent_studio.default_models_description';
   static const agentStudioExplorer = 'agent_studio.explorer';
   static const agentStudioExplorerDescription =
       'agent_studio.explorer_description';
@@ -1213,14 +1235,9 @@ abstract final class LocaleKeys {
   static const agentStudioEditPrompt = 'agent_studio.edit_prompt';
   static const agentStudioImage = 'agent_studio.image';
   static const agentStudioImageDescription = 'agent_studio.image_description';
-  static const agentStudioModelLabel = 'agent_studio.model_label';
-  static const agentStudioModelSettings = 'agent_studio.model_settings';
-  static const agentStudioModelSettingsDescription =
-      'agent_studio.model_settings_description';
-  static const agentStudioMyExperts = 'agent_studio.my_experts';
-  static const agentStudioOfficialExperts = 'agent_studio.official_experts';
-  static const agentStudioOfficialExpertsHint =
-      'agent_studio.official_experts_hint';
+  static const agentStudioProductionReview = 'agent_studio.production_review';
+  static const agentStudioProductionReviewDescription =
+      'agent_studio.production_review_description';
   static const agentStudioReview = 'agent_studio.review';
   static const agentStudioReviewDescription = 'agent_studio.review_description';
   static const agentStudioSearchExperts = 'agent_studio.search_experts';
@@ -1329,7 +1346,20 @@ abstract final class LocaleKeys {
   static const aiAssistantWelcomeTitle = 'ai.assistant_welcome_title';
   static const aiAddSelectionToChat = 'ai.add_selection_to_chat';
   static const aiImageAttachmentLabel = 'ai.image_attachment_label';
-  static const aiAttachmentFailed = 'ai.attachment_failed';
+  static const aiAttachmentUnsupported = 'ai.attachment_unsupported';
+  static const aiAttachmentTooLarge = 'ai.attachment_too_large';
+  static const aiAttachmentTooMany = 'ai.attachment_too_many';
+  static const aiAttachmentTooManyImages = 'ai.attachment_too_many_images';
+  static const aiAttachmentTextLimit = 'ai.attachment_text_limit';
+  static const aiAttachmentEmpty = 'ai.attachment_empty';
+  static const aiAttachmentInvalidImage = 'ai.attachment_invalid_image';
+  static const aiAttachmentReadFailed = 'ai.attachment_read_failed';
+  static const aiAttachmentSaveFailed = 'ai.attachment_save_failed';
+  static const aiAttachmentPickerFailed = 'ai.attachment_picker_failed';
+  static const aiAttachmentPasteFailed = 'ai.attachment_paste_failed';
+  static const aiAttachmentDropFailed = 'ai.attachment_drop_failed';
+  static const aiClipboardUnavailable = 'ai.clipboard_unavailable';
+  static const aiClipboardWriteFailed = 'ai.clipboard_write_failed';
   static const aiAttachmentModelUnsupported = 'ai.attachment_model_unsupported';
   static const aiAttachmentUnavailable = 'ai.attachment_unavailable';
   static const aiAttachFile = 'ai.attach_file';
@@ -1351,7 +1381,7 @@ abstract final class LocaleKeys {
   static const aiChatFloatOpen = 'ai.chat_float_open';
   static const aiClickToConfigure = 'ai.click_to_configure';
   static const aiConfigureImageModel = 'ai.configure_image_model';
-  static const aiConfigureProvider = 'ai.configure_provider';
+  static const aiConfigureChatModel = 'ai.configure_chat_model';
   static const aiChatExpand = 'ai.chat.expand';
   static const aiChatNewConversation = 'ai.chat_new_conversation';
   static const aiChatContinue = 'ai.chat_continue';
@@ -1410,6 +1440,19 @@ abstract final class LocaleKeys {
   static const aiCodexImageNeedsChatModel = 'ai.codex_image_needs_chat_model';
   static const aiModelUnavailable = 'ai.model_unavailable';
   static const aiModelUnavailableReselect = 'ai.model_unavailable_reselect';
+  static const aiChatSessionUnavailable = 'ai.chat_session_unavailable';
+  static const aiChatSessionCreateFailed = 'ai.chat_session_create_failed';
+  static const aiChatSessionOpenFailed = 'ai.chat_session_open_failed';
+  static const aiChatWorkUnavailable = 'ai.chat_work_unavailable';
+  static const aiChatModelSwitchSaveFailed = 'ai.chat_model_switch_save_failed';
+  static const aiChatHistoryInvalid = 'ai.chat_history_invalid';
+  static const aiChatModelNotSelected = 'ai.chat_model_not_selected';
+  static const aiChatProviderMissing = 'ai.chat_provider_missing';
+  static const aiChatProviderDisabled = 'ai.chat_provider_disabled';
+  static const aiChatProviderUnsupported = 'ai.chat_provider_unsupported';
+  static const aiChatProviderUnavailable = 'ai.chat_provider_unavailable';
+  static const aiChatProviderBaseUrlMissing =
+      'ai.chat_provider_base_url_missing';
   static const aiImageNoResult = 'ai.image_no_result';
   static const aiImagePathEmpty = 'ai.image_path_empty';
   static const aiImagePromptEmpty = 'ai.image_prompt_empty';
@@ -1472,6 +1515,8 @@ abstract final class LocaleKeys {
       'ai.provider_trial_quota_exhausted';
   static const aiProviderChannelUnavailable = 'ai.provider_channel_unavailable';
   static const aiProviderQuotaExceeded = 'ai.provider_quota_exceeded';
+  static const aiProviderServerError = 'ai.provider_server_error';
+  static const aiProviderGatewayTimeout = 'ai.provider_gateway_timeout';
   static const aiNotificationSessionCompletedBody =
       'ai.notification_session_completed_body';
   static const aiNotificationSessionCompletedTitle =
@@ -1497,8 +1542,10 @@ abstract final class LocaleKeys {
   static const aiRateLimited = 'ai.rate_limited';
   static const aiReasoningSection = 'ai.reasoning_section';
   static const aiReasoningEffort = 'ai.reasoning_effort';
+  static const aiReasoningEffortUnavailable = 'ai.reasoning_effort_unavailable';
   static const aiReasoningEffortNone = 'ai.reasoning_effort_none';
   static const aiReasoningEffortOn = 'ai.reasoning_effort_on';
+  static const aiReasoningEffortMinimal = 'ai.reasoning_effort_minimal';
   static const aiReasoningEffortLow = 'ai.reasoning_effort_low';
   static const aiReasoningEffortMedium = 'ai.reasoning_effort_medium';
   static const aiReasoningEffortHigh = 'ai.reasoning_effort_high';
@@ -1506,6 +1553,8 @@ abstract final class LocaleKeys {
   static const aiReasoningEffortMax = 'ai.reasoning_effort_max';
   static const aiReasoningEffortHintNone = 'ai.reasoning_effort_hint_none';
   static const aiReasoningEffortHintOn = 'ai.reasoning_effort_hint_on';
+  static const aiReasoningEffortHintMinimal =
+      'ai.reasoning_effort_hint_minimal';
   static const aiReasoningEffortHintLow = 'ai.reasoning_effort_hint_low';
   static const aiReasoningEffortHintMedium = 'ai.reasoning_effort_hint_medium';
   static const aiReasoningEffortHintHigh = 'ai.reasoning_effort_hint_high';
@@ -1800,6 +1849,11 @@ abstract final class LocaleKeys {
   static const chapterPublishChroniclerPrompt =
       'chapter.publish_chronicler_prompt';
   static const chapterRunChronicler = 'chapter.run_chronicler';
+  static const chapterHighlightSelection = 'chapter.highlight_selection';
+  static const chapterRemoveHighlight = 'chapter.remove_highlight';
+  static const chapterChangeHighlightColor = 'chapter.change_highlight_color';
+  static const chapterUseDefaultHighlightColor =
+      'chapter.use_default_highlight_color';
   static const chapterStatDraft = 'chapter.stat_draft';
   static const chapterStatPublished = 'chapter.stat_published';
   static const chapterUnpublish = 'chapter.unpublish';
@@ -2003,6 +2057,7 @@ abstract final class LocaleKeys {
   static const commonImport = 'common.import';
   static const commonRefresh = 'common.refresh';
   static const commonExport = 'common.export';
+  static const commonPreview = 'common.preview';
   static const commonPlay = 'common.play';
   static const commonRevoke = 'common.revoke';
   static const commonGrant = 'common.grant';
@@ -2019,6 +2074,7 @@ abstract final class LocaleKeys {
   static const commonCollapse = 'common.collapse';
   static const commonCollapseSidebar = 'common.collapse_sidebar';
   static const commonComplexity = 'common.complexity';
+  static const commonComplexityMinimal = 'common.complexity_minimal';
   static const commonComplexityLow = 'common.complexity_low';
   static const commonComplexityMedium = 'common.complexity_medium';
   static const commonComplexityHigh = 'common.complexity_high';
@@ -2436,6 +2492,38 @@ abstract final class LocaleKeys {
   static const mediaVideoShortcuts = 'assets.media_video_shortcuts';
   static const mediaExportFailed = 'assets.media_export_failed';
   static const mediaDeleteConfirm = 'assets.media_delete_confirm';
+  static const assetLibraryTitle = 'assets.library_title';
+  static const assetLibrarySubtitle = 'assets.library_subtitle';
+  static const assetLibraryScopeAll = 'assets.library_scope_all';
+  static const assetLibraryScopeCurrent = 'assets.library_scope_current';
+  static const assetLibraryScopeShared = 'assets.library_scope_shared';
+  static const assetLibraryScopeCurrentAndShared =
+      'assets.library_scope_current_and_shared';
+  static const assetLibraryFilterAll = 'assets.library_filter_all';
+  static const assetLibraryFilterInLibrary = 'assets.library_filter_in_library';
+  static const assetLibraryFilterFavorites = 'assets.library_filter_favorites';
+  static const assetLibrarySearchHint = 'assets.library_search_hint';
+  static const assetLibraryTotalCount = 'assets.library_total_count';
+  static const assetLibraryLoadMore = 'assets.library_load_more';
+  static const assetLibraryFavoriteAdd = 'assets.library_favorite_add';
+  static const assetLibraryFavoriteRemove = 'assets.library_favorite_remove';
+  static const assetLibraryShareGlobal = 'assets.library_share_global';
+  static const assetLibraryShareGlobalDone = 'assets.library_share_global_done';
+  static const assetLibraryOpenWork = 'assets.library_open_work';
+  static const assetLibraryAddToCanvas = 'assets.library_add_to_canvas';
+  static const assetLibraryExportSuccess = 'assets.library_export_success';
+  static const assetLibraryImportSuccess = 'assets.library_import_success';
+  static const assetLibraryFieldSource = 'assets.library_field_source';
+  static const assetLibraryFieldType = 'assets.library_field_type';
+  static const assetLibraryFieldDimensions = 'assets.library_field_dimensions';
+  static const assetLibraryFieldDuration = 'assets.library_field_duration';
+  static const assetLibraryFieldSize = 'assets.library_field_size';
+  static const assetLibraryFieldModel = 'assets.library_field_model';
+  static const assetLibraryFieldPrompt = 'assets.library_field_prompt';
+  static const assetLibraryFieldCreated = 'assets.library_field_created';
+  static const assetLibraryEmpty = 'assets.library_empty';
+  static const assetLibraryEmptyHint = 'assets.library_empty_hint';
+  static const assetLibraryWorkDeleted = 'assets.library_work_deleted';
   // Detail page
   // ── diff ────────────────────────────────────────
   static const diffReviewAppliedCount = 'diff.review_applied_count';
@@ -3018,6 +3106,7 @@ abstract final class LocaleKeys {
   static const homeSectionWorks = 'home.section_works';
   static const homeUsage = 'home.usage';
   static const homeNavWorks = 'home.nav_works';
+  static const homeNavAssets = 'home.nav_assets';
   static const homeResumeEyebrow = 'home.resume_eyebrow';
   static const homeResumeRecent = 'home.resume_recent';
   static const homeResumeLastWritten = 'home.resume_last_written';
@@ -3189,6 +3278,7 @@ abstract final class LocaleKeys {
   static const libraryImportingTxt = 'library.importing_txt';
   static const libraryImportTagsHint = 'library.import_tags_hint';
   static const libraryImportTxt = 'library.import_txt';
+  static const libraryDistill = 'library.distill';
   static const libraryImportTxtEmpty = 'library.import_txt_empty';
   static const libraryImportTxtFailed = 'library.import_txt_failed';
   static const libraryImportTxtSuccess = 'library.import_txt_success';
@@ -3645,9 +3735,6 @@ abstract final class LocaleKeys {
       'onboarding.model_defaults_description';
   static const onboardingGuideReplayTooltip = 'onboarding.guide.replay_tooltip';
   static const onboardingGuideDone = 'onboarding.guide.done';
-  static const onboardingGuideGoProviders = 'onboarding.guide.go_providers';
-  static const onboardingGuideGoModelSettings =
-      'onboarding.guide.go_model_settings';
   static const onboardingGuideProvidersListTitle =
       'onboarding.guide.providers.list_title';
   static const onboardingGuideProvidersListBody =
@@ -3668,6 +3755,10 @@ abstract final class LocaleKeys {
       'onboarding.guide.providers.enable_title';
   static const onboardingGuideProvidersEnableBody =
       'onboarding.guide.providers.enable_body';
+  static const onboardingGuideProvidersDefaultModelsTitle =
+      'onboarding.guide.providers.default_models_title';
+  static const onboardingGuideProvidersDefaultModelsBody =
+      'onboarding.guide.providers.default_models_body';
   static const onboardingGuideProvidersMobileDetailTitle =
       'onboarding.guide.providers.mobile_detail_title';
   static const onboardingGuideProvidersMobileDetailBody =
@@ -3676,18 +3767,6 @@ abstract final class LocaleKeys {
       'onboarding.guide.providers.mobile_models_title';
   static const onboardingGuideProvidersMobileModelsBody =
       'onboarding.guide.providers.mobile_models_body';
-  static const onboardingGuideModelSettingsChatTitle =
-      'onboarding.guide.model_settings.chat_title';
-  static const onboardingGuideModelSettingsChatBody =
-      'onboarding.guide.model_settings.chat_body';
-  static const onboardingGuideModelSettingsImageTitle =
-      'onboarding.guide.model_settings.image_title';
-  static const onboardingGuideModelSettingsImageBody =
-      'onboarding.guide.model_settings.image_body';
-  static const onboardingGuideModelSettingsAgentsTitle =
-      'onboarding.guide.model_settings.agents_title';
-  static const onboardingGuideModelSettingsAgentsBody =
-      'onboarding.guide.model_settings.agents_body';
   static const onboardingGuideHomeNovelTitle =
       'onboarding.guide.home.novel_title';
   static const onboardingGuideHomeNovelBody =
@@ -3704,6 +3783,14 @@ abstract final class LocaleKeys {
       'onboarding.guide.home.models_title';
   static const onboardingGuideHomeModelsBody =
       'onboarding.guide.home.models_body';
+  static const onboardingGuideHomeSkillsTitle =
+      'onboarding.guide.home.skills_title';
+  static const onboardingGuideHomeSkillsBody =
+      'onboarding.guide.home.skills_body';
+  static const onboardingGuideHomeSubagentsTitle =
+      'onboarding.guide.home.subagents_title';
+  static const onboardingGuideHomeSubagentsBody =
+      'onboarding.guide.home.subagents_body';
   static const onboardingGuideHomeMobileScreenplayBody =
       'onboarding.guide.home.mobile_screenplay_body';
   static const onboardingGuideHomeMobileAssistantTitle =
@@ -3714,6 +3801,36 @@ abstract final class LocaleKeys {
       'onboarding.guide.home.mobile_settings_title';
   static const onboardingGuideHomeMobileSettingsBody =
       'onboarding.guide.home.mobile_settings_body';
+  static const onboardingGuideSkillsListTitle =
+      'onboarding.guide.skills.list_title';
+  static const onboardingGuideSkillsListBody =
+      'onboarding.guide.skills.list_body';
+  static const onboardingGuideSkillsMarketTitle =
+      'onboarding.guide.skills.market_title';
+  static const onboardingGuideSkillsMarketBody =
+      'onboarding.guide.skills.market_body';
+  static const onboardingGuideSubagentsBuiltinTitle =
+      'onboarding.guide.subagents.builtin_title';
+  static const onboardingGuideSubagentsBuiltinBody =
+      'onboarding.guide.subagents.builtin_body';
+  static const onboardingGuideSubagentsCustomizeTitle =
+      'onboarding.guide.subagents.customize_title';
+  static const onboardingGuideSubagentsCustomizeBody =
+      'onboarding.guide.subagents.customize_body';
+  static const onboardingGuideSubagentsMobileCustomizeBody =
+      'onboarding.guide.subagents.mobile_customize_body';
+  static const onboardingGuideHomeGalleryTitle =
+      'onboarding.guide.home.gallery_title';
+  static const onboardingGuideHomeGalleryBody =
+      'onboarding.guide.home.gallery_body';
+  static const onboardingGuideHomePluginsTitle =
+      'onboarding.guide.home.plugins_title';
+  static const onboardingGuideHomePluginsBody =
+      'onboarding.guide.home.plugins_body';
+  static const onboardingGuideHomeUsageTitle =
+      'onboarding.guide.home.usage_title';
+  static const onboardingGuideHomeUsageBody =
+      'onboarding.guide.home.usage_body';
   // ── plugin ────────────────────────────────────────
   static const pluginDescription = 'plugin.description';
   static const pluginEmpty = 'plugin.empty';
@@ -3904,6 +4021,17 @@ abstract final class LocaleKeys {
   static const providerApikeyPricingLink = 'provider.apikey_pricing_link';
   static const providerApikeyNote = 'provider.apikey_note';
   static const providerDescriptionApikey = 'provider.description_apikey';
+  static const providerNoonooCategory = 'provider.noonoo_category';
+  static const providerNoonooTitle = 'provider.noonoo_title';
+  static const providerNoonooSummary = 'provider.noonoo_summary';
+  static const providerNoonooListTagline = 'provider.noonoo_list_tagline';
+  static const providerNoonooModels = 'provider.noonoo_models';
+  static const providerNoonooSetupTitle = 'provider.noonoo_setup_title';
+  static const providerNoonooSetup = 'provider.noonoo_setup';
+  static const providerNoonooLink = 'provider.noonoo_link';
+  static const providerNoonooPricingLink = 'provider.noonoo_pricing_link';
+  static const providerNoonooNote = 'provider.noonoo_note';
+  static const providerDescriptionNoonoo = 'provider.description_noonoo';
   static const providerApi88DeepseekDiscount =
       'provider.api88_deepseek_discount';
   static const providerApi88DeepseekDetail = 'provider.api88_deepseek_detail';
@@ -3943,7 +4071,7 @@ abstract final class LocaleKeys {
   static const providerMetasoSeconds = 'provider.metaso_seconds';
   static const providerMetasoPriceUnit = 'provider.metaso_price_unit';
   static const providerMetasoHd = 'provider.metaso_hd';
-  static const providerMetasoNative2k = 'provider.metaso_native_2k';
+  static const providerMetasoFullHd = 'provider.metaso_full_hd';
   static const providerMetasoResolutionTitle =
       'provider.metaso_resolution_title';
   static const providerMetasoResolutionDescription =
@@ -3957,9 +4085,33 @@ abstract final class LocaleKeys {
   static const providerMetasoNoGpu = 'provider.metaso_no_gpu';
   static const providerMetasoPricingNote = 'provider.metaso_pricing_note';
   static const providerMetasoListTagline = 'provider.metaso_list_tagline';
+  static const providerCompshareCategory = 'provider.compshare_category';
+  static const providerCompshareTagline = 'provider.compshare_tagline';
+  static const providerCompshareSummary = 'provider.compshare_summary';
+  static const providerCompshareMaxDuration = 'provider.compshare_max_duration';
+  static const providerCompshareSeconds = 'provider.compshare_seconds';
+  static const providerCompsharePriceUnit = 'provider.compshare_price_unit';
+  static const providerCompshareHd = 'provider.compshare_hd';
+  static const providerCompshareUpscaleLabel =
+      'provider.compshare_upscale_label';
+  static const providerCompshareUpscaleUnit = 'provider.compshare_upscale_unit';
+  static const providerCompshareVideoTitle = 'provider.compshare_video_title';
+  static const providerCompshareVideoDescription =
+      'provider.compshare_video_description';
+  static const providerCompshareMediaTitle = 'provider.compshare_media_title';
+  static const providerCompshareApi = 'provider.compshare_api';
+  static const providerCompshareConcurrency = 'provider.compshare_concurrency';
+  static const providerCompshareInvoicing = 'provider.compshare_invoicing';
+  static const providerCompsharePromo = 'provider.compshare_promo';
+  static const providerCompshareLink = 'provider.compshare_link';
+  static const providerCompsharePricingNote = 'provider.compshare_pricing_note';
+  static const providerCompshareListTagline = 'provider.compshare_list_tagline';
   static const providerDescriptionMetaso = 'provider.description_metaso';
+  static const providerDescriptionCompshare = 'provider.description_compshare';
+  static const providerBachListTagline = 'provider.bach_list_tagline';
   static const providerSearchHint = 'provider.search_hint';
   static const providerTypeVolcengine = 'provider.type_volcengine';
+  static const providerTypeMimo = 'provider.type_mimo';
   static const providerTypeDoubaoAudio = 'provider.type_doubao_audio';
   static const providerModelIdHint = 'provider.model_id_hint';
   static const providerVideoModelsLabel = 'provider.video_models_label';
@@ -4010,9 +4162,11 @@ abstract final class LocaleKeys {
       'provider.description_doubao_audio';
   static const providerDescriptionMinimax = 'provider.description_minimax';
   static const providerDescriptionMoss = 'provider.description_moss';
+  static const providerDescriptionMimo = 'provider.description_mimo';
   static const providerDescriptionAgnes = 'provider.description_agnes';
   static const providerDescriptionAtlascloud =
       'provider.description_atlascloud';
+  static const providerDescriptionSandAi = 'provider.description_sand_ai';
   static const providerUnsupportedBadge = 'provider.unsupported_badge';
   static const providerTypeUnsupported = 'provider.type_unsupported';
   static const providerChatModelsLabel = 'provider.chat_models_label';
@@ -4064,7 +4218,6 @@ abstract final class LocaleKeys {
   static const providerNewTitle = 'provider.new_title';
   static const providerTypeOpenaiCompatible = 'provider.type_openai_compatible';
   static const providerTranscription = 'provider.transcription';
-  static const providerDefaultTranscription = 'provider.default_transcription';
   static const providerAudioModelsLabel = 'provider.audio_models_label';
   static const providerAssetSection = 'provider.asset_section';
   static const providerAssetProjectLabel = 'provider.asset_project_label';
@@ -4074,6 +4227,10 @@ abstract final class LocaleKeys {
   static const providerDescriptionPurefox = 'provider.description_purefox';
   static const providerDescriptionPurefoxMedia =
       'provider.description_purefox_media';
+  static const providerPurefoxPromoListTagline =
+      'provider.purefox_promo_list_tagline';
+  static const providerPurefoxMediaPromoListTagline =
+      'provider.purefox_media_promo_list_tagline';
 
   // ── relation ────────────────────────────────────────
   static const relationCharacterAlterEgo = 'relation.character.alter_ego';
@@ -4254,6 +4411,36 @@ abstract final class LocaleKeys {
   static const settingsMcpExposure = 'settings.mcp_exposure';
   static const settingsMcpDeferred = 'settings.mcp_deferred';
   static const settingsMcpDirect = 'settings.mcp_direct';
+  static const settingsMcpServerTitle = 'settings.mcp_server_title';
+  static const settingsMcpServerDescription = 'settings.mcp_server_description';
+  static const settingsMcpServerEnabled = 'settings.mcp_server_enabled';
+  static const settingsMcpServerLan = 'settings.mcp_server_lan';
+  static const settingsMcpServerLanDescription =
+      'settings.mcp_server_lan_description';
+  static const settingsMcpServerLanUnavailable =
+      'settings.mcp_server_lan_unavailable';
+  static const settingsMcpServerLocalTarget =
+      'settings.mcp_server_local_target';
+  static const settingsMcpServerLanTarget = 'settings.mcp_server_lan_target';
+  static const settingsMcpServerPort = 'settings.mcp_server_port';
+  static const settingsMcpServerPortRange = 'settings.mcp_server_port_range';
+  static const settingsMcpServerStopped = 'settings.mcp_server_stopped';
+  static const settingsMcpServerStarting = 'settings.mcp_server_starting';
+  static const settingsMcpServerRunning = 'settings.mcp_server_running';
+  static const settingsMcpServerStartFailed =
+      'settings.mcp_server_start_failed';
+  static const settingsMcpServerConnections = 'settings.mcp_server_connections';
+  static const settingsMcpServerCopyUrl = 'settings.mcp_server_copy_url';
+  static const settingsMcpServerClientConfiguration =
+      'settings.mcp_server_client_configuration';
+  static const settingsMcpServerCopyConfiguration =
+      'settings.mcp_server_copy_configuration';
+  static const settingsMcpServerCodexGuide = 'settings.mcp_server_codex_guide';
+  static const settingsMcpServerClaudeCodeGuide =
+      'settings.mcp_server_claude_code_guide';
+  static const settingsMcpServerCursorGuide =
+      'settings.mcp_server_cursor_guide';
+  static const settingsMcpServerJsonGuide = 'settings.mcp_server_json_guide';
   static const settingsMcpEnabled = 'settings.mcp_enabled';
   static const settingsMcpConnectTimeout = 'settings.mcp_connect_timeout';
   static const settingsMcpCallTimeout = 'settings.mcp_call_timeout';
@@ -4303,6 +4490,8 @@ abstract final class LocaleKeys {
   static const settingsAiApiKey = 'settings.ai_api_key';
   static const settingsBuiltinProviderMetaso =
       'settings.builtin_provider_metaso';
+  static const settingsBuiltinProviderCompshare =
+      'settings.builtin_provider_compshare';
   static const settingsBuiltinProviderPurefox =
       'settings.builtin_provider_purefox';
   static const settingsBuiltinProviderPurefoxMedia =
@@ -4708,7 +4897,6 @@ abstract final class LocaleKeys {
   static const settingsChangeRecordRetentionDays =
       'settings.change_record_retention_days';
   static const settingsChineseSimplified = 'settings.chinese_simplified';
-  static const settingsCustomBadge = 'settings.custom_badge';
   static const settingsDeleteProviderConfirm =
       'settings.delete_provider_confirm';
   static const settingsRemote = 'settings.remote';
@@ -4739,6 +4927,13 @@ abstract final class LocaleKeys {
   static const settingsEditorLineNumbers = 'settings.editor_line_numbers';
   static const settingsEditorLineNumbersDescription =
       'settings.editor_line_numbers_description';
+  static const settingsEditorDialogueHighlight =
+      'settings.editor_dialogue_highlight';
+  static const settingsEditorDialogueHighlightDescription =
+      'settings.editor_dialogue_highlight_description';
+  static const settingsEditorHighlightColor = 'settings.editor_highlight_color';
+  static const settingsEditorHighlightColorDescription =
+      'settings.editor_highlight_color_description';
   static const settingsEditorLine = 'settings.editor_line';
   static const settingsEditorLineDescription =
       'settings.editor_line_description';
@@ -5107,6 +5302,22 @@ abstract final class LocaleKeys {
   static const settingsUpdateView = 'settings.update_view';
   static const settingsUpdateEntry = 'settings.update_entry';
   static const settingsAboutUpdateAvailable = 'settings.about_update_available';
+  static const settingsAboutUpdateNewBadge = 'settings.about_update_new_badge';
+  static const settingsAboutUpdateChangesCount =
+      'settings.about_update_changes_count';
+  static const settingsAboutUpdateChangelogAdded =
+      'settings.about_update_changelog_added';
+  static const settingsAboutUpdateChangelogImproved =
+      'settings.about_update_changelog_improved';
+  static const settingsAboutUpdateChangelogFixed =
+      'settings.about_update_changelog_fixed';
+  static const settingsAboutUpdateChangelogExpand =
+      'settings.about_update_changelog_expand';
+  static const settingsAboutUpdateChangelogCollapse =
+      'settings.about_update_changelog_collapse';
+  static const settingsAboutUpdateChangelogViewCount =
+      'settings.about_update_changelog_view_count';
+  static const settingsAboutUpdateReady = 'settings.about_update_ready';
   static const settingsAboutDownloadUpdate = 'settings.about_download_update';
   static const settingsAboutDownloadingProgress =
       'settings.about_downloading_progress';
@@ -5141,7 +5352,24 @@ abstract final class LocaleKeys {
   static const settingsAboutFeedback = 'settings.about_feedback';
   static const settingsAboutFeedbackDescription =
       'settings.about_feedback_description';
-  static const settingsAboutJoinQqGroup = 'settings.about_join_qq_group';
+  static const settingsCommunityJoin = 'settings.community_join';
+  static const settingsCommunityQq = 'settings.community_qq';
+  static const settingsCommunityWechat = 'settings.community_wechat';
+  static const settingsCommunityLocalQq = 'settings.community_local_qq';
+  static const settingsCommunityLoading = 'settings.community_loading';
+  static const settingsCommunityLocal = 'settings.community_local';
+  static const settingsCommunityEmpty = 'settings.community_empty';
+  static const settingsCommunityViewQr = 'settings.community_view_qr';
+  static const settingsCommunityOpenQq = 'settings.community_open_qq';
+  static const settingsCommunityQqQrScan = 'settings.community_qq_qr_scan';
+  static const settingsCommunityQqQrAndroid =
+      'settings.community_qq_qr_android';
+  static const settingsCommunityQrScan = 'settings.community_qr_scan';
+  static const settingsCommunityQrAndroid = 'settings.community_qr_android';
+  static const settingsCommunityQrExpired = 'settings.community_qr_expired';
+  static const settingsCommunityQrFailed = 'settings.community_qr_failed';
+  static const settingsCommunityShareQr = 'settings.community_share_qr';
+  static const settingsCommunityShareFailed = 'settings.community_share_failed';
   static const settingsAboutGithubRepository =
       'settings.about_github_repository';
   static const settingsAboutQqOpenFailed = 'settings.about_qq_open_failed';

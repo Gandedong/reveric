@@ -12,6 +12,7 @@ import 'package:reveric/shared/services/update.dart';
 
 const _packageNames = {
   'macos-arm64': 'reveric-2.0.0-macos-arm64.zip',
+  'macos-x86_64': 'reveric-2.0.0-macos-x86_64.zip',
   'windows': 'reveric-2.0.0-windows-setup.exe',
   'linux': 'reveric-2.0.0-linux.zip',
   'android': 'reveric-android-arm64-v8a-v2.0.0.apk',
@@ -64,11 +65,12 @@ Future<UpdateCheckResult> _check({
 void main() {
   for (final (platform, abi, key) in [
     ('macos', Abi.macosArm64, 'macos-arm64'),
+    ('macos', Abi.macosX64, 'macos-x86_64'),
     ('windows', Abi.windowsX64, 'windows'),
     ('linux', Abi.linuxX64, 'linux'),
     ('android', Abi.androidArm64, 'android'),
   ]) {
-    test('$platform selects the package listed in the R2 manifest', () async {
+    test('$key selects the package listed in the R2 manifest', () async {
       final result = await _check(platform: platform, abi: abi);
       final info = (result as UpdateAvailable).info;
       final fileName = _packageNames[key];
@@ -89,8 +91,13 @@ void main() {
     },
   );
 
-  test('Intel Mac cannot install an ARM-only release', () async {
-    expect(await _check(abi: Abi.macosX64), isA<UpdateCheckFailed>());
+  test('Intel Mac cannot install a manifest without an Intel package', () async {
+    final manifest = _manifest();
+    (manifest['platforms'] as Map).remove('macos-x86_64');
+    expect(
+      await _check(abi: Abi.macosX64, manifest: manifest),
+      isA<UpdateCheckFailed>(),
+    );
   });
 
   test('ARM Mac rejects a mislabeled update package', () async {
@@ -105,4 +112,29 @@ void main() {
       isA<UpdateCheckFailed>(),
     );
   });
+
+  test(
+    'parses structured bilingual changelog when present in manifest',
+    () async {
+      final manifest = {
+        ..._manifest(),
+        'changelog': {
+          'summary': {'zh': '精选摘要', 'en': 'Curated summary'},
+          'added': [
+            {'zh': '支持离线导出', 'en': 'Support offline export'},
+          ],
+          'fixed': [
+            {'zh': '修复闪退', 'en': 'Fixed crash'},
+          ],
+        },
+      };
+      final result = await _check(manifest: manifest);
+      final info = (result as UpdateAvailable).info;
+      expect(info.changelog, isNotNull);
+      expect(info.changelog!.totalCount, 2);
+      expect(info.changelog!.summary!.zh, '精选摘要');
+      expect(info.changelog!.added.single.en, 'Support offline export');
+      expect(info.changelog!.fixed.single.zh, '修复闪退');
+    },
+  );
 }

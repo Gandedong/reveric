@@ -32,7 +32,7 @@ import '../../../mobile/widgets/sheet.dart';
 import '../../services/plugins/runtime.dart';
 
 import 'package:drift/drift.dart' show Value;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -40,6 +40,8 @@ import 'package:http/http.dart' as http;
 
 import '../../components/dialog_feedback.dart';
 import '../../components/reveric_search_field.dart';
+import '../../components/reveric_segmented_control.dart';
+import '../../components/reveric_select.dart';
 import '../../components/reveric_switch.dart';
 import '../../components/reveric_text_field.dart';
 import '../../localization/ai_provider_localization.dart';
@@ -50,9 +52,11 @@ import 'provider_overview.dart';
 import 'provider_logo.dart';
 import '../../models/ai_provider.dart';
 import '../../services/ai/new_api.dart';
+import '../../services/ai/media_catalog_cache.dart';
 import '../../services/ai/purefox_media.dart';
 import '../../models/network_proxy.dart';
 import '../../models/image/channels.dart';
+import '../../models/openrouter_media.dart';
 import '../../models/audio/channels.dart';
 import '../../models/video/channels.dart';
 import '../../agent/client/codex_client.dart';
@@ -77,7 +81,7 @@ import '../../components/reveric_button.dart';
 final _log = AppLogger.forModule('ProviderModels');
 
 typedef _SaveProviderChange =
-    Future<void> Function(AiProvider Function(AiProvider));
+    Future<bool> Function(AiProvider Function(AiProvider));
 
 /// 供应商配置面板引导锚点：凭证区（Base URL / API Key）、多模态模型区与启用开关。
 class ProviderConfigGuideKeys {
@@ -121,9 +125,6 @@ class ProviderConfigPanel extends ConsumerWidget {
       key: ValueKey(config.id),
       config: config,
       onChanged: settingsNotifier.setAiProviderConfig,
-      defaultAsrModelId: aiSettings.defaultAsrModelId,
-      onDefaultAsrChanged: (id) =>
-          settingsNotifier.setDefaultAiModelForKind(AiModelKind.asr, id),
       badge: StatusBadge(isValid: config.isValid),
       guideKeys: guideKeys,
       headerActions: [
@@ -206,8 +207,6 @@ class ProviderConfigForm extends HookWidget {
     required this.headerActions,
     this.isDraft = false,
     this.pluginDraftController,
-    this.defaultAsrModelId,
-    this.onDefaultAsrChanged,
     this.guideKeys,
   });
 
@@ -216,8 +215,6 @@ class ProviderConfigForm extends HookWidget {
   final Widget badge;
   final List<Widget> headerActions;
   final bool isDraft;
-  final String? defaultAsrModelId;
-  final ValueChanged<String?>? onDefaultAsrChanged;
   final PluginConfigDraftController? pluginDraftController;
   final ProviderConfigGuideKeys? guideKeys;
 
@@ -235,27 +232,32 @@ class ProviderConfigForm extends HookWidget {
       return null;
     }, [config]);
 
-    Future<void> saveChange(AiProvider Function(AiProvider) change) =>
-        pendingSave.value = pendingSave.value.then((_) async {
-          final previous = latestConfig.value;
-          try {
-            final next = change(previous);
-            await onChanged(next);
-            if (identical(latestConfig.value, previous)) {
-              latestConfig.value = next;
-            }
-          } catch (error) {
-            _log.warning(
-              'Provider configuration save failed id=${previous.id} '
-              'type=${error.runtimeType}',
-            );
-            if (context.mounted) {
-              ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                SnackBar(content: Text(context.t(LocaleKeys.commonSaveFailed))),
-              );
-            }
+    Future<bool> saveChange(AiProvider Function(AiProvider) change) {
+      final result = pendingSave.value.then((_) async {
+        final previous = latestConfig.value;
+        try {
+          final next = change(previous);
+          await onChanged(next);
+          if (identical(latestConfig.value, previous)) {
+            latestConfig.value = next;
           }
-        });
+          return true;
+        } catch (error) {
+          _log.warning(
+            'Provider configuration save failed id=${previous.id} '
+            'type=${error.runtimeType}',
+          );
+          if (context.mounted) {
+            ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+              SnackBar(content: Text(context.t(LocaleKeys.commonSaveFailed))),
+            );
+          }
+          return false;
+        }
+      });
+      pendingSave.value = result.then<void>((_) {});
+      return result;
+    }
 
     final apiKeyController = _useProviderText(
       config.apiKey,
@@ -378,6 +380,9 @@ class ProviderConfigForm extends HookWidget {
     String? builtinBaseUrl,
     _SaveProviderChange saveChange,
   ) {
+    final alternateBaseUrls = config.hasFixedBaseUrl
+        ? aiProviderAlternateBaseUrls(config.typeEnum)
+        : const <String>[];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -409,7 +414,24 @@ class ProviderConfigForm extends HookWidget {
             key: guideKeys?.credentials,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (config.hasFixedBaseUrl)
+              if (alternateBaseUrls.isNotEmpty) ...[
+                Text(
+                  context.t(LocaleKeys.settingsAiBaseUrl),
+                  style: typo.uiSmallSemibold.copyWith(
+                    color: colors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: RevericSpacing.xs),
+                _ProviderBaseUrlSelector(
+                  savedUrl: config.effectiveBaseUrl,
+                  urls: [
+                    aiProviderFixedBaseUrl(config.typeEnum),
+                    ...alternateBaseUrls,
+                  ],
+                  onSelect: (url) =>
+                      saveChange((current) => current.copyWith(baseUrl: url)),
+                ),
+              ] else if (config.hasFixedBaseUrl)
                 _buildReadOnlyField(
                   context: context,
                   label: context.t(LocaleKeys.settingsAiBaseUrl),
@@ -543,8 +565,6 @@ class ProviderConfigForm extends HookWidget {
                 ProviderTranscriptionSettings(
                   key: ValueKey(config.id),
                   provider: config,
-                  defaultModelId: defaultAsrModelId,
-                  onDefaultChanged: config.isValid ? onDefaultAsrChanged : null,
                   onModelsChanged: (models) => saveChange(
                     (current) => current.copyWith(asrModels: models),
                   ),
@@ -764,6 +784,79 @@ class ProviderConfigForm extends HookWidget {
   }
 }
 
+/// 切换域名时立即更新选中态，保存失败时恢复到已保存的域名。
+class _ProviderBaseUrlSelector extends HookWidget {
+  const _ProviderBaseUrlSelector({
+    required this.savedUrl,
+    required this.urls,
+    required this.onSelect,
+  });
+
+  final String savedUrl;
+  final List<String> urls;
+  final Future<bool> Function(String url) onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final optimisticUrl = useState<String?>(null);
+    final savedRef = useRef(savedUrl)..value = savedUrl;
+    final pending = useRef(0);
+
+    useEffect(() {
+      if (pending.value == 0 && optimisticUrl.value != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (pending.value == 0 && context.mounted) {
+            optimisticUrl.value = null;
+          }
+        });
+      }
+      return null;
+    }, [savedUrl]);
+
+    final selected = optimisticUrl.value ?? savedUrl;
+
+    void changeUrl(String url) {
+      if (url == selected) {
+        return;
+      }
+      optimisticUrl.value = url;
+      pending.value++;
+      unawaited(() async {
+        var saved = false;
+        try {
+          saved = await onSelect(url);
+        } finally {
+          pending.value--;
+          if (pending.value == 0 &&
+              context.mounted &&
+              (!saved || optimisticUrl.value == savedRef.value)) {
+            optimisticUrl.value = null;
+          }
+        }
+      }());
+    }
+
+    if (urls.length > 2) {
+      return RevericSelect<String>(
+        value: selected,
+        items: [
+          for (final url in urls)
+            RevericSelectItem(value: url, label: Uri.parse(url).host),
+        ],
+        onChanged: changeUrl,
+      );
+    }
+    return RevericSegmentedControl<String>(
+      selected: selected,
+      segments: [
+        for (final url in urls)
+          RevericSegment(value: url, label: Uri.parse(url).host),
+      ],
+      onChanged: changeUrl,
+    );
+  }
+}
+
 class _EnableTemperatureSwitch extends StatelessWidget {
   const _EnableTemperatureSwitch({
     required this.config,
@@ -895,6 +988,7 @@ class _ModelsFetchHttpException implements Exception {
 Future<List<String>> fetchProviderModels(
   AiProvider config, {
   AiModelKind kind = AiModelKind.chat,
+  MediaCatalogCache? cache,
 }) async {
   if (kind == AiModelKind.asr && config.typeEnum != AiProviderType.openrouter) {
     return asrModelsForProvider(config.type);
@@ -903,8 +997,7 @@ Future<List<String>> fetchProviderModels(
     return NewApiClient(config).modelIds(kind);
   }
   if (config.typeEnum == AiProviderType.purefox_media) {
-    final catalog = await fetchPurefoxMediaModels(config);
-    catalog.register();
+    final catalog = await fetchPurefoxMediaModels(config, cache: cache);
     return catalog.idsOfKind(switch (kind) {
       AiModelKind.image => 'image',
       AiModelKind.video => 'video',
@@ -916,7 +1009,8 @@ Future<List<String>> fetchProviderModels(
       config.typeEnum != AiProviderType.openrouter) {
     return audioModelsForProvider(config.type);
   }
-  if (kind == AiModelKind.video) {
+  if (kind == AiModelKind.video &&
+      config.typeEnum != AiProviderType.openrouter) {
     return videoModelsForProvider(config.type);
   }
   if (config.isCodex && kind == AiModelKind.image) {
@@ -924,6 +1018,9 @@ Future<List<String>> fetchProviderModels(
   }
   if (config.typeEnum == AiProviderType.minimax && kind == AiModelKind.chat) {
     return minimaxPresetChatModels;
+  }
+  if (config.typeEnum == AiProviderType.agnes && kind == AiModelKind.chat) {
+    return {...agnesPresetChatModels, ...config.availableModels}.toList();
   }
   // 有预设清单的渠道直接使用清单。OpenRouter 与 AtlasCloud 图片走各自的
   // 模型列表，未登记型号仍返回，沿用制作侧已有的通用规格。
@@ -970,12 +1067,14 @@ Future<List<String>> fetchProviderModels(
         headers = <String, String>{'Content-Type': 'application/json'};
       case AiProviderType.openrouter:
         url = baseUri.replace(
-          path: kind == AiModelKind.image
-              ? '$basePath/images/models'
-              : '$basePath/models',
+          path: switch (kind) {
+            AiModelKind.image => '$basePath/images/models',
+            AiModelKind.audio => '$basePath/audio/speech/models',
+            AiModelKind.video => '$basePath/videos/models',
+            _ => '$basePath/models',
+          },
           queryParameters: switch (kind) {
             AiModelKind.chat => {'output_modalities': 'text'},
-            AiModelKind.audio => {'output_modalities': 'speech'},
             AiModelKind.asr => {'output_modalities': 'transcription'},
             _ => null,
           },
@@ -1032,29 +1131,44 @@ Future<List<String>> fetchProviderModels(
             .toList(),
       AiProviderType.atlascloud when kind == AiModelKind.image =>
         _atlasCloudImageModelIds(body),
+      AiProviderType.openrouter
+          when kind == AiModelKind.image ||
+              kind == AiModelKind.audio ||
+              kind == AiModelKind.video =>
+        await cacheOpenRouterMediaModels(
+          config,
+          kind,
+          body['data'] as List,
+          cache,
+        ),
       _ =>
         (body['data'] as List<dynamic>)
-            .where(
-              (m) =>
-                  config.typeEnum != AiProviderType.openrouter ||
-                  kind != AiModelKind.audio ||
-                  ((m
-                                  as Map<
-                                    String,
-                                    dynamic
-                                  >)['architecture']?['output_modalities']
-                              as List? ??
-                          [])
-                      .contains('speech'),
-            )
             .map((m) => (m as Map<String, dynamic>)['id'] as String)
             .toList(),
     };
 
-    if (config.typeEnum == AiProviderType.openrouter &&
-        kind == AiModelKind.audio) {
+    if (config.typeEnum == AiProviderType.openrouter) {
+      final supported = models.where(
+        (id) => switch (kind) {
+          AiModelKind.audio =>
+            lookupAudioChannelModel(config.type, id, providerId: config.id) !=
+                null,
+          AiModelKind.video =>
+            lookupVideoChannelModel(config.type, id, providerId: config.id) !=
+                null,
+          _ => true,
+        },
+      );
+      if (kind == AiModelKind.audio ||
+          kind == AiModelKind.video ||
+          kind == AiModelKind.image) {
+        return {...supported, ...config.modelsForKind(kind)}.toList()..sort();
+      }
+    }
+    if (config.typeEnum == AiProviderType.mimo && kind == AiModelKind.chat) {
+      final speechModels = audioModelsForProvider(config.type).toSet();
       models.removeWhere(
-        (id) => lookupAudioChannelModel(config.type, id) == null,
+        (id) => id == 'mimo-v2.5-asr' || speechModels.contains(id),
       );
     }
     models.sort();
@@ -1064,7 +1178,7 @@ Future<List<String>> fetchProviderModels(
   }
 }
 
-class ProviderModelsDialogContent extends StatefulWidget {
+class ProviderModelsDialogContent extends ConsumerStatefulWidget {
   final AiProvider config;
   final AiModelKind kind;
   final Set<String> existingModels;
@@ -1081,7 +1195,7 @@ class ProviderModelsDialogContent extends StatefulWidget {
   });
 
   @override
-  State<ProviderModelsDialogContent> createState() =>
+  ConsumerState<ProviderModelsDialogContent> createState() =>
       _ProviderModelsDialogContentState();
 }
 
@@ -1089,7 +1203,7 @@ const _fetchModelsDialogWidth = 480.0;
 const _fetchModelsDialogContentHeight = 500.0;
 
 class _ProviderModelsDialogContentState
-    extends State<ProviderModelsDialogContent> {
+    extends ConsumerState<ProviderModelsDialogContent> {
   bool _isLoading = true;
   ({String key, int? statusCode, String? detail})? _error;
   List<String> _models = [];
@@ -1109,7 +1223,13 @@ class _ProviderModelsDialogContentState
     });
     try {
       final models = widget.loadModels == null
-          ? await fetchProviderModels(widget.config, kind: widget.kind)
+          ? await fetchProviderModels(
+              widget.config,
+              kind: widget.kind,
+              cache: MediaCatalogCache(
+                ref.read(appSettingsDatabaseProvider).cacheRecordDao,
+              ),
+            )
           : await widget.loadModels!();
 
       if (!mounted) {

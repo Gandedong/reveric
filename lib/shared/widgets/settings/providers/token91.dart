@@ -10,7 +10,7 @@
 //   .agents/rules/design-system.md
 //   .agents/rules/i18n.md
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../components/reveric_badge.dart';
 import '../../../components/reveric_button.dart';
@@ -129,6 +129,7 @@ class _Token91Card extends StatelessWidget {
                     onPressed: () => openProviderChannelUrl(
                       context,
                       providerChannelUrls['token91']!,
+                      providerType: 'token91',
                     ),
                   ),
                 ],

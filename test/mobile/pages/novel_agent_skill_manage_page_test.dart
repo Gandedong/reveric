@@ -14,7 +14,7 @@
 //   .agents/rules/i18n.md
 //   .agents/rules/code-style.md
 import 'package:easy_localization/easy_localization.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -26,8 +26,10 @@ import 'package:reveric/shared/providers/dictionary_providers.dart';
 import 'package:reveric/shared/providers/novel_agent_skill_providers.dart';
 import 'package:reveric/shared/theme/theme.dart';
 import 'package:reveric/shared/widgets/agent_skill_import_source_form.dart';
+import 'package:reveric/shared/widgets/guide/trigger.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:reveric/shared/providers/agent_skill_catalog_providers.dart';
+import 'package:reveric/shared/localization/app_localization.dart';
 import '../../shared/widgets/agent_skill/marketplace_test_support.dart';
 
 void main() {
@@ -50,6 +52,14 @@ void main() {
         category: 'writing',
         tags: ['draft'],
       );
+      const unreadable = NovelAgentSkillModel(
+        id: 'broken_skill',
+        sourceKind: AgentSkillSourceKind.novelLocal,
+        name: 'Broken Skill',
+        description: '',
+        prompt: '',
+        packageReadFailed: true,
+      );
 
       await tester.pumpWidget(
         ProviderScope(
@@ -58,11 +68,12 @@ void main() {
               TestMarketplaceService(),
             ),
             installedAgentSkillsProvider.overrideWith(
-              () => _FakeInstalledAgentSkillsNotifier([skill]),
+              () => _FakeInstalledAgentSkillsNotifier([skill, unreadable]),
             ),
 
             skillCategoriesProvider.overrideWith((ref) async => const []),
             skillTagsProvider.overrideWith((ref) async => const []),
+            guideTourAutoTriggerProvider.overrideWithValue(false),
           ],
           child: _wrap(const GlobalSkillSetupPage()),
         ),
@@ -98,6 +109,23 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text(tr(LocaleKeys.agentSkillTabInstalled)));
       await tester.pumpAndSettle();
+      expect(find.text(tr(LocaleKeys.agentSkillLoadFailed)), findsOneWidget);
+      await tester.drag(find.text('Broken Skill'), const Offset(-300, 0));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(tr(LocaleKeys.commonDelete)));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.widgetWithText(
+            FilledButton,
+            tr(LocaleKeys.commonDelete),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Broken Skill'), findsNothing);
+      expect(find.text('Share Skill'), findsOneWidget);
 
       // 导入、导出是技能库迁移后仍需保留的入口，不能因全局化丢失。
       expect(find.text(tr(LocaleKeys.agentSkillImportAction)), findsOneWidget);
@@ -128,6 +156,11 @@ class _FakeInstalledAgentSkillsNotifier extends InstalledAgentSkillsNotifier {
 
   @override
   Future<List<NovelAgentSkillModel>> build() async => _skills;
+
+  @override
+  Future<void> remove(String id) async {
+    state = AsyncValue.data(_skills.where((skill) => skill.id != id).toList());
+  }
 }
 
 Widget _wrap(Widget child) {
@@ -142,7 +175,7 @@ Widget _wrap(Widget child) {
         return RevericTheme(
           data: RevericThemeData.reveric,
           child: MaterialApp(
-            localizationsDelegates: context.localizationDelegates,
+            localizationsDelegates: context.revericLocalizationDelegates,
             supportedLocales: context.supportedLocales,
             locale: context.locale,
             theme: RevericThemeData.reveric.toThemeData(),

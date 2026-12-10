@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 class RevericColors {
   final Brightness brightness;
@@ -25,6 +25,8 @@ class RevericColors {
   final Color accent;
   final Color accentWarm;
   final Color accentAmber;
+
+  Color get editorHighlightBackground => accentAmber.withValues(alpha: 0.32);
 
   // States
   final Color selected;
@@ -291,4 +293,74 @@ class RevericColors {
     error: Color(0xFFE53E3E),
     onAccent: Color(0xFF141410),
   );
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) {
+      return true;
+    }
+    return other is RevericColors &&
+        other.brightness == brightness &&
+        other.canvas == canvas &&
+        other.surface == surface &&
+        other.surfaceDim == surfaceDim &&
+        other.surfaceContainer == surfaceContainer &&
+        other.surfaceContainerHigh == surfaceContainerHigh &&
+        other.border == border &&
+        other.borderSubtle == borderSubtle &&
+        other.borderInput == borderInput &&
+        other.textPrimary == textPrimary &&
+        other.textSecondary == textSecondary &&
+        other.textMuted == textMuted &&
+        other.textSubtle == textSubtle &&
+        other.accent == accent &&
+        other.accentWarm == accentWarm &&
+        other.accentAmber == accentAmber &&
+        other.selected == selected &&
+        other.hover == hover &&
+        other.deletionBg == deletionBg &&
+        other.deletionBorder == deletionBorder &&
+        other.additionBg == additionBg &&
+        other.additionBorder == additionBorder &&
+        other.warningBg == warningBg &&
+        other.warningText == warningText &&
+        other.success == success &&
+        other.error == error &&
+        other.blockquoteBorder == blockquoteBorder &&
+        other.onAccent == onAccent &&
+        other.textTertiary == textTertiary;
+  }
+
+  @override
+  int get hashCode => Object.hashAll([
+    brightness,
+    canvas,
+    surface,
+    surfaceDim,
+    surfaceContainer,
+    surfaceContainerHigh,
+    border,
+    borderSubtle,
+    borderInput,
+    textPrimary,
+    textSecondary,
+    textMuted,
+    textSubtle,
+    accent,
+    accentWarm,
+    accentAmber,
+    selected,
+    hover,
+    deletionBg,
+    deletionBorder,
+    additionBg,
+    additionBorder,
+    warningBg,
+    warningText,
+    success,
+    error,
+    blockquoteBorder,
+    onAccent,
+    textTertiary,
+  ]);
 }

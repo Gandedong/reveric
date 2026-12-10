@@ -18,7 +18,7 @@
 //   .agents/rules/state-management.md
 //   .agents/rules/hooks.md
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../components/reveric_search_field.dart';
 import '../../components/reveric_icon_button.dart';
 import 'provider_logo.dart';
@@ -34,13 +34,14 @@ import '../../localization/locale_keys.dart';
 import '../../models/ai_provider.dart';
 import '../../providers/settings_providers.dart';
 import '../../theme/theme.dart';
-import '../guide/trigger.dart';
 import 'ai_providers_section.dart';
+import 'default_models_bar.dart';
 import 'provider_actions.dart';
 
-/// 移动端供应商列表：全宽分组卡片，每行下钻到配置页。
+/// 移动端模型配置列表：顶部默认模型卡片 + 全宽分组供应商卡片，每行下钻到配置页。
 class MobileProviderList extends HookConsumerWidget {
   final List<AiProvider> configs;
+  final AiSettings? aiSettings;
 
   final String? selectedId;
 
@@ -48,19 +49,18 @@ class MobileProviderList extends HookConsumerWidget {
   final VoidCallback onAddCustom;
   final GlobalKey? listKey;
   final GlobalKey? addButtonKey;
-  final VoidCallback? onReplayGuide;
+  final GlobalKey? defaultModelsKey;
 
   const MobileProviderList({
     super.key,
     required this.configs,
-
+    this.aiSettings,
     required this.selectedId,
-
     required this.onSelect,
     required this.onAddCustom,
     this.listKey,
     this.addButtonKey,
-    this.onReplayGuide,
+    this.defaultModelsKey,
   });
 
   @override
@@ -86,6 +86,13 @@ class MobileProviderList extends HookConsumerWidget {
         RevericSpacing.x4l,
       ),
       children: [
+        if (aiSettings != null) ...[
+          MobileDefaultModelsCard(
+            aiSettings: aiSettings!,
+            guideKey: defaultModelsKey,
+          ),
+          const SizedBox(height: RevericSpacing.x2l),
+        ],
         Row(
           children: [
             Expanded(
@@ -95,10 +102,6 @@ class MobileProviderList extends HookConsumerWidget {
               ),
             ),
             const SizedBox(width: RevericSpacing.sm),
-            if (onReplayGuide != null) ...[
-              GuideReplayButton(onPressed: onReplayGuide),
-              const SizedBox(width: RevericSpacing.xxs),
-            ],
             RevericIconButton(
               key: addButtonKey,
               icon: RevericIcons.add,
@@ -229,16 +232,14 @@ class _MobileProviderRow extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                      if (!config.isTypeSupported || !config.isBuiltin) ...[
+                      if (!config.isTypeSupported) ...[
                         const SizedBox(width: RevericSpacing.sm),
                         Flexible(
                           child: RevericBadge(
-                            label: !config.isTypeSupported
-                                ? context.t(LocaleKeys.providerUnsupportedBadge)
-                                : context.t(LocaleKeys.settingsCustomBadge),
-                            color: !config.isTypeSupported
-                                ? colors.warningText
-                                : colors.accentWarm,
+                            label: context.t(
+                              LocaleKeys.providerUnsupportedBadge,
+                            ),
+                            color: colors.warningText,
                           ),
                         ),
                       ],
@@ -248,6 +249,7 @@ class _MobileProviderRow extends StatelessWidget {
                     const SizedBox(height: RevericSpacing.xxs),
                     Text(
                       showcase?.listTagline?.call(context) ??
+                          providerListTaglines[config.type]?.call(context) ??
                           providerCapabilitySummary(context, config),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,

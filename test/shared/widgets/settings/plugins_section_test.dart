@@ -8,7 +8,7 @@
 import 'dart:convert';
 import 'package:drift/native.dart';
 import 'package:easy_localization/easy_localization.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,9 +22,11 @@ import 'package:reveric/shared/models/plugin/manifest.dart';
 import 'package:reveric/shared/services/plugins/registry.dart';
 import 'package:reveric/shared/components/reveric_button.dart';
 import 'package:reveric/shared/widgets/settings/plugins/preview_page.dart';
+import 'package:reveric/shared/widgets/guide/trigger.dart';
 import 'package:reveric/shared/widgets/settings/plugins/section.dart';
 import 'package:reveric/shared/localization/merging_asset_loader.dart';
 import 'package:reveric/shared/theme/theme.dart';
+import 'package:reveric/shared/localization/app_localization.dart';
 import '../../services/plugins/host_test.dart' show FakeExecutor, package;
 import '../../services/plugins/installer_test.dart' show archive;
 
@@ -239,6 +241,7 @@ Widget wrapPluginSettings(
 }) => ProviderScope(
   overrides: [
     pluginHostServiceProvider.overrideWithValue(host),
+    guideTourAutoTriggerProvider.overrideWithValue(false),
     // 列表据 AI 设置提示已失效的模型；测试不打开真实设置库。
     aiSettingsProvider.overrideWithValue(AiSettings.defaults()),
   ],
@@ -250,7 +253,7 @@ Widget wrapPluginSettings(
     startLocale: const Locale('en'),
     child: Builder(
       builder: (context) => MaterialApp(
-        localizationsDelegates: context.localizationDelegates,
+        localizationsDelegates: context.revericLocalizationDelegates,
         supportedLocales: context.supportedLocales,
         locale: context.locale,
         theme: RevericThemeData.reveric.toThemeData().copyWith(

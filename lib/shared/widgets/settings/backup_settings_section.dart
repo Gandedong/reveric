@@ -24,7 +24,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -39,6 +39,7 @@ import '../../database/novel_content_database.dart';
 import '../../localization/app_localization.dart';
 import '../../localization/locale_keys.dart';
 import '../../logger/app_logger.dart';
+import '../../providers/mcp_server_providers.dart';
 import '../../providers/video_tasks.dart';
 import '../../providers/production_images.dart';
 import '../../providers/settings_providers.dart';
@@ -955,6 +956,7 @@ class BackupSettingsSection extends HookConsumerWidget {
     _RestoreFeedback feedback,
     ValueNotifier<_PendingRestore?> pendingRestore,
   ) async {
+    final container = ProviderScope.containerOf(context, listen: false);
     feedback.start();
     late final RestoreResult restoreResult;
     try {
@@ -963,10 +965,12 @@ class BackupSettingsSection extends HookConsumerWidget {
         mode: execution.selection.mode,
         novelIds: execution.selection.novelIds,
         onBeforeFileRestore: () async {
+          if (container.exists(mcpServerServiceProvider)) {
+            await container.read(mcpServerServiceProvider)?.close();
+          }
           final mode = execution.selection.mode;
           _log.info('Restore: closing database executors mode=${mode.name}');
           if (mode == RestoreMode.fullReplacement) {
-            final container = ProviderScope.containerOf(context, listen: false);
             if (container.exists(videoTaskServiceProvider)) {
               await (await container.read(
                 videoTaskServiceProvider.future,

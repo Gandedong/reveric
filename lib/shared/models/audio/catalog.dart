@@ -32,6 +32,46 @@ const _minimaxMusicModel = AudioModelCatalogEntry(
 // https://docs.byteplus.com/en/docs/byteplusvoice/seedaudio-01
 // https://platform.minimax.io/docs/api-reference/music-generation
 final audioModelsCatalog = <String, AudioModelCatalogEntry>{
+  for (final entry in mimoSpeechModels.entries)
+    entry.key: AudioModelCatalogEntry(
+      capabilities: entry.value,
+      requestDefaults: AudioRequestDefaults(
+        voice: entry.key == mimoSpeechModel
+            ? const ConfigValue('mimo_default')
+            : null,
+        responseFormat: const ConfigValue('wav'),
+      ),
+    ),
+  // https://www.compshare.cn/docs/minimax-h3/api/indextts2-api
+  for (final id in ['indextts2', 'indextts2.5'])
+    id: const AudioModelCatalogEntry(
+      capabilities: AudioModelCapabilities(
+        speech: true,
+        maxPromptCharacters: 2000,
+        voices: ['auto'],
+        references: {
+          'audio': AudioReferenceLimits(
+            maxCount: 1,
+            maxBytes: 15 * 1024 * 1024,
+            maxDurationMs: ConfigValue(30000),
+            mimeTypes: {
+              'audio/wav',
+              'audio/x-wav',
+              'audio/wave',
+              'audio/vnd.wave',
+              'audio/mpeg',
+              'audio/x-mp3',
+              'audio/flac',
+              'audio/x-flac',
+              'audio/ogg',
+              'audio/mp4',
+              'audio/x-m4a',
+            },
+          ),
+        },
+      ),
+      requestDefaults: AudioRequestDefaults(responseFormat: ConfigValue('wav')),
+    ),
   // https://platform.moss.cn/docs/reference/speech/
   for (final id in ['moss-tts-1.5-flash', 'moss-tts-1.0-pro'])
     id: AudioModelCatalogEntry(
@@ -186,6 +226,28 @@ final audioModelsCatalog = <String, AudioModelCatalogEntry>{
       responseFormat: ConfigValue('wav'),
       sampleRate: ConfigValue(24000),
     ),
+  ),
+  // https://ai.byteplus.com/ark/region:ap-southeast-1/docs/seed-audio-1-5
+  'seed-audio-1.5': const AudioModelCatalogEntry(
+    capabilities: AudioModelCapabilities(
+      maxPromptCharacters: 10000,
+      maxOutputDurationMs: ConfigValue(360000),
+      supportsAudioReferencePlaceholders: true,
+      references: {
+        'audio': AudioReferenceLimits(
+          maxCount: 6,
+          maxBytes: 15000000,
+          maxDurationMs: ConfigValue(30000),
+          mimeTypes: {'audio/wav', 'audio/x-wav', 'audio/mpeg'},
+        ),
+        'image': AudioReferenceLimits(
+          maxCount: 1,
+          maxBytes: 10000000,
+          mimeTypes: {'image/jpeg', 'image/png', 'image/webp'},
+        ),
+      },
+    ),
+    requestDefaults: AudioRequestDefaults(responseFormat: ConfigValue('mp3')),
   ),
   for (final entry in doubaoTtsVoices.entries)
     entry.key: AudioModelCatalogEntry(

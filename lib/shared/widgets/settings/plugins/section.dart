@@ -2,7 +2,6 @@
 // 关联文件:
 //   lib/shared/widgets/settings/plugins/row.dart
 //   lib/shared/widgets/settings/plugins/install_button.dart
-//   lib/shared/widgets/settings/plugins/navigation.dart
 //   lib/shared/providers/plugin_providers.dart
 //   lib/shared/localization/locale_keys.dart
 //   assets/translations/en/settings.json
@@ -12,7 +11,7 @@
 // 遵循的 Rules:
 //   .agents/rules/hooks.md
 //   .agents/rules/design-system.md
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import '../../../components/reveric_placeholder.dart';

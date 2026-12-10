@@ -4,7 +4,7 @@
 #include "resource.h"
 
 #ifdef _DEBUG
-#define APPLICATION_ID "ai.reveric.debug"
+#define APPLICATION_ID "ai.reveric.debug.0.11.2"
 #else
 #define APPLICATION_ID "ai.reveric"
 #endif

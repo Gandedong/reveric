@@ -13,7 +13,7 @@
 //   .agents/rules/icons.md
 //   .agents/rules/i18n.md
 //   .agents/rules/code-style.md
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../shared/localization/app_localization.dart';
 import '../../../shared/localization/locale_keys.dart';
@@ -78,10 +78,7 @@ class _AgentSkillReferenceFileTreeState
     final referenceTree = _ReferenceTreeDirectory.fromReferences(
       widget.references,
     );
-    final canAdd =
-        !widget.readOnly &&
-        widget.onAddReference != null &&
-        widget.references.length < AgentSkillReferences.maxCount;
+    final canAdd = !widget.readOnly && widget.onAddReference != null;
 
     return SizedBox(
       width: 220,
@@ -341,11 +338,7 @@ class _AddReferenceRow extends StatelessWidget {
           ),
           child: Row(
             children: [
-              RevericIcon(
-                RevericIcons.add,
-                size: 15,
-                color: colors.textSubtle,
-              ),
+              RevericIcon(RevericIcons.add, size: 15, color: colors.textSubtle),
               const SizedBox(width: RevericSpacing.sm),
               Expanded(
                 child: Text(

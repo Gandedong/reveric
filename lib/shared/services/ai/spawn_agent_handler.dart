@@ -352,6 +352,7 @@ class SpawnAgentHandler {
       runId: spawnRunId,
       runLabel: spawnRunLabel,
       providerId: modelResolution.providerId ?? defaultProviderId,
+      providerType: execution._resources!.providerType,
       model: modelResolution.model ?? defaultModel,
       cancelSource: () => execution._cancellationSource,
     );
@@ -363,9 +364,8 @@ class SpawnAgentHandler {
     final codemodeTools = CodemodeToolDispatcher(
       inner: HostToolPolicyDispatcher(
         inner: innerTools,
-        // 外层 MCP dispatcher 统一校验 Run mcp/help mcp；普通 Run 仍由
-        // mcpOnlyRun 拒绝，避免内层再次误拦已通过校验的 MCP 命令。
-        disabled: mcpService != null ? disabled.difference({'Run'}) : disabled,
+        // 全部子智能体统一使用 builtinDefaultSubAgentDisabledToolNames。
+        disabled: disabled,
       ),
       isAllowed: codemodeAllowed,
       runCodemode: (input, callId, context) => CodemodeOrchestrator().execute(
@@ -650,6 +650,8 @@ class SpawnAgentHandler {
         'The model context window was exhausted; reduce the task context or start a new sub-session.',
       AiRunFailureKind.incompleteResponse =>
         'The model returned an incomplete response.',
+      AiRunFailureKind.invalid_conversation_history =>
+        'The conversation history could not be sent to the model; start a new sub-session.',
       AiRunFailureKind.requestFailed =>
         'The model request failed; check the application logs for details.',
     };
@@ -1166,6 +1168,7 @@ List<AgentHook> _hooksForSpawn(
   required String runId,
   required String runLabel,
   required String? providerId,
+  required String? providerType,
   required String? model,
   required String? Function() cancelSource,
 }) {
@@ -1183,6 +1186,7 @@ List<AgentHook> _hooksForSpawn(
         hook.copyWith(
           cancelSource: cancelSource,
           providerId: () => providerId,
+          providerType: () => providerType,
           sessionId: () => sessionId,
           model: () => model,
         )

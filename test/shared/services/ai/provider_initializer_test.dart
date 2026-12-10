@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:reveric/shared/agent/agent_config.dart';
+import 'package:reveric/shared/agent/client.dart';
 import 'package:reveric/shared/agent/message.dart';
 import 'package:reveric/shared/services/ai/provider_initializer.dart';
 import 'package:reveric/shared/models/ai_provider.dart';
@@ -96,43 +97,133 @@ void main() {
     );
   }
 
-  test('AtlasCloud reuses Chat Completions with its account key', () async {
-    final provider = aiProviderBuiltinById(
-      'openai',
-    )!.copyWith(type: 'atlascloud', apiKey: 'atlas-key');
+  for (final (type, configuredUrl, baseUrl, model) in [
+    (
+      'atlascloud',
+      '',
+      'https://api.atlascloud.ai/v1',
+      'deepseek-ai/deepseek-v3.2',
+    ),
+    for (final model in agnesPresetChatModels)
+      ('agnes', '', 'https://apihub.agnes-ai.com/v1', model),
+    for (final model in mimoPresetChatModels)
+      ('mimo', '', mimoDefaultBaseUrl, model),
+    for (final baseUrl in mimoTokenPlanBaseUrls)
+      ('mimo', ' $baseUrl/ ', baseUrl, mimoPresetChatModels.first),
+    (
+      'agnes',
+      ' $agnesChinaBaseUrl/ ',
+      'https://api.agnes-ai.cn/v1',
+      agnesPresetChatModels.first,
+    ),
+  ]) {
+    test('$type sends $model through Chat Completions at $baseUrl', () async {
+      final apiKey = mimoTokenPlanBaseUrls.contains(baseUrl)
+          ? 'tp-test-key'
+          : 'account-key';
+      final provider = aiProviderBuiltinById('openai')!.copyWith(
+        type: type,
+        baseUrl: configuredUrl,
+        apiKey: apiKey,
+        models: [model],
+      );
+      final initializer = AiProviderInitializer(
+        config: provider,
+        chatModel: model,
+        httpClient: MockClient((r) async {
+          expect(r.method, 'POST');
+          expect(r.url.toString(), '$baseUrl/chat/completions');
+          expect(r.headers['Authorization'], 'Bearer $apiKey');
+          final body = jsonDecode(r.body) as Map;
+          expect(body['model'], model);
+          if (type == 'mimo') {
+            expect(body['max_completion_tokens'], 1024);
+            expect(body.containsKey('max_tokens'), isFalse);
+            expect(body['thinking'], {'type': 'disabled'});
+          }
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {
+                  'index': 0,
+                  'message': {'role': 'assistant', 'content': 'ok'},
+                  'finish_reason': 'stop',
+                },
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }),
+      );
+      addTearDown(initializer.dispose);
+      final api = await initializer.initialize();
+      await api.chat(
+        messages: [AgentMessage.user(id: 'user', content: 'hello')],
+        options: const AgentConfig(maxTokens: 1024, reasoningEffort: 'none'),
+      );
+    });
+  }
+
+  test('MiMo streams reasoning and text through Chat Completions', () async {
     final initializer = AiProviderInitializer(
-      config: provider,
-      chatModel: 'deepseek-ai/deepseek-v3.2',
-      httpClient: MockClient((r) async {
+      config: aiProviderBuiltinById(
+        'openai',
+      )!.copyWith(type: 'mimo', apiKey: 'test-key'),
+      chatModel: 'mimo-v2.6-pro',
+    );
+    addTearDown(initializer.dispose);
+    final events = await http.runWithClient(
+      () async {
+        final api = await initializer.initialize();
+        return api
+            .chatStream(
+              messages: [AgentMessage.user(id: 'user', content: '你好')],
+              options: const AgentConfig(
+                maxTokens: 1024,
+                reasoningEffort: 'on',
+              ),
+            )
+            .toList();
+      },
+      () => MockClient((request) async {
         expect(
-          r.url.toString(),
-          'https://api.atlascloud.ai/v1/chat/completions',
+          request.url.toString(),
+          'https://api.xiaomimimo.com/v1/chat/completions',
         );
-        expect(r.headers['Authorization'], 'Bearer atlas-key');
-        expect(
-          (jsonDecode(r.body) as Map)['model'],
-          'deepseek-ai/deepseek-v3.2',
-        );
-        return http.Response(
-          jsonEncode({
-            'choices': [
-              {
-                'index': 0,
-                'message': {'role': 'assistant', 'content': 'ok'},
-                'finish_reason': 'stop',
-              },
-            ],
-          }),
+        final body = jsonDecode(request.body) as Map;
+        expect(body['stream'], isTrue);
+        expect(body['thinking'], {'type': 'enabled'});
+        expect(body['max_completion_tokens'], 1024);
+        expect(body.containsKey('reasoning_effort'), isFalse);
+        final chunks = [
+          for (final (delta, finish) in [
+            ({'reasoning_content': '分析'}, null),
+            ({'content': '你好'}, null),
+            (<String, String>{}, 'stop'),
+          ])
+            'data: ${jsonEncode({
+              'id': 'chat-1',
+              'object': 'chat.completion.chunk',
+              'created': 1,
+              'model': 'mimo-v2.6-pro',
+              'choices': [
+                {'index': 0, 'delta': delta, 'finish_reason': finish},
+              ],
+            })}',
+          'data: [DONE]',
+        ];
+        return http.Response.bytes(
+          utf8.encode('${chunks.join('\n\n')}\n\n'),
           200,
-          headers: {'content-type': 'application/json'},
+          headers: {'content-type': 'text/event-stream'},
         );
       }),
     );
-    addTearDown(initializer.dispose);
-    final api = await initializer.initialize();
-    await api.chat(
-      messages: [AgentMessage.user(id: 'user', content: 'hello')],
-    );
+    expect(events.whereType<ThinkingDelta>().map((event) => event.text), [
+      '分析',
+    ]);
+    expect(events.whereType<TextDelta>().map((event) => event.text), ['你好']);
   });
   test(
     'Volcengine chat uses the fixed domestic Ark route and shared API key',

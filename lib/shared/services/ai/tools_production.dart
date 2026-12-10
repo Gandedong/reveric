@@ -1,14 +1,17 @@
-// 职责: 执行制作画布、剧本制作设置与视觉风格和素材查询工具，保留事务与变更历史。
+// 职责: 执行制作画布、剧本制作设置、视觉风格和素材工具，保留事务与变更历史。
 // 关联文件:
 //   lib/shared/services/ai/tools.dart
 //   lib/shared/services/ai/tools_production_schema.dart
 //   lib/shared/services/storyboard/service.dart
 //   lib/shared/services/production/canvas_service.dart
+//   lib/shared/services/production/share_asset_orchestrator.dart
 part of 'tools.dart';
 
 extension _ProductionStyleAccess on _AiToolManagerBase {
   Future<ProductionCanvasService> _productionStyleService() async {
-    final build = productionStyleServiceBuilder;
+    final build =
+        _currentResourceCallContext?.productionStyleServiceBuilder ??
+        productionStyleServiceBuilder;
     if (build == null) {
       throw const ToolOperationException(
         'unavailable',
@@ -619,8 +622,11 @@ extension _ProductionTools on _AiToolManagerScreenplayMixin {
 const _assetsHelp =
     'assets list: optional type and search (name substring). '
     'assets read: id required. Returns id, name, type, file_path, specifications and certifications. '
+    'assets resolve-path: asset_id required. Returns absolute_path for an existing local asset file. '
     'assets view-image: id required. Returns the same fields plus viewable image content; '
     'only image assets are accepted. '
+    'assets share: id required. Makes an asset in a work\'s asset library '
+    'available to all works, keeping its id and references. '
     'assets certify: id and provider_id required; image assets only. '
     'Registers the asset into the provider\'s private asset library; '
     'the provider must have asset_certification=true. '
@@ -628,11 +634,15 @@ const _assetsHelp =
     '(processing, active, or failed with error_code). '
     'Video generation on that provider then references the certified asset '
     'instead of uploading the file. '
-    'assets transcribe: id required; audio or video. Uses the configured default '
-    'transcription model. Returns a run_id and delivers a transcript JSON file. '
+    'assets transcribe: id, provider_id, and model_id required; audio or video. '
+    'Returns a run_id and delivers a transcript JSON file. '
     'assets separate-audio: id required; video with an audio track. Returns a run_id '
     'and delivers an independent M4A asset. '
-    'Includes this work’s assets and shared assets, whether or not they are in the asset library. '
+    'list accepts an optional work_id from Read /works and lists assets from '
+    'that work plus shared assets (including built-in voices with '
+    'source="bundled" and shared=true, ready to reference directly by id). '
+    'The default is the current work. '
+    'Queries include assets whether or not they are in the asset library. '
     'in_library is true only for assets the user added to the asset library; '
     'pickers in the app list only those, while references by asset id work either way.';
 
@@ -651,8 +661,10 @@ extension _AssetCommands on _AiToolManagerBase {
     if (!{
       'list',
       'read',
+      'resolve-path',
       'view-image',
       'certify',
+      'share',
       'transcribe',
       'separate-audio',
     }.contains(action)) {
@@ -661,11 +673,20 @@ extension _AssetCommands on _AiToolManagerBase {
       );
     }
     _productionCommandKeys(options, switch (action) {
-      'list' => {'type', 'search'},
+      'list' => {'type', 'search', 'work_id'},
+      'resolve-path' => {'asset_id'},
       'certify' => {'id', 'provider_id'},
+      'transcribe' => {'id', 'provider_id', 'model_id'},
       _ => {'id'},
     });
-    final id = action == 'list' ? null : _productionCommandText(options, 'id');
+    final id = switch (action) {
+      'list' => null,
+      'resolve-path' => _productionCommandText(options, 'asset_id'),
+      _ => _productionCommandText(options, 'id'),
+    };
+    final listWorkId = options.containsKey('work_id')
+        ? _productionCommandText(options, 'work_id').trim()
+        : null;
     for (final key in ['type', 'search']) {
       if (options.containsKey(key) && options[key] is! String) {
         throw FormatException('$key must be a string.');
@@ -682,8 +703,66 @@ extension _AssetCommands on _AiToolManagerBase {
     if (!identical(host.canvas.db, _contentService.database)) {
       throw const ToolOperationException(
         'permission_denied',
-        'Cross-work asset queries are unavailable.',
+        'The asset host does not match the active work session.',
       );
+    }
+    if (listWorkId != null &&
+        listWorkId != host.canvas.novelId &&
+        await host.database.novelDao.get(listWorkId) == null) {
+      throw ToolOperationException(
+        'not_found',
+        'Work not found: $listWorkId.',
+        hint: 'Use Read /works to find the source work_id.',
+      );
+    }
+    if (action == 'share') {
+      return _shareAsset(host, id!);
+    }
+    if (action == 'resolve-path') {
+      final asset = await host.database.assetDao.getAsset(id!);
+      if (asset == null ||
+          (asset.novelId != null && asset.novelId != host.canvas.novelId)) {
+        throw const ToolOperationException(
+          'not_found',
+          'Asset not found in this work.',
+        );
+      }
+      if (asset.path == null) {
+        throw const ToolOperationException(
+          'not_found',
+          'The asset has no local file.',
+        );
+      }
+      final library = host.canvas.library;
+      final File file;
+      try {
+        file = File(library.resolve(asset)).absolute;
+      } on MediaException {
+        throw const ToolOperationException(
+          'failed_precondition',
+          'The asset has an invalid stored file path.',
+        );
+      }
+      final shared = RevericPaths.fileWorkspaceDirectory(null);
+      final workspace = RevericPaths.fileWorkspaceDirectory(asset.novelId);
+      if (!p.isWithin(
+            p.join(library.root.absolute.path, workspace),
+            file.path,
+          ) &&
+          !p.isWithin(p.join(library.root.absolute.path, shared), file.path)) {
+        throw const ToolPermissionException(
+          'permission_denied',
+          'The asset file is outside its registered work directory.',
+        );
+      }
+      await RevericPaths.requireNoLinks(library.root, file.path);
+      if (!await file.exists()) {
+        throw const ToolOperationException(
+          'not_found',
+          'The asset file does not exist.',
+        );
+      }
+      return {'ok': true, 'asset_id': id, 'absolute_path': file.path};
     }
     if (action == 'transcribe' || action == 'separate-audio') {
       final manager = operationHost?.operations;
@@ -696,12 +775,19 @@ extension _AssetCommands on _AiToolManagerBase {
       }
       final callId = _activeRunCallId ?? '';
       return action == 'transcribe'
-          ? host.transcribe(id, context, manager, callId, nodeScope: false)
+          ? host.transcribe(
+              id,
+              context,
+              manager,
+              callId,
+              nodeScope: false,
+              options: options,
+            )
           : host.separateAudioAsset(id, context, manager, callId);
     }
     final assets = await host.database.assetDao
         .watchAssets(
-          novelId: host.canvas.novelId,
+          novelId: listWorkId ?? host.canvas.novelId,
           type: options['type'] as String?,
         )
         .first;
@@ -728,6 +814,8 @@ extension _AssetCommands on _AiToolManagerBase {
             'id': asset.id,
             'name': asset.name,
             'type': asset.type,
+            'source': asset.source,
+            'shared': asset.novelId == null,
             'in_library': asset.inLibrary,
             'file_path': commandFileResult({
               'file_path': asset.path,
@@ -772,6 +860,42 @@ extension _AssetCommands on _AiToolManagerBase {
       ...commandFileResult(await _viewAssetFile(stored), files),
       ...entry,
     };
+  }
+
+  Future<Map<String, dynamic>> _shareAsset(
+    ProductionToolHost host,
+    String id,
+  ) async {
+    final asset = await host.database.assetDao.getAsset(id);
+    if (asset == null) {
+      throw const ToolOperationException('not_found', 'Asset not found.');
+    }
+    final canvas = host.canvas;
+    try {
+      final shared = await ShareAssetOrchestrator().run(
+        library: canvas.library,
+        assetId: asset.id,
+        sourceNovelId: asset.novelId ?? canvas.novelId,
+      );
+      return {
+        'ok': true,
+        'id': shared.id,
+        'name': shared.name,
+        'shared': true,
+        'file_path': shared.path,
+      };
+    } on MediaException catch (error) {
+      throw ToolOperationException(
+        'failed_precondition',
+        'Sharing requires an asset in the asset library with a valid local '
+            'media file. ${error.message ?? error.reason.name}',
+      );
+    } on FileSystemException catch (error) {
+      throw ToolOperationException(
+        'failed_precondition',
+        'Could not move the asset file to shared storage: $error',
+      );
+    }
   }
 
   Future<Map<String, dynamic>> _certifyAsset(

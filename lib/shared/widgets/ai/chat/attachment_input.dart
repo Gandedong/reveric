@@ -1,4 +1,4 @@
-// 职责: 将系统文件选择、剪贴板和拖放接入聊天输入框中的原子文件块。
+// 职责: 将系统文件选择、剪贴板和拖放接入聊天输入框的附件与文件路径。
 // 关联文件:
 //   lib/shared/widgets/ai/chat/composer_controller.dart
 //   lib/shared/services/ai/chat_attachments.dart
@@ -9,12 +9,13 @@
 //   .agents/rules/hooks.md
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:path/path.dart' as p;
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
@@ -50,54 +51,70 @@ const _draftFormat = clip.SimpleValueFormat<String>(
   ),
 );
 
+bool get _isDesktop => switch (defaultTargetPlatform) {
+  TargetPlatform.macOS ||
+  TargetPlatform.windows ||
+  TargetPlatform.linux => true,
+  _ => false,
+};
+
 Future<void> pickChatAttachments(
   BuildContext context,
   ChatComposerController controller,
 ) async {
   try {
-    _log.info('select started platform=$defaultTargetPlatform');
+    final platform = defaultTargetPlatform;
+    final desktop = _isDesktop;
+    _log.info('select started platform=$platform');
     final files = await openFiles(
       acceptedTypeGroups: [
-        XTypeGroup(
-          label: context.t(LocaleKeys.aiAttachFile),
-          extensions: chatFileExtensions,
-          mimeTypes: [
-            'image/png',
-            'image/jpeg',
-            'image/webp',
-            'text/plain',
-            'text/markdown',
-            'text/csv',
-          ],
-          uniformTypeIdentifiers: [
-            'public.png',
-            'public.jpeg',
-            'org.webmproject.webp',
-            'public.text',
-          ],
-        ),
+        if (!desktop)
+          XTypeGroup(
+            label: context.t(LocaleKeys.aiAttachFile),
+            extensions: chatFileExtensions,
+            mimeTypes: [
+              'image/png',
+              'image/jpeg',
+              'image/webp',
+              'text/plain',
+              'text/markdown',
+              'text/csv',
+            ],
+            uniformTypeIdentifiers: [
+              'public.png',
+              'public.jpeg',
+              'org.webmproject.webp',
+              'public.text',
+            ],
+          ),
       ],
     );
     _log.info('select completed files=${files.length}');
     if (context.mounted) {
-      controller.insertFiles(files);
+      controller.insertFiles(files, allowPathReferences: desktop);
     }
   } catch (error, stack) {
     if (context.mounted) {
-      _report(context, error, stack);
+      _report(context, error, stack, LocaleKeys.aiAttachmentPickerFailed);
     }
   }
 }
 
-void _report(BuildContext context, Object error, StackTrace stack) {
+void _report(
+  BuildContext context,
+  Object error,
+  StackTrace stack,
+  String fallbackKey,
+) {
+  final failure = error is ChatAttachmentException ? error : null;
   _log.error(
-    'attachment input failed type=${error.runtimeType}',
-    error: error is ChatAttachmentException ? error : null,
+    'attachment input failed action=$fallbackKey type=${error.runtimeType}',
+    error: failure,
     stackTrace: stack,
   );
   if (context.mounted) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(context.t(LocaleKeys.aiAttachmentFailed))),
+      SnackBar(content: Text(context.t(failure?.messageKey ?? fallbackKey))),
     );
   }
 }
@@ -106,9 +123,32 @@ void _report(BuildContext context, Object error, StackTrace stack) {
 Future<XFile?> readChatAttachmentData(
   clip.DataReader reader, {
   bool allowTextFile = true,
-}) {
-  final completer = Completer<XFile?>();
-  final format = reader.canProvide(clip.Formats.fileUri)
+  bool useLocalFilePath = false,
+}) async {
+  final hasFileUri = reader.canProvide(clip.Formats.fileUri);
+  if (useLocalFilePath && hasFileUri) {
+    final uriResult = Completer<Uri?>();
+    final progress = reader.getValue(
+      clip.Formats.fileUri,
+      uriResult.complete,
+      onError: uriResult.completeError,
+    );
+    if (progress != null) {
+      final uri = await uriResult.future;
+      if (uri != null && uri.scheme == 'file') {
+        final path = uri.toFilePath();
+        if (await FileSystemEntity.type(path) != FileSystemEntityType.file) {
+          throw const ChatAttachmentException(
+            ChatAttachmentFailure.read_failed,
+          );
+        }
+        return XFile(path);
+      }
+    }
+  }
+
+  final readFileUri = hasFileUri && !useLocalFilePath;
+  final format = readFileUri
       ? null
       : reader.canProvide(clip.Formats.png)
       ? clip.Formats.png
@@ -119,15 +159,16 @@ Future<XFile?> readChatAttachmentData(
       : allowTextFile && reader.canProvide(clip.Formats.plainTextFile)
       ? clip.Formats.plainTextFile
       : null;
-  if (format == null && !reader.canProvide(clip.Formats.fileUri)) {
-    return Future.value(null);
+  if (format == null && !readFileUri) {
+    return null;
   }
+  final completer = Completer<XFile?>();
   final progress = reader.getFile(format, (file) async {
     try {
       final builder = BytesBuilder(copy: false);
       await for (final chunk in file.getStream()) {
         if (builder.length + chunk.length > 32 * 1024 * 1024) {
-          throw const ChatAttachmentException('too_large');
+          throw const ChatAttachmentException(ChatAttachmentFailure.too_large);
         }
         builder.add(chunk);
       }
@@ -181,11 +222,7 @@ class ChatAttachmentInput extends HookWidget {
     }
     final key = useMemoized(GlobalKey.new);
     final importing = useRef(false);
-    final desktop = {
-      TargetPlatform.macOS,
-      TargetPlatform.windows,
-      TargetPlatform.linux,
-    }.contains(defaultTargetPlatform);
+    final desktop = _isDesktop;
 
     int offsetAt(Offset position) {
       RenderEditable? editable;
@@ -213,7 +250,9 @@ class ChatAttachmentInput extends HookWidget {
       try {
         final clipboard = clip.SystemClipboard.instance;
         if (clipboard == null) {
-          throw const ChatAttachmentException('clipboard_unavailable');
+          throw const ChatAttachmentException(
+            ChatAttachmentFailure.clipboard_unavailable,
+          );
         }
         final reader = await clipboard.read();
         final id = await reader.readValue(_draftFormat);
@@ -225,7 +264,9 @@ class ChatAttachmentInput extends HookWidget {
           return;
         }
         if (reader.items.length > 16) {
-          throw const ChatAttachmentException('too_many');
+          throw const ChatAttachmentException(
+            ChatAttachmentFailure.too_many_attachments,
+          );
         }
         final files = await Future.wait(
           reader.items.map(
@@ -246,7 +287,7 @@ class ChatAttachmentInput extends HookWidget {
         }
       } catch (error, stack) {
         if (context.mounted) {
-          _report(context, error, stack);
+          _report(context, error, stack, LocaleKeys.aiAttachmentPasteFailed);
         }
       } finally {
         importing.value = false;
@@ -263,7 +304,9 @@ class ChatAttachmentInput extends HookWidget {
       try {
         final clipboard = clip.SystemClipboard.instance;
         if (clipboard == null) {
-          throw const ChatAttachmentException('clipboard_unavailable');
+          throw const ChatAttachmentException(
+            ChatAttachmentFailure.clipboard_unavailable,
+          );
         }
         final id = buildRandomId('clipboard');
         final item = clip.DataWriterItem()
@@ -287,7 +330,7 @@ class ChatAttachmentInput extends HookWidget {
         }
       } catch (error, stack) {
         if (context.mounted) {
-          _report(context, error, stack);
+          _report(context, error, stack, LocaleKeys.aiClipboardWriteFailed);
         }
       }
     }
@@ -347,23 +390,31 @@ class ChatAttachmentInput extends HookWidget {
         importing.value = true;
         try {
           if (event.session.items.length > 16) {
-            throw const ChatAttachmentException('too_many');
+            throw const ChatAttachmentException(
+              ChatAttachmentFailure.too_many_attachments,
+            );
           }
           editor.selection = TextSelection.collapsed(
             offset: offsetAt(event.position.global),
           );
           final files = await Future.wait(
             event.session.items.map(
-              (item) => readChatAttachmentData(item.dataReader!),
+              (item) => readChatAttachmentData(
+                item.dataReader!,
+                useLocalFilePath: true,
+              ),
             ),
           );
           if (context.mounted) {
-            editor.insertFiles(files.whereType<XFile>());
+            editor.insertFiles(
+              files.whereType<XFile>(),
+              allowPathReferences: true,
+            );
             focusNode.requestFocus();
           }
         } catch (error, stack) {
           if (context.mounted) {
-            _report(context, error, stack);
+            _report(context, error, stack, LocaleKeys.aiAttachmentDropFailed);
           }
         } finally {
           importing.value = false;

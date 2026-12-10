@@ -14,7 +14,7 @@ import 'package:reveric/shared/services/backup_service.dart';
 import 'package:drift/native.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -25,13 +25,16 @@ import 'package:reveric/shared/components/reveric_text_field.dart';
 import 'package:reveric/shared/localization/merging_asset_loader.dart';
 import 'package:reveric/shared/models/webdav_backup_config.dart';
 import 'package:reveric/shared/models/app_settings_aggregate_data.dart';
+import 'package:reveric/shared/providers/mcp_server_providers.dart';
 import 'package:reveric/shared/providers/settings_providers.dart';
 import 'package:reveric/shared/providers/webdav_backup_providers.dart';
+import 'package:reveric/shared/services/mcp_server/server_service.dart';
 import 'package:reveric/shared/services/webdav_backup_service.dart';
 import 'package:reveric/shared/services/webdav_transport.dart';
 import 'package:reveric/shared/theme/theme.dart';
 import 'package:reveric/shared/widgets/settings/backup_settings_section.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:reveric/shared/localization/app_localization.dart';
 
 void main() {
   setUpAll(() async {
@@ -228,6 +231,7 @@ void main() {
         });
         addTearDown(() => FileSelectorPlatform.instance = originalSelector);
         final backup = _InspectionBackup();
+        final mcpServer = _TrackingMcpServer();
         final database = AppDatabase.forTest(NativeDatabase.memory());
         await database.appSettingsDao.set(
           key: StorageSettingsData.appSettingsKey,
@@ -246,8 +250,13 @@ void main() {
             appSettingsDatabaseProvider.overrideWithValue(database),
             backupServiceProvider.overrideWithValue(backup),
             webDavBackupServiceProvider.overrideWithValue(_TestWebDavService()),
+            if (platform == TargetPlatform.macOS)
+              mcpServerServiceProvider.overrideWithValue(mcpServer),
           ],
         );
+        if (platform == TargetPlatform.macOS) {
+          container.read(mcpServerServiceProvider);
+        }
         addTearDown(() async {
           container.dispose();
           await database.close();
@@ -308,6 +317,7 @@ void main() {
           const ValueKey('backup_restore_restart_dialog'),
         );
         expect(backup.restores, 1);
+        expect(mcpServer.closed, platform == TargetPlatform.macOS);
         expect(restart, findsOneWidget);
         expect(find.text('Close app'), findsOneWidget);
         await tester.binding.handlePopRoute();
@@ -592,7 +602,7 @@ Widget _wrap(
       child: Builder(
         builder: (context) {
           return MaterialApp(
-            localizationsDelegates: context.localizationDelegates,
+            localizationsDelegates: context.revericLocalizationDelegates,
             supportedLocales: context.supportedLocales,
             locale: context.locale,
             theme: RevericThemeData.reveric.toThemeData(),
@@ -637,6 +647,7 @@ class _InspectionBackup extends BackupService {
     Set<String> novelIds = const <String>{},
     Future<void> Function()? onBeforeFileRestore,
   }) async {
+    await onBeforeFileRestore?.call();
     restores++;
     return const RestoreResult(success: true, needsRestart: true);
   }
@@ -661,5 +672,14 @@ class _InspectionBackup extends BackupService {
         warningCount: 0,
       ),
     );
+  }
+}
+
+class _TrackingMcpServer extends Fake implements McpServerService {
+  bool closed = false;
+
+  @override
+  Future<void> close() async {
+    closed = true;
   }
 }

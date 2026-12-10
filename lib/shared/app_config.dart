@@ -10,7 +10,7 @@
 /// 应用版本号。
 /// 与 pubspec.yaml 的 version 字段保持同步，由 release.sh 一同更新。
 /// 供需要同步获取版本号的场景使用（如匿名上报），避免 PackageInfo 异步调用。
-const appVersion = '0.10.5';
+const appVersion = '0.11.2';
 
 /// 匿名 Agent 诊断服务根地址。
 const anonymousReportingBaseUrl = 'https://anonymous-api.reveric.app';
@@ -22,9 +22,12 @@ const startupFailureReportingUrl =
 /// 公开仓库地址，供关于页展示项目主页。
 const revericGitHubRepoUrl = 'https://github.com/looplj/reveric';
 
-/// QQ 交流群官方邀请链接。
-const revericQqGroupJoinUrl = 'https://qm.qq.com/q/Ap8pfOWHDO';
-const revericQqGroupNumber = '924148054';
+/// 社区群目录由后端公开提供。
+const communityGroupsUrl = '$anonymousReportingBaseUrl/v1/community/groups';
+
+/// 加载远程群列表期间、或加载失败时显示的内置 QQ 群。
+const revericQqGroupJoinUrl = 'https://qm.qq.com/q/CqdYioTxUA';
+const revericQqGroupNumber = '301656164';
 
 /// 技能广场只读取公开链接目录，导入沿用各来源平台的现有流程。
 const revericSkillsCatalogUrl =
@@ -34,7 +37,7 @@ const revericSkillsCatalogUrl =
 const revericPluginMarketplaceIndexUrl =
     'https://downloads.reveric.app/plugins/index.json';
 
-/// AGPLv3 第 7 条附加条款要求修改版保留的作者署名，与 NOTICES 保持一致，不做本地化。
+/// 许可证与 NOTICES 要求修改版保留的作者署名，不做本地化。
 const revericAttribution = 'Based on Reveric by looplj.';
 
 /// 接收用户通过邮件私下发送的反馈与诊断文件。

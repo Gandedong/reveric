@@ -22,7 +22,7 @@
 //   .agents/rules/hooks.md
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
@@ -50,7 +50,7 @@ import '../../../shared/widgets/subject_photo_name.dart';
 import '../../../shared/widgets/md/reveric_markdown_editor.dart';
 import '../../../shared/widgets/name_assistant_button.dart';
 import '../../../third/form/flutter_hook_form.dart';
-import '../agent_management/agent_model_settings_page.dart';
+import '../agent_management/ai_providers_page.dart';
 import 'chapter_list_dropdown.dart';
 import '../../../shared/components/reveric_dialog.dart';
 import '../../../shared/components/reveric_button.dart';
@@ -700,7 +700,7 @@ class CharacterProfileEditor extends HookConsumerWidget {
 
   void _handleGenerateAvatar(BuildContext context) {
     if (!session.isImageGenerationConfigured) {
-      showAgentModelSettingsDialog(context);
+      showAiProviderSettingsDialog(context);
       return;
     }
     _showCharacterImageStyleDialog(
@@ -723,7 +723,7 @@ class CharacterProfileEditor extends HookConsumerWidget {
 
   void _handleGeneratePhoto(BuildContext context) {
     if (!session.isImageGenerationConfigured) {
-      showAgentModelSettingsDialog(context);
+      showAiProviderSettingsDialog(context);
       return;
     }
     _showCharacterImageStyleDialog(

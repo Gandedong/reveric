@@ -66,13 +66,16 @@ void main() {
     },
   );
 
-  test('Gemini 4 shares limits and modalities while Hydrogen adds xhigh', () {
+  test('Gemini 4 shares limits and modalities while Hydrogen and Neon add xhigh', () {
     final matcher = ModelCatalogMatcher(modelsCatalog);
     final carbon = matcher.lookup('gemini-4-carbon')!;
+    final hydrogen = matcher.lookup('gemini-4-hydrogen')!;
     expect(matcher.lookup('google/gemini-4-argon-preview:free'), same(carbon));
+    expect(matcher.lookup('google/gemini-4-neon-preview:free'), same(hydrogen));
     for (final id in [
       'gemini-4-hydrogen',
       'GOOGLE/GEMINI-4-HYDROGEN-PREVIEW:free',
+      'gemini-4-neon',
     ]) {
       final hydrogen = matcher.lookup(id)!;
       expect(hydrogen.limit, same(carbon.limit));
@@ -97,7 +100,7 @@ void main() {
     expect(lookupCatalogReasoningEfforts('gemini-4-unknown'), isNull);
     expect(
       aiProviderBuiltinDefaults.firstWhere((p) => p.id == 'gemini').models,
-      contains('gemini-4-hydrogen'),
+      containsAll(['gemini-4-hydrogen', 'gemini-4-neon']),
     );
   });
 
@@ -174,6 +177,22 @@ void main() {
         throwsArgumentError,
       );
     });
+
+    test('GPT-6 家族匹配带小版本的型号，专用配置优先', () {
+      final matcher = ModelCatalogMatcher(modelsCatalog);
+      for (final id in [
+        'gpt-6-next',
+        'gpt-6.2-next',
+        'openai/GPT-6.2-NEXT:free',
+      ]) {
+        expect(matcher.lookup(id), same(modelsCatalog['gpt-6']), reason: id);
+      }
+      expect(
+        matcher.lookup('gpt-6.1-sol-20261125'),
+        same(modelsCatalog['gpt-6-astra']),
+      );
+      expect(matcher.lookup('gpt-60.2-next'), isNull);
+    });
   });
 
   group('图片输入模态', () {
@@ -193,6 +212,7 @@ void main() {
         'claude-opus-4-6',
         'claude-haiku-4-5-20251001',
         'gemini-4-carbon',
+        'gemini-4-neon',
         'gemini-4-argon',
         'gemini-flash-latest',
         'qwen3.8-max',
@@ -345,6 +365,83 @@ void main() {
   group('default chat reasoning effort', () {
     const optionId = 'test-provider::deepseek-v4-flash';
 
+    test(
+      'unknown chat models offer all efforts and use the provider default',
+      () {
+        const unknownIds = ['custom-chat', 'openai/GPT-6.2-NEXT:free'];
+        final settings = AiSettings(
+          providers: [
+            _reasoningProvider.copyWith(
+              type: 'openai',
+              models: [
+                ...unknownIds,
+                'gpt-6.2-sol',
+                'grok-4.20-non-reasoning',
+                'deepseek-v4-flash-free',
+                'kimi-k2.5',
+              ],
+              imageModels: ['custom-image'],
+            ),
+          ],
+        );
+        final options = {
+          for (final option in settings.availableModelOptions)
+            option.model: option,
+        };
+        // 实例 id 与渠道类型不同；logo 按类型取，不能回落到 prv… / test-provider。
+        expect(options.values.map((option) => option.providerType).toSet(), {
+          'openai',
+        });
+
+        for (final id in unknownIds) {
+          final option = options[id]!;
+          expect(option.reasoningEfforts, [
+            'none',
+            'minimal',
+            'low',
+            'medium',
+            'high',
+            'xhigh',
+            'max',
+          ]);
+          final defaultEffort = reasoningEffortForOption(option, null);
+          expect(defaultEffort, 'none');
+          expect(resolveReasoningEffort(defaultEffort, modelId: id), isNull);
+          expect(
+            resolveSessionReasoningEffort(
+              providerId: option.providerId,
+              model: id,
+              persistedEffort: 'minimal',
+              settings: settings,
+            ),
+            'minimal',
+          );
+        }
+
+        expect(options['gpt-6.2-sol']!.reasoningEfforts, [
+          'low',
+          'medium',
+          'high',
+          'xhigh',
+          'max',
+        ]);
+        expect(
+          reasoningEffortForOption(options['gpt-6.2-sol'], null),
+          'medium',
+        );
+        expect(options['grok-4.20-non-reasoning']!.reasoningEfforts, isNull);
+        expect(options['deepseek-v4-flash-free']!.reasoningEfforts, isNull);
+        expect(options['kimi-k2.5']!.reasoningEfforts, ['none', 'on']);
+        expect(
+          settings
+              .availableModelOptionsForKind(AiModelKind.image)
+              .single
+              .reasoningEfforts,
+          isNull,
+        );
+      },
+    );
+
     test('round-trips in AI settings JSON and clears with the chat model', () {
       const settings = AiSettings(
         defaultChatModelId: optionId,
@@ -446,6 +543,12 @@ void main() {
         128000,
         ['low', 'medium', 'high', 'xhigh', 'max'],
       ),
+      (
+        'openai/GPT-6.2-SOL-preview:free',
+        1050000,
+        128000,
+        ['low', 'medium', 'high', 'xhigh', 'max'],
+      ),
       ('deepseek-flash', 1000000, 384000, ['none', 'low', 'high', 'max']),
       ('qwen3.8-max', 1000000, 128000, ['low', 'medium', 'xhigh']),
       ('qwen3.8-flash', 1000000, 128000, ['low', 'medium', 'xhigh']),
@@ -465,6 +568,7 @@ void main() {
         ['low', 'medium', 'high', 'xhigh', 'max'],
       ),
       ('gemini-4-carbon', 1000000, 64000, ['low', 'medium', 'high']),
+      ('gemini-4-neon', 1000000, 64000, ['low', 'medium', 'high', 'xhigh']),
       ('gemini-4-argon-preview', 1000000, 64000, ['low', 'medium', 'high']),
     ];
     for (final (id, context, output, efforts) in cases) {
@@ -548,6 +652,8 @@ void main() {
         'gpt-5',
         'gpt-5-mini',
         'gpt-6-astra',
+        'gpt-6.2-sol',
+        'gpt-6.2-next',
         'gpt-6-next',
         'kimi-k3',
         'kimi-k2.6',

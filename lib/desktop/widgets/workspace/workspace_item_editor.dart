@@ -18,7 +18,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:easy_localization/easy_localization.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
@@ -34,7 +34,7 @@ import '../../../shared/theme/theme.dart';
 import '../../../shared/widgets/media_asset_image.dart';
 import '../../../shared/widgets/md/reveric_markdown_editor.dart';
 import '../../../shared/widgets/name_assistant_button.dart';
-import '../agent_management/agent_model_settings_page.dart';
+import '../agent_management/ai_providers_page.dart';
 import '../../../shared/components/reveric_dialog.dart';
 import '../../../shared/components/reveric_button.dart';
 
@@ -500,7 +500,7 @@ class WorkspaceEntryEditor extends HookWidget {
       return;
     }
     if (!isImageGenerationConfigured) {
-      showAgentModelSettingsDialog(context);
+      showAiProviderSettingsDialog(context);
       return;
     }
     _showItemImageStyleDialog(

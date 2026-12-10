@@ -14,7 +14,7 @@
 //   .agents/rules/hooks.md
 //   .agents/rules/state-management.md
 //   .agents/rules/design-system.md
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import '../../../mobile/widgets/sheet.dart';
@@ -128,7 +128,9 @@ class ToolPermissionEditor extends HookConsumerWidget {
           ],
           onChanged: (value) => selection.value = value,
         ),
-        for (final action in toolPermissionActions)
+        for (final action in toolPermissionActions.where(
+          (action) => action != shellExecutePermission,
+        ))
           Padding(
             padding: const EdgeInsets.only(top: RevericSpacing.lg),
             child: Column(

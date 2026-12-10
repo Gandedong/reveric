@@ -29,44 +29,46 @@
 
 ## Sponsors
 
+Thanks to the teams below for supporting Reveric.
+
 <table width="100%">
   <tr>
-    <td width="50%" align="center" valign="top">
-      <a href="https://88api.ai/sign-up?aff=5q8X">
-        <img src=".github/images/88api-logo.png" alt="88API Token Aggregation Platform" height="80"/>
+    <td width="33.3%" align="center" valign="top">
+      <a href="https://88api.net/sign-up?aff=5q8X">
+        <img src=".github/images/88api-banner.png" alt="88API Token Aggregation Platform" height="60"/>
         <br/>
         <strong>88API Token Aggregation Platform</strong>
       </a>
-      <p align="center">
-        <a href="https://88api.ai/sign-up?aff=5q8X">
-          <img src=".github/images/88api-banner.png" alt="88API · 88api.ai" width="600"/>
-        </a>
-      </p>
-      <p align="left"><strong>Thank you to 88API for sponsoring this project!</strong></p>
-      <p align="left">Operated by a Hong Kong company, 88API is a unified multi-model API platform for developers, creators, and AI application users. It provides access to text, image, speech, and video models through a single interface, supporting AI coding, translation, content creation, voiceovers, image generation, and video generation. The platform offers high-quality DeepSeek compute, major international payment methods, invoicing, and enterprise-grade reliability.</p>
-      <p align="left"><a href="https://88api.ai/sign-up?aff=5q8X">Register through our referral link</a> to receive exclusive bonus credits!</p>
+      <p align="left">Run by a Hong Kong company, 88API provides access to text, image, speech, and video models through one API. It offers high-quality <strong>DeepSeek compute</strong>, major international payment methods, invoicing, and enterprise-grade reliability.</p>
+      <p align="left">🎁 <a href="https://88api.net/sign-up?aff=5q8X">Sign up through our referral link</a> to receive exclusive bonus credits.</p>
       <p align="left">
-        Website: <a href="https://88api.ai/">88api.ai</a><br/>
-        API Base URL: <code>https://api.88api.ai</code>
+        Website: <a href="https://88api.net/">88api.net</a><br/>
+        Docs: <a href="https://88api.net/en/docs/api/">88API API Reference</a>
       </p>
     </td>
-    <td width="50%" align="center" valign="top">
+    <td width="33.3%" align="center" valign="top">
       <a href="https://metaso.cn/minimax-h3/?s=Reveric">
-        <img src=".github/images/metaso-logo.png" alt="METASO" height="80"/>
+        <img src=".github/images/metaso-banner.png" alt="METASO" height="60"/>
         <br/>
-        <strong>MiniMax H3 Video Generation API | METASO</strong>
+        <strong>METASO · MiniMax H3 API</strong>
       </a>
-      <p align="center">
-        <a href="https://metaso.cn/minimax-h3/?s=Reveric">
-          <img src=".github/images/metaso-banner.png" alt="METASO · metaso.cn" width="600"/>
-        </a>
-      </p>
-      <p align="left"><strong>Thank you to METASO for sponsoring this project!</strong></p>
-      <p align="left">METASO offers cost-effective MiniMax H3 video generation: <strong>768P from just ¥0.09/s and 2K from just ¥0.15/s</strong>. It supports clips up to 30 seconds, native 2K, and synced audio. The API is <strong>OpenAI-compatible</strong> and also works with <strong>ComfyUI</strong>, so there is no GPU to deploy yourself.</p>
-      <p align="left">🎁 <a href="https://metaso.cn/minimax-h3/?s=Reveric">Register through the Reveric referral link</a> to receive bonus credits and exclusive offers.</p>
+      <p align="left">Cost-effective MiniMax H3 video generation backed by 8,000 GPUs: <strong>768P from CNY 0.01/s and 1080P from CNY 0.016/s</strong>. Supports direct 30-second video generation, an <strong>OpenAI-compatible API</strong>, and <strong>ComfyUI</strong> at a lower cost than self-hosting.</p>
+      <p align="left">🎁 <a href="https://metaso.cn/minimax-h3/?s=Reveric">Sign up through the Reveric referral link</a> for bonus credits and exclusive offers.</p>
       <p align="left">
-        Website: <a href="https://metaso.cn/minimax-h3/?s=Reveric">metaso.cn</a><br/>
-        API Base URL: <code>https://metaso.cn/api/minimax</code>
+        Website: <a href="https://metaso.cn/minimax-h3/?s=Reveric">metaso.cn</a>
+      </p>
+    </td>
+    <td width="33.3%" align="center" valign="top">
+      <a href="https://www.compshare.cn/video-studio?ytag=GPU_YY_YX_git_reveric">
+        <img src=".github/images/compshare-logo.png" alt="UCloud CompShare" height="60"/>
+        <br/>
+        <strong>UCloud CompShare · MiniMax H3</strong>
+      </a>
+      <p align="left">CompShare offers MiniMax H3 video generation, with <strong>768P starting at CNY 0.08/s</strong>. Use text prompts, first and last frames, or multimodal references to generate clips up to 30 seconds and upscale them to 4K. The service supports API access, high concurrency for businesses, and self-service invoicing.</p>
+      <p align="left">🎁 <a href="https://www.compshare.cn/video-studio?ytag=GPU_YY_YX_git_reveric">Sign up through the Reveric referral link</a> to receive free credits.</p>
+      <p align="left">
+        Website: <a href="https://www.compshare.cn/video-studio?ytag=GPU_YY_YX_git_reveric">compshare.cn</a><br/>
+        Docs: <a href="https://www.compshare.cn/docs/minimax-h3/api/minimax-h3-video-api">H3 Video API Documentation</a>
       </p>
     </td>
   </tr>
@@ -81,7 +83,7 @@
 - **Reads the Whole Work on Demand**: The agent finds the chapters and settings it needs, so you never paste character sheets into the chat.
 - **The Agent Operates Every Module**: Novel, screenplay, canvas, 3D Director Stage, and Editing Suite: the agent works hands-on in all of them.
 - **Assets Generated for You**: Character looks, storyboard references, video clips, and audio are generated by the agent straight onto the canvas.
-- **Local-First, Bring Your Own Key**: Your work stays in a local SQLite database. Connect directly to OpenAI, Anthropic, Gemini, DeepSeek, Seedance, H3, or a self-hosted gateway.
+- **Local-First, Bring Your Own Key**: Your work stays in a local SQLite database. Connect directly to OpenAI, Anthropic, Gemini, DeepSeek, Seedance, HappyWan, H3, MAGI-2, Bach, or a self-hosted gateway.
 
 ![Reveric Home](.github/images/home.png)
 
@@ -239,23 +241,27 @@ Reveric natively supports leading generative image models across the Infinite Ca
 
 | Model / Family | Key Models | Core Capabilities | Integration Channels |
 | :--- | :--- | :--- | :--- |
-| **ByteDance Seedream** | Seedream 5.0 (Pro/Flash/Lite), 4.5, 4.0 | 2K-4K resolution, multi-image conditioning (14+ references), adaptive aspect ratios | Volcengine Ark official API |
-| **Alibaba Wan & Qwen Image** | Wan 2.7 Image Pro, Qwen Image 3.0 / 2.1 | Up to 4K output, reference blending, high-fidelity inpainting and image editing | Alibaba DashScope / Compatible endpoints |
-| **OpenAI** | GPT Image (gpt-image-2 / 1.5), DALL-E 3 | 2K-4K rendering, concept design illustration, character look references | Official API |
-| **Google Gemini** | Gemini 3.1 Flash Image, Gemini Nano Banana 2.1 | Fast generation, multimodal reference parsing, dynamic aspect ratios | Official API |
-| **Gateways & Custom Relays** | Unified dispatch for all above models | Unified request schemas, load distribution, and automated failover | OpenRouter, AtlasCloud, AxonHub, OneAPI |
+| **ByteDance Seedream** | Seedream 5.5, 5.0 (Pro/Flash/Lite), 4.5, 4.0 | 2K-4K resolution, multi-image conditioning (14+ references), adaptive aspect ratios | Volcengine Ark official API |
+| **Alibaba Wan & Qwen Image** | Wan 2.7 Image Pro, Qwen Image 3.0 (Pro) / 2.1 | Up to 4K output, reference blending, high-fidelity inpainting and image editing | Alibaba DashScope / UCloud CompShare / Compatible endpoints |
+| **OpenAI** | GPT Image (gpt-image-2.6 / 2.5 / 2 / 1.5), DALL-E 3 | 2K-4K rendering, concept design illustration, character look references | Official API |
+| **Google Gemini** | Gemini 3.1 Flash Image, Gemini 3 Pro Image, Gemini Nano Banana 2.1 | Fast generation, multimodal reference parsing, dynamic aspect ratios | Official API |
+| **MiniMax / Agnes / Other Image Models** | MiniMax-H3-Image, Agnes Image 2.5 / 2.1 Flash, FLUX 3 / FLUX.2, Midjourney v8.2 | 1K-4K output, multi-image reference blending, stylized illustration | MiniMax / UCloud CompShare / Agnes AI / OpenRouter / AtlasCloud |
+| **Gateways & Custom Relays** | Unified dispatch for all above models | Unified request schemas, load distribution, and automated failover | OpenRouter, AtlasCloud, 88API, PureFox, AxonHub, OneAPI |
 
 ### 3. Video Generation Models
 
-Reveric integrates major video generation models into short drama production and the Infinite Canvas, with first/last frame control, multiple reference images, flexible aspect ratios, and camera movement controls:
+Reveric integrates major video generation models into short drama production and the Infinite Canvas, with first/last frame control, multimodal references, video editing and extension, flexible aspect ratios, and camera movement controls:
 
 | Model / Family | Key Models | Core Capabilities | Integration Channels |
 | :--- | :--- | :--- | :--- |
-| **ByteDance Seedance** | Doubao Seedance 2.5 / 2.0 | First/last frame control, multiple reference images (up to 30+), adaptive aspect ratios | Volcengine Ark official API |
-| **Alibaba Wan** | Wan 2.7, Wan 2.6, Wan 2.5 | Cinematic texture, first/last keyframe control, stable motion in dynamic scenes | Alibaba DashScope / Compatible endpoints |
-| **MiniMax Hailuo** | Hailuo 3 Max, Hailuo 2.3, Hailuo 02 | Nuanced human motion, flexible aspect ratios (16:9, 9:16, 21:9), first/last frame control | MiniMax official API / Aggregator |
-| **Kuaishou Kling** | Kling v3.0 (Pro/Std/4K/Turbo), Kling O1 | 4K resolution, first/last frame locking, cinematic camera motion, multiple aspect ratios | OpenRouter / AtlasCloud / Compatible gateways |
-| **Gateways & Custom Relays** | Unified dispatch for all above models | One protocol for multiple video models with automatic failover | OpenRouter, AtlasCloud, AxonHub, OneAPI |
+| **ByteDance Seedance** | Doubao Seedance 2.5 / 2.5 Flash / 2.0 (Fast/Mini) | First/last frame control, multimodal references (up to 50 assets, 30 images), up to 30s, synced audio | Volcengine Ark / AtlasCloud / OpenRouter / 88API / METASO |
+| **Alibaba Wan (HappyWan / Wan)** | HappyWan / HappyWan Prime, Wan 3.0 / 3.0 Prime, Wan 2.7 / 2.6, HappyHorse 1.1 | Up to 45s (HappyWan), video editing & extension, multimodal references (up to 70 assets), synced audio | Qwen / Alibaba DashScope / AtlasCloud / 88API |
+| **Bach** | Bach-1.0-Pro, Bach-1.0-Pro-Ads | 1080P / 4K output, 5–16s, first/last frame, multimodal references (up to 12), video editing & native audio | Bach official API |
+| **Sand AI (MAGI-2)** | MAGI-2 | 1080P, 4–30s, first/last frame, multimodal references (up to 20 image/video/audio assets), native synced audio | Sand AI official API / AtlasCloud / 88API |
+| **MiniMax Hailuo (H3 / Hailuo)** | MiniMax H3 (Max/Fast), Hailuo 2.3 | Native 2K & 4K upscaling, up to 30s, synced audio, first/last frame & multimodal references (up to 12) | MiniMax official API / METASO / UCloud CompShare / AtlasCloud / OpenRouter |
+| **Kuaishou Kling** | Kling v4.0, Kling v3.0 (Pro/Std/4K/Turbo), Kling O3 / O1 | 4K resolution, up to 30s (v4.0), first/middle/last frame control, image/video references, multiple aspect ratios | AtlasCloud / OpenRouter / Compatible gateways |
+| **Other Leading Video Models** | Google Veo 3.1, Vidu Q4 Preview / Q3, Agnes Video 2.5, Grok Imagine Video 1.5, Runway Gen-4.5, PixVerse V6 / C1 | 2K-4K generation, first/last frame locking, multi-image references, and diverse stylistic video generation | Agnes AI / OpenRouter / AtlasCloud / 88API / Compatible gateways |
+| **Gateways & Custom Relays** | Unified dispatch for all above models | One protocol for multiple video models with automatic failover | OpenRouter, AtlasCloud, 88API, 91Token, PureFox, AxonHub, OneAPI |
 
 ---
 
@@ -310,7 +316,13 @@ Scan the QR code or [join via link](https://qm.qq.com/q/Ap8pfOWHDO) (group numbe
 
 ## License
 
-Licensed under the [AGPLv3](./LICENSE). See [NOTICES](./NOTICES) for additional terms and third-party notices. For commercial licensing inquiries, contact [bababaa261@gmail.com](mailto:bababaa261@gmail.com).
+Reveric is licensed under the [Reveric Source Available License 1.0](./LICENSE) (a source-available license, not an OSI-approved open-source license). See [NOTICES](./NOTICES) for attribution requirements and third-party notices.
+
+- **Permitted for free**: Personal and internal team/studio use (self-hosting) of unmodified Reveric, open-source modifications whose full source code is publicly released under this license, and commercial monetization of creative outputs (novels, screenplays, storyboards, videos, etc.) created with Reveric.
+- **Commercial license required**: Closed-source or private modifications (without publishing modified source code), as well as reselling, repackaging, white-labeling, paid deployment or custom delivery, commercial product integration, or offering Reveric as a hosted/external service without prior written authorization, are prohibited.
+- **Historical releases**: Versions previously released under AGPLv3 remain governed by AGPLv3.
+
+For commercial licensing inquiries, contact [bababaa261@gmail.com](mailto:bababaa261@gmail.com).
 
 ---
 

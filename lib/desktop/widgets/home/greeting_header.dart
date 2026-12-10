@@ -10,7 +10,7 @@
 //   assets/translations/en/production.json
 //   assets/translations/zh-CN/production.json
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../shared/components/reveric_button.dart';
 import '../../../shared/localization/app_localization.dart';
@@ -36,11 +36,13 @@ class GreetingHeader extends StatelessWidget {
   const GreetingHeader({
     super.key,
     required this.onQuickStart,
+    this.onDistill,
     required this.onCreateNovel,
     required this.createLabel,
     required this.onImport,
     required this.importLabel,
     this.onOpenCanvasGallery,
+    this.galleryGuideKey,
     required this.username,
     required this.featuredTitle,
     required this.headerGestureExclusionKey,
@@ -48,6 +50,7 @@ class GreetingHeader extends StatelessWidget {
 
   /// 为 null 时不显示快速开书（剧本库）。
   final VoidCallback? onQuickStart;
+  final VoidCallback? onDistill;
   final VoidCallback onCreateNovel;
   final String createLabel;
 
@@ -55,6 +58,7 @@ class GreetingHeader extends StatelessWidget {
   final VoidCallback? onImport;
   final String importLabel;
   final VoidCallback? onOpenCanvasGallery;
+  final GlobalKey? galleryGuideKey;
   final String? username;
   final String? featuredTitle;
   final GlobalKey headerGestureExclusionKey;
@@ -132,16 +136,24 @@ class GreetingHeader extends StatelessWidget {
               runSpacing: RevericSpacing.sm,
               children: [
                 if (onOpenCanvasGallery case final openGallery?)
-                  RevericButton.secondary(
-                    label: context.t(LocaleKeys.productionCanvasGallery),
-                    icon: RevericIcons.public,
-                    onPressed: openGallery,
+                  KeyedSubtree(
+                    key: galleryGuideKey,
+                    child: RevericButton.secondary(
+                      label: context.t(LocaleKeys.productionCanvasGallery),
+                      icon: RevericIcons.public,
+                      onPressed: openGallery,
+                    ),
                   ),
                 if (onImport != null)
                   OutlinedButton.icon(
                     onPressed: onImport,
                     icon: const RevericIcon(RevericIcons.upload, size: 16),
                     label: Text(importLabel),
+                  ),
+                if (onDistill case final distill?)
+                  OutlinedButton(
+                    onPressed: distill,
+                    child: Text(context.t(LocaleKeys.libraryDistill)),
                   ),
                 // 新建作品 — 有快速开书时是次按钮（outlined），走完整表单对话框；
                 // 没有时它就是唯一的主操作。

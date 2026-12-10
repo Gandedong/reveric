@@ -41,21 +41,17 @@ import '../../shared/widgets/plugin_view/navigation.dart';
 import '../../shared/widgets/plugin_view/page.dart';
 import '../../shared/models/plugin/view.dart';
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../../shared/components/dialog_feedback.dart';
-import '../../shared/database/app_database.dart';
 import '../../shared/localization/app_localization.dart';
 import '../../shared/localization/locale_keys.dart';
 import '../../shared/widgets/quick_start_idea.dart';
-import '../../shared/models/ai_session_mode.dart';
-import '../../shared/models/ai_shortcut_action.dart';
 import '../../shared/models/content_kind.dart';
 import '../../shared/models/novel_agent_skill.dart';
 import '../../shared/models/subagent.dart';
-import '../../shared/providers/ai_mode_processing.dart';
 import '../../shared/models/novel.dart';
 import '../../shared/providers/novel_providers.dart';
 import '../../shared/providers/novel_agent_skill_providers.dart';
@@ -71,8 +67,6 @@ import '../../shared/widgets/guide/trigger.dart';
 import '../../shared/widgets/settings/leave_guard.dart';
 import '../../shared/widgets/unsaved_changes_dialog.dart';
 import '../../shared/services/demo_novel.dart';
-import '../widgets/agent_management/ai_shortcut_action_edit_panel.dart';
-import '../widgets/agent_management/agent_model_settings_page.dart';
 import '../widgets/agent_management/plugins_page.dart';
 import '../widgets/agent_management/ai_assistant_page.dart';
 import '../widgets/agent_management/ai_providers_page.dart';
@@ -80,7 +74,6 @@ import '../widgets/agent_management/mcp_page.dart';
 import '../widgets/agent_management/expert_team_page.dart';
 import '../features/agent_skills/setup_panel.dart';
 import '../features/agent_skills/setup_edit_panel.dart';
-import '../features/agent_skills/skill_revision_history_dialog.dart';
 import '../widgets/desktop_window_frame.dart';
 import '../widgets/desktop_save_shortcut.dart';
 import '../widgets/novel_create_submitter.dart';
@@ -88,6 +81,7 @@ import '../widgets/novel_form_dialog.dart';
 import '../widgets/novel_import_dialog.dart';
 import '../../shared/services/screenplay_import.dart';
 import '../../shared/widgets/screenplay/import_dialog.dart';
+import '../features/asset/asset_library_view.dart';
 import '../features/production/package_actions.dart';
 import '../features/canvas_gallery/page.dart';
 import '../widgets/home/library_home_panel.dart';
@@ -97,25 +91,12 @@ import '../widgets/agent_management/subagent_prompt_edit_panel.dart';
 import '../widgets/community_row.dart';
 import '../widgets/user_profile_bar.dart';
 import '../widgets/update_entry.dart';
-import 'home_management_lists.dart';
 import '../features/reading/reading_page.dart';
 import 'settings/usage_page.dart';
 import 'workspace_editor_page.dart';
 import '../../shared/components/reveric_dialog.dart';
 
 final _log = AppLogger.forModule('Home');
-
-final _recentSessionsProvider = StreamProvider.family<List<AiChatSession>, int>(
-  (ref, limit) {
-    final db = ref.watch(appDatabaseProvider);
-    return db.aiChatSessionDao.watchRecent(
-      limit: limit,
-      mode: AiSessionMode.chat.value,
-    );
-  },
-);
-
-final _homeSessionsExpanded = ValueNotifier(false);
 
 sealed class _HomeContentSelection {
   const _HomeContentSelection();
@@ -128,6 +109,10 @@ final class _HomeLibrarySelection extends _HomeContentSelection {
   final String contentKind;
 }
 
+final class _HomeAssetLibrarySelection extends _HomeContentSelection {
+  const _HomeAssetLibrarySelection();
+}
+
 final class _HomeSubAgentSelection extends _HomeContentSelection {
   const _HomeSubAgentSelection(this.agent);
 
@@ -138,10 +123,6 @@ final class _HomeSubAgentPromptSelection extends _HomeContentSelection {
   const _HomeSubAgentPromptSelection(this.agent);
 
   final SubAgent agent;
-}
-
-final class _HomeAgentModelSettingsSelection extends _HomeContentSelection {
-  const _HomeAgentModelSettingsSelection();
 }
 
 final class _HomeExpertTeamSelection extends _HomeContentSelection {
@@ -182,16 +163,6 @@ final class _HomeGlobalSkillSelection extends _HomeContentSelection {
   final NovelAgentSkillModel? skill;
 }
 
-final class _HomeShortcutActionSelection extends _HomeContentSelection {
-  const _HomeShortcutActionSelection(this.action);
-
-  final AiShortcutActionDefinition action;
-}
-
-final class _HomeShortcutActionListSelection extends _HomeContentSelection {
-  const _HomeShortcutActionListSelection();
-}
-
 final class _HomePluginPageSelection extends _HomeContentSelection {
   const _HomePluginPageSelection(this.view);
 
@@ -229,9 +200,6 @@ Widget _buildGlobalSkillEditor({
     headerTrailingInset: DesktopWindowFrame.trailingInset,
     onBack: onBack,
     // 新建草稿还没有任何版本，保存后才出现历史入口。
-    onOpenHistory: activeSkill == null
-        ? null
-        : () => showSkillRevisionHistoryDialog(context, skill: activeSkill!),
     onHasChangesChanged: onHasChangesChanged,
     onRegisterSave: onRegisterSave,
     onRegisterHasChanges: onRegisterHasChanges,
@@ -292,7 +260,6 @@ class NovelHomePage extends HookConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = RevericTheme.colorsOf(context);
     final novelsAsync = ref.watch(novelsProvider);
-    final recentSessionsAsync = ref.watch(_recentSessionsProvider(3));
     final selection = useState<_HomeContentSelection>(
       const _HomeLibrarySelection(contentKindNovel),
     );
@@ -314,15 +281,12 @@ class NovelHomePage extends HookConsumerWidget {
     final editPanelHeaderKey = useMemoized(() => GlobalKey(), []);
     final subAgentHasChanges = useState(false);
     final skillHasChanges = useState(false);
-    final shortcutActionHasChanges = useState(false);
     final activeAgentPanelSave = useRef<Future<bool> Function()?>(null);
     final activeAgentPanelHasChanges = useRef<bool Function()?>(null);
     final activeAgentPanelIsBlankCreateDraft = useRef<bool Function()?>(null);
     final pluginPageHasChanges = useRef<bool Function()?>(null);
-    // 供应商草稿、MCP 编辑表单沿用设置区的离开守卫，切换侧栏前由它们自行询问。
+    // 供应商草稿、MCP 与快捷方式编辑表单沿用设置区的离开守卫，切换侧栏前由它们自行询问。
     final settingsLeave = useMemoized(SettingsLeaveController.new);
-    final sessionsExpanded = _homeSessionsExpanded;
-    useListenable(sessionsExpanded);
     // 快速开书：占位建书后直接进编辑器，其余设定交给创作向导 onboarding。
     // 从首页顶栏直接触发（无对话框可关），故不做 dialog pop。
     Future<void> quickStartNovel() async {
@@ -607,7 +571,7 @@ class NovelHomePage extends HookConsumerWidget {
       showNovelAdaptationDialog(context, ref, novel);
     }
 
-    Future<void> openImportNovelDialog() async {
+    Future<void> openImportNovelDialog({bool distill = false}) async {
       final file = await openFile(
         acceptedTypeGroups: [
           const XTypeGroup(label: 'text', extensions: ['txt']),
@@ -622,13 +586,13 @@ class NovelHomePage extends HookConsumerWidget {
       final importService = NovelImportService(actions: actions);
       final messenger = ScaffoldMessenger.of(context);
       final navigator = Navigator.of(context);
-      late final ParsedNovelImport parsed;
+      final NovelImportResult? importResult;
       try {
-        parsed = await importService.parseTxtFile(filePath);
+        final parsed = await importService.parseTxtFile(filePath);
+        if (!context.mounted) {
+          return;
+        }
         if (parsed.chapters.isEmpty) {
-          if (!context.mounted) {
-            return;
-          }
           // 提示里带了章节标题的格式要求，多留些时间读完。
           messenger.showSnackBar(
             SnackBar(
@@ -638,43 +602,43 @@ class NovelHomePage extends HookConsumerWidget {
           );
           return;
         }
-      } catch (error) {
-        if (!context.mounted) {
-          return;
-        }
-        messenger.showSnackBar(
-          SnackBar(content: Text(context.t(LocaleKeys.libraryImportTxtFailed))),
-        );
-        return;
-      }
-
-      if (!context.mounted) {
-        return;
-      }
-      final importResult = await showRevericDialog<NovelImportResult>(
-        context: context,
-        builder: (_) => NovelImportDialog(
-          filePath: filePath,
-          parsed: parsed,
-          onSubmit:
-              ({
-                required title,
-                required description,
-                required category,
-                required type,
-                required tags,
-              }) {
-                return importService.importTxt(
+        importResult = distill
+            ? await importService.importParsed(parsed)
+            : await showRevericDialog<NovelImportResult>(
+                context: context,
+                builder: (_) => NovelImportDialog(
                   filePath: filePath,
-                  title: title,
-                  description: description,
-                  category: category,
-                  type: type,
-                  tags: tags,
-                );
-              },
-        ),
-      );
+                  parsed: parsed,
+                  onSubmit:
+                      ({
+                        required title,
+                        required description,
+                        required category,
+                        required type,
+                        required tags,
+                      }) {
+                        return importService.importTxt(
+                          filePath: filePath,
+                          title: title,
+                          description: description,
+                          category: category,
+                          type: type,
+                          tags: tags,
+                        );
+                      },
+                ),
+              );
+      } catch (error, stackTrace) {
+        _log.error('Import novel failed', error: error, stackTrace: stackTrace);
+        if (context.mounted) {
+          messenger.showSnackBar(
+            SnackBar(
+              content: Text(context.t(LocaleKeys.libraryImportTxtFailed)),
+            ),
+          );
+        }
+        return;
+      }
       if (!context.mounted || importResult == null) {
         return;
       }
@@ -692,11 +656,19 @@ class NovelHomePage extends HookConsumerWidget {
         ),
       );
 
+      final importedNovelId = importResult.novelId;
+      final kickoffTitle = distill
+          ? context.t(LocaleKeys.libraryDistill)
+          : null;
       navigator.push(
         MaterialPageRoute(
           builder: (_) => WorkspaceEditorPage(
-            novelId: importResult.novelId,
+            novelId: importedNovelId,
             openChatOnEntry: true,
+            initialChatKickoffPrompt: distill
+                ? novelDistillationKickoffPrompt
+                : null,
+            initialChatKickoffTitle: kickoffTitle,
           ),
         ),
       );
@@ -739,17 +711,13 @@ class NovelHomePage extends HookConsumerWidget {
           _HomeSubAgentPromptSelection(agent: final nextAgent),
         ) =>
           currentAgent.id == nextAgent.id,
-        (
-          _HomeAgentModelSettingsSelection(),
-          _HomeAgentModelSettingsSelection(),
-        ) =>
-          true,
         (_HomeExpertTeamSelection(), _HomeExpertTeamSelection()) => true,
         (_HomeAiProvidersSelection(), _HomeAiProvidersSelection()) => true,
         (_HomeAiAssistantSelection(), _HomeAiAssistantSelection()) => true,
         (_HomeMcpSelection(), _HomeMcpSelection()) => true,
         (_HomePluginsSelection(), _HomePluginsSelection()) => true,
         (_HomeSettingsSelection(), _HomeSettingsSelection()) => true,
+        (_HomeAssetLibrarySelection(), _HomeAssetLibrarySelection()) => true,
         (_HomeUsageSelection(), _HomeUsageSelection()) => true,
         (_HomeSkillListSelection(), _HomeSkillListSelection()) => true,
         (
@@ -757,16 +725,6 @@ class NovelHomePage extends HookConsumerWidget {
           _HomeGlobalSkillSelection(skill: final nextSkill),
         ) =>
           currentSkill?.id == nextSkill?.id,
-        (
-          _HomeShortcutActionSelection(action: final currentAction),
-          _HomeShortcutActionSelection(action: final nextAction),
-        ) =>
-          currentAction.id == nextAction.id,
-        (
-          _HomeShortcutActionListSelection(),
-          _HomeShortcutActionListSelection(),
-        ) =>
-          true,
         (
           _HomePluginPageSelection(view: final currentView),
           _HomePluginPageSelection(view: final nextView),
@@ -783,7 +741,6 @@ class NovelHomePage extends HookConsumerWidget {
         _HomeSubAgentPromptSelection() => subAgentHasChanges.value,
         _HomeGlobalSkillSelection() =>
           activeAgentPanelHasChanges.value?.call() ?? skillHasChanges.value,
-        _HomeShortcutActionSelection() => shortcutActionHasChanges.value,
         _HomePluginPageSelection() =>
           pluginPageHasChanges.value?.call() ?? false,
         _ => false,
@@ -805,8 +762,6 @@ class NovelHomePage extends HookConsumerWidget {
           subAgentHasChanges.value = false;
         case _HomeGlobalSkillSelection():
           skillHasChanges.value = false;
-        case _HomeShortcutActionSelection():
-          shortcutActionHasChanges.value = false;
         default:
           break;
       }
@@ -870,12 +825,9 @@ class NovelHomePage extends HookConsumerWidget {
 
     _HomeContentSelection listSelectionForCurrentEdit() {
       return switch (selection.value) {
-        _HomeSubAgentSelection() => const _HomeExpertTeamSelection(),
-        _HomeSubAgentPromptSelection() =>
-          const _HomeAgentModelSettingsSelection(),
+        _HomeSubAgentSelection() ||
+        _HomeSubAgentPromptSelection() => const _HomeExpertTeamSelection(),
         _HomeGlobalSkillSelection() => const _HomeSkillListSelection(),
-        _HomeShortcutActionSelection() =>
-          const _HomeShortcutActionListSelection(),
         _ => const _HomeLibrarySelection(contentKindNovel),
       };
     }
@@ -898,16 +850,6 @@ class NovelHomePage extends HookConsumerWidget {
       );
     }
 
-    AiShortcutActionDefinition newShortcutActionDraft() {
-      return AiShortcutActionDefinition(
-        id: '__new__${DateTime.now().microsecondsSinceEpoch}',
-        name: '',
-        prompt: '',
-        locations: const <AiShortcutActionLocation>[],
-        sortOrder: 0,
-      );
-    }
-
     final contentSelection = selection.value;
     final homeGuideKeys = useMemoized(
       () => (
@@ -915,8 +857,13 @@ class NovelHomePage extends HookConsumerWidget {
         screenplay: GlobalKey(),
         canvas: GlobalKey(),
         models: GlobalKey(),
+        skills: GlobalKey(),
+        subagents: GlobalKey(),
+        plugins: GlobalKey(),
+        usage: GlobalKey(),
       ),
     );
+    final galleryGuideKey = useMemoized(GlobalKey.new);
     useAutoGuideTour(
       ref: ref,
       tourId: GuideTourId.home,
@@ -927,6 +874,11 @@ class NovelHomePage extends HookConsumerWidget {
           icon: RevericIcons.menu_book_rounded,
           title: ctx.t(LocaleKeys.onboardingGuideHomeNovelTitle),
           description: ctx.t(LocaleKeys.onboardingGuideHomeNovelBody),
+          onBeforeEnter: () {
+            unawaited(
+              selectContent(const _HomeLibrarySelection(contentKindNovel)),
+            );
+          },
         ),
         GuideStep(
           id: 'home_screenplay',
@@ -934,6 +886,11 @@ class NovelHomePage extends HookConsumerWidget {
           icon: RevericIcons.movie_outlined,
           title: ctx.t(LocaleKeys.onboardingGuideHomeScreenplayTitle),
           description: ctx.t(LocaleKeys.onboardingGuideHomeScreenplayBody),
+          onBeforeEnter: () {
+            unawaited(
+              selectContent(const _HomeLibrarySelection(contentKindScreenplay)),
+            );
+          },
         ),
         GuideStep(
           id: 'home_canvas',
@@ -941,6 +898,23 @@ class NovelHomePage extends HookConsumerWidget {
           icon: RevericIcons.flow_arrow,
           title: ctx.t(LocaleKeys.onboardingGuideHomeCanvasTitle),
           description: ctx.t(LocaleKeys.onboardingGuideHomeCanvasBody),
+          onBeforeEnter: () {
+            unawaited(
+              selectContent(const _HomeLibrarySelection(contentKindCanvas)),
+            );
+          },
+        ),
+        GuideStep(
+          id: 'home_gallery',
+          targetKey: galleryGuideKey,
+          icon: RevericIcons.public,
+          title: ctx.t(LocaleKeys.onboardingGuideHomeGalleryTitle),
+          description: ctx.t(LocaleKeys.onboardingGuideHomeGalleryBody),
+          onBeforeEnter: () {
+            unawaited(
+              selectContent(const _HomeLibrarySelection(contentKindCanvas)),
+            );
+          },
         ),
         GuideStep(
           id: 'home_models',
@@ -948,15 +922,73 @@ class NovelHomePage extends HookConsumerWidget {
           icon: RevericIcons.hub_outlined,
           title: ctx.t(LocaleKeys.onboardingGuideHomeModelsTitle),
           description: ctx.t(LocaleKeys.onboardingGuideHomeModelsBody),
-          primaryActionLabel: selection.value is! _HomeAiProvidersSelection
-              ? ctx.t(LocaleKeys.onboardingGuideGoProviders)
-              : null,
-          onPrimaryAction: selection.value is! _HomeAiProvidersSelection
-              ? () => selectContent(const _HomeAiProvidersSelection())
-              : null,
+          onBeforeEnter: () {
+            unawaited(selectContent(const _HomeAiProvidersSelection()));
+          },
+          childTours: const [GuideTourId.aiProviders],
+        ),
+        GuideStep(
+          id: 'home_usage',
+          targetKey: homeGuideKeys.usage,
+          icon: RevericIcons.bar_chart_outlined,
+          title: ctx.t(LocaleKeys.onboardingGuideHomeUsageTitle),
+          description: ctx.t(LocaleKeys.onboardingGuideHomeUsageBody),
+          onBeforeEnter: () {
+            unawaited(selectContent(const _HomeUsageSelection()));
+          },
+        ),
+        GuideStep(
+          id: 'home_skills',
+          targetKey: homeGuideKeys.skills,
+          icon: RevericIcons.auto_awesome_outlined,
+          title: ctx.t(LocaleKeys.onboardingGuideHomeSkillsTitle),
+          description: ctx.t(LocaleKeys.onboardingGuideHomeSkillsBody),
+          onBeforeEnter: () {
+            unawaited(selectContent(const _HomeSkillListSelection()));
+          },
+          childTours: const [GuideTourId.skills],
+        ),
+        GuideStep(
+          id: 'home_subagents',
+          targetKey: homeGuideKeys.subagents,
+          icon: RevericIcons.groups_outlined,
+          title: ctx.t(LocaleKeys.onboardingGuideHomeSubagentsTitle),
+          description: ctx.t(LocaleKeys.onboardingGuideHomeSubagentsBody),
+          onBeforeEnter: () {
+            unawaited(selectContent(const _HomeExpertTeamSelection()));
+          },
+          childTours: const [GuideTourId.subagents],
+        ),
+        GuideStep(
+          id: 'home_plugins',
+          targetKey: homeGuideKeys.plugins,
+          icon: RevericIcons.layers_outlined,
+          title: ctx.t(LocaleKeys.onboardingGuideHomePluginsTitle),
+          description: ctx.t(LocaleKeys.onboardingGuideHomePluginsBody),
+          onBeforeEnter: () {
+            unawaited(selectContent(const _HomePluginsSelection()));
+          },
         ),
       ],
+      onClosed: (completed) {
+        if (!completed) {
+          return;
+        }
+        unawaited(selectContent(const _HomeLibrarySelection(contentKindNovel)));
+      },
     );
+    useOnListenableChange(guideTourChain.current, () {
+      switch (guideTourChain.current.value) {
+        case GuideTourId.aiProviders:
+          unawaited(selectContent(const _HomeAiProvidersSelection()));
+        case GuideTourId.skills:
+          unawaited(selectContent(const _HomeSkillListSelection()));
+        case GuideTourId.subagents:
+          unawaited(selectContent(const _HomeExpertTeamSelection()));
+        case GuideTourId.home || null:
+          break;
+      }
+    });
 
     HomeLibraryPanel buildLibraryPanel(String contentKind) {
       return HomeLibraryPanel(
@@ -965,6 +997,7 @@ class NovelHomePage extends HookConsumerWidget {
         novelsAsync: novelsAsync,
         headerGestureExclusionKey: greetingHeaderKeys[contentKind]!,
         onQuickStart: quickStartNovel,
+        onDistill: () => openImportNovelDialog(distill: true),
         onCreateNovel: () => openCreateNovelDialog(contentKind),
         onImportNovel: contentKind == contentKindCanvas
             ? () => importCanvasFromShelf(context)
@@ -975,6 +1008,9 @@ class NovelHomePage extends HookConsumerWidget {
                   builder: (_) => const CanvasGalleryPage(),
                 ),
               )
+            : null,
+        galleryGuideKey: contentKind == contentKindCanvas
+            ? galleryGuideKey
             : null,
         onImportScreenplay: importScreenplay,
         onCreateDemoNovel: () => createDemoNovelWithNavigation(context, ref),
@@ -1014,18 +1050,9 @@ class NovelHomePage extends HookConsumerWidget {
     }
 
     final mainContent = switch (contentSelection) {
-      _HomeAgentModelSettingsSelection() => AgentModelSettingsPage(
-        headerGestureExclusionKey: editPanelHeaderKey,
-        headerTrailingInset: DesktopWindowFrame.trailingInset,
-        onEditPrompt: (agent) {
-          selectContent(_HomeSubAgentPromptSelection(agent));
-        },
-      ),
       _HomeAiProvidersSelection() => AiProvidersPage(
         headerGestureExclusionKey: editPanelHeaderKey,
         headerTrailingInset: DesktopWindowFrame.trailingInset,
-        onOpenModelSettings: () =>
-            selectContent(const _HomeAgentModelSettingsSelection()),
       ),
       _HomeAiAssistantSelection() => AiAssistantPage(
         headerGestureExclusionKey: editPanelHeaderKey,
@@ -1053,6 +1080,9 @@ class NovelHomePage extends HookConsumerWidget {
         onOpen: (agent) {
           selectContent(_HomeSubAgentSelection(agent));
         },
+        onEditPrompt: (agent) {
+          selectContent(_HomeSubAgentPromptSelection(agent));
+        },
         onCreate: () {
           selectContent(_HomeSubAgentSelection(newSubAgentDraft()));
         },
@@ -1075,7 +1105,7 @@ class NovelHomePage extends HookConsumerWidget {
         headerGestureExclusionKey: editPanelHeaderKey,
         headerTrailingInset: DesktopWindowFrame.trailingInset,
         onBack: () {
-          selectContent(const _HomeAgentModelSettingsSelection());
+          selectContent(const _HomeExpertTeamSelection());
         },
         onSaved: handleEntitySaved,
         onHasChangesChanged: (hasChanges) {
@@ -1116,29 +1146,6 @@ class NovelHomePage extends HookConsumerWidget {
         onRegisterIsBlankCreateDraft: (isBlank) =>
             activeAgentPanelIsBlankCreateDraft.value = isBlank,
       ),
-      _HomeShortcutActionListSelection() => HomeShortcutActionGridPage(
-        headerGestureExclusionKey: editPanelHeaderKey,
-        headerTrailingInset: DesktopWindowFrame.trailingInset,
-        onOpen: (action) {
-          selectContent(_HomeShortcutActionSelection(action));
-        },
-        onCreate: () {
-          selectContent(_HomeShortcutActionSelection(newShortcutActionDraft()));
-        },
-      ),
-      _HomeShortcutActionSelection(:final action) => AiShortcutActionEditPanel(
-        action: action,
-        headerGestureExclusionKey: editPanelHeaderKey,
-        headerTrailingInset: DesktopWindowFrame.trailingInset,
-        onBack: () {
-          selectContent(const _HomeShortcutActionListSelection());
-        },
-        onSaved: handleEntitySaved,
-        onHasChangesChanged: (hasChanges) {
-          shortcutActionHasChanges.value = hasChanges;
-        },
-        onRegisterSave: (save) => activeAgentPanelSave.value = save,
-      ),
       _HomePluginPageSelection(:final view) => PluginPageRegion(
         key: ValueKey('plugin-page:${view.pluginId}/${view.id}'),
         view: view,
@@ -1151,6 +1158,17 @@ class NovelHomePage extends HookConsumerWidget {
         },
         onRegisterHasChanges: (hasChanges) =>
             pluginPageHasChanges.value = hasChanges,
+      ),
+      _HomeAssetLibrarySelection() => AssetLibraryView(
+        headerGestureExclusionKey: editPanelHeaderKey,
+        headerTrailingInset: DesktopWindowFrame.trailingInset,
+        onOpenWork: (novelId) {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => WorkspaceEditorPage(novelId: novelId),
+            ),
+          );
+        },
       ),
       // 两个库同时挂载、只切换可见的那个：集合作品流不会随切换被释放重查，
       // 切换时不再先闪加载态再出内容；搜索、筛选和滚动位置也各自保留。
@@ -1190,10 +1208,8 @@ class NovelHomePage extends HookConsumerWidget {
               _buildSidebar(
                 context,
                 ref,
-                recentSessionsAsync,
                 contentSelection,
                 selectContent,
-                sessionsExpanded,
                 homeGuideKeys: homeGuideKeys,
               ),
               Container(
@@ -1229,38 +1245,31 @@ class NovelHomePage extends HookConsumerWidget {
   Widget _buildSidebar(
     BuildContext context,
     WidgetRef ref,
-    AsyncValue<List<AiChatSession>> recentSessionsAsync,
     _HomeContentSelection selection,
-    ValueSetter<_HomeContentSelection> onContentSelected,
-    ValueNotifier<bool> sessionsExpanded, {
+    ValueSetter<_HomeContentSelection> onContentSelected, {
     required ({
       GlobalKey novel,
       GlobalKey screenplay,
       GlobalKey canvas,
       GlobalKey models,
+      GlobalKey skills,
+      GlobalKey subagents,
+      GlobalKey plugins,
+      GlobalKey usage,
     })
     homeGuideKeys,
   }) {
     final colors = RevericTheme.colorsOf(context);
-    final recentSessions = recentSessionsAsync.maybeWhen(
-      data: (sessions) => sessions,
-      orElse: () => <AiChatSession>[],
-    );
     final libraryKind = selection is _HomeLibrarySelection
         ? selection.contentKind
         : null;
-    final modelSettingsSelected =
-        selection is _HomeAgentModelSettingsSelection ||
-        selection is _HomeSubAgentPromptSelection;
     final expertTeamSelected =
         selection is _HomeExpertTeamSelection ||
-        selection is _HomeSubAgentSelection;
+        selection is _HomeSubAgentSelection ||
+        selection is _HomeSubAgentPromptSelection;
     final skillsSelected =
         selection is _HomeSkillListSelection ||
         selection is _HomeGlobalSkillSelection;
-    final shortcutsSelected =
-        selection is _HomeShortcutActionListSelection ||
-        selection is _HomeShortcutActionSelection;
     return Container(
       width: RevericSizes.sidebarWidth,
       color: appSidebarBackgroundColor(
@@ -1313,38 +1322,37 @@ class NovelHomePage extends HookConsumerWidget {
                     const _HomeLibrarySelection(contentKindCanvas),
                   ),
                 ),
+                _buildLeafNavItem(
+                  context,
+                  icon: RevericIcons.folder_outlined,
+                  title: context.t(LocaleKeys.homeNavAssets),
+                  isSelected: selection is _HomeAssetLibrarySelection,
+                  onTap: () =>
+                      onContentSelected(const _HomeAssetLibrarySelection()),
+                ),
                 const SizedBox(height: RevericSpacing.md),
                 // Section 2: 模型
-                Column(
-                  key: homeGuideKeys.models,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _buildSectionGroupHeader(
-                      context,
-                      title: context.t(LocaleKeys.homeSectionModel),
-                    ),
-                    _buildLeafNavItem(
-                      context,
-                      icon: RevericIcons.hub_outlined,
-                      title: context.t(LocaleKeys.providerTitle),
-                      isSelected: selection is _HomeAiProvidersSelection,
-                      onTap: () {
-                        onContentSelected(const _HomeAiProvidersSelection());
-                      },
-                    ),
-                    _buildLeafNavItem(
-                      context,
-                      icon: RevericIcons.tune,
-                      title: context.t(LocaleKeys.agentStudioModelSettings),
-                      isSelected: modelSettingsSelected,
-                      onTap: () {
-                        onContentSelected(
-                          const _HomeAgentModelSettingsSelection(),
-                        );
-                      },
-                    ),
-                  ],
+                _buildSectionGroupHeader(
+                  context,
+                  title: context.t(LocaleKeys.homeSectionModel),
+                ),
+                _buildLeafNavItem(
+                  context,
+                  itemKey: homeGuideKeys.models,
+                  icon: RevericIcons.hub_outlined,
+                  title: context.t(LocaleKeys.providerTitle),
+                  isSelected: selection is _HomeAiProvidersSelection,
+                  onTap: () {
+                    onContentSelected(const _HomeAiProvidersSelection());
+                  },
+                ),
+                _buildLeafNavItem(
+                  context,
+                  itemKey: homeGuideKeys.usage,
+                  icon: RevericIcons.bar_chart_outlined,
+                  title: context.t(LocaleKeys.homeUsage),
+                  isSelected: selection is _HomeUsageSelection,
+                  onTap: () => onContentSelected(const _HomeUsageSelection()),
                 ),
                 const SizedBox(height: RevericSpacing.md),
                 // Section 3: 智能体
@@ -1363,6 +1371,7 @@ class NovelHomePage extends HookConsumerWidget {
                 ),
                 _buildLeafNavItem(
                   context,
+                  itemKey: homeGuideKeys.skills,
                   icon: RevericIcons.auto_awesome_outlined,
                   title: context.t(LocaleKeys.agentSkillTitle),
                   isSelected: skillsSelected,
@@ -1372,6 +1381,7 @@ class NovelHomePage extends HookConsumerWidget {
                 ),
                 _buildLeafNavItem(
                   context,
+                  itemKey: homeGuideKeys.subagents,
                   icon: RevericIcons.groups_outlined,
                   title: context.t(LocaleKeys.agentStudioExpertTeam),
                   isSelected: expertTeamSelected,
@@ -1388,61 +1398,7 @@ class NovelHomePage extends HookConsumerWidget {
                     onContentSelected(const _HomeMcpSelection());
                   },
                 ),
-                const SizedBox(height: RevericSpacing.md),
-                // Section 4: 对话
-                _buildSectionGroupHeader(
-                  context,
-                  title: context.t(LocaleKeys.homeSectionChat),
-                ),
-                _buildLeafNavItem(
-                  context,
-                  icon: RevericIcons.rocket_launch_outlined,
-                  title: context.t(LocaleKeys.agentShortcutTitle),
-                  isSelected: shortcutsSelected,
-                  onTap: () {
-                    onContentSelected(const _HomeShortcutActionListSelection());
-                  },
-                ),
-                // 最近对话（对话 section 末尾）
-                if (recentSessions.isNotEmpty) ...[
-                  _buildCollapsibleSectionHeader(
-                    context,
-                    icon: RevericIcons.chat_bubble_outline,
-                    title: context.t(LocaleKeys.homeRecentSessions),
-                    isExpanded: sessionsExpanded.value,
-                    onToggle: () =>
-                        sessionsExpanded.value = !sessionsExpanded.value,
-                  ),
-                  if (sessionsExpanded.value) ...[
-                    const SizedBox(height: RevericSpacing.xxs),
-                    ...recentSessions.map(
-                      (session) => _buildSessionItem(
-                        context,
-                        ref,
-                        session,
-                        () async {
-                          if (!context.mounted) {
-                            return;
-                          }
-                          final db = ref.read(appDatabaseProvider);
-                          final novel = await db.novelDao.get(session.novelId);
-                          if (novel != null && context.mounted) {
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => WorkspaceEditorPage(
-                                  novelId: novel.id,
-                                  initialSessionId: session.id,
-                                  openChatOnEntry: true,
-                                ),
-                              ),
-                            );
-                          }
-                        },
-                      ),
-                    ),
-                  ],
-                ],
-                // 插件页面：放在对话分区（含最近对话）之后，避免最近对话被归入插件。
+                // 插件页面：仅在已安装提供视图的插件时展示。
                 PluginPageNavigation(
                   builder: (context, views, badgeOf) => Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1490,19 +1446,13 @@ class NovelHomePage extends HookConsumerWidget {
                 ),
                 _buildLeafNavItem(
                   context,
+                  itemKey: homeGuideKeys.plugins,
                   icon: RevericIcons.layers_outlined,
                   title: context.t(LocaleKeys.settingsPlugins),
                   isSelected: selection is _HomePluginsSelection,
                   onTap: () {
                     onContentSelected(const _HomePluginsSelection());
                   },
-                ),
-                _buildLeafNavItem(
-                  context,
-                  icon: RevericIcons.bar_chart_outlined,
-                  title: context.t(LocaleKeys.homeUsage),
-                  isSelected: selection is _HomeUsageSelection,
-                  onTap: () => onContentSelected(const _HomeUsageSelection()),
                 ),
               ],
             ),
@@ -1608,146 +1558,6 @@ class NovelHomePage extends HookConsumerWidget {
         ),
       ),
     );
-  }
-
-  Widget _buildCollapsibleSectionHeader(
-    BuildContext context, {
-    required String icon,
-    required String title,
-    required bool isExpanded,
-    required VoidCallback onToggle,
-    Widget? trailing,
-  }) {
-    final colors = RevericTheme.colorsOf(context);
-    final typo = RevericTheme.typographyOf(context);
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: RevericSpacing.sm),
-      child: InkWell(
-        onTap: onToggle,
-        hoverColor: colors.hover,
-        borderRadius: BorderRadius.circular(RevericRadius.medium),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: RevericSpacing.lg,
-            vertical: RevericSpacing.md,
-          ),
-          child: Row(
-            children: [
-              RevericIcon(icon, size: 16, color: colors.textMuted),
-              const SizedBox(width: RevericSpacing.sm),
-              Text(title, style: typo.ui.copyWith(color: colors.textSecondary)),
-              const Spacer(),
-              if (trailing != null) ...[
-                trailing,
-                const SizedBox(width: RevericSpacing.sm),
-              ],
-              AnimatedRotation(
-                turns: isExpanded ? 0.25 : 0,
-                duration: const Duration(milliseconds: 200),
-                child: RevericIcon(
-                  RevericIcons.keyboard_arrow_right,
-                  size: 18,
-                  color: colors.textSubtle,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSessionItem(
-    BuildContext context,
-    WidgetRef ref,
-    AiChatSession session,
-    VoidCallback onTap,
-  ) {
-    final colors = RevericTheme.colorsOf(context);
-    final typo = RevericTheme.typographyOf(context);
-    final title = session.title.trim().isEmpty
-        ? context.t(LocaleKeys.homeWritingAssistant)
-        : session.title;
-    final mode = AiSessionMode.fromString(session.mode);
-    final isProcessing = ref.watch(
-      aiSessionProcessingProvider(mode: mode, sessionId: session.id),
-    );
-    final subtitle = isProcessing
-        ? context.t(LocaleKeys.aiSessionProcessingBackground)
-        : _formatSessionTime(context, session.updatedAt);
-
-    return Material(
-      color: Colors.transparent,
-      borderRadius: BorderRadius.circular(RevericRadius.medium),
-      child: InkWell(
-        onTap: onTap,
-        hoverColor: colors.hover,
-        borderRadius: BorderRadius.circular(RevericRadius.medium),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: RevericSpacing.x2l,
-            vertical: RevericSpacing.xs,
-          ),
-          child: Row(
-            children: [
-              if (isProcessing)
-                SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 1.5,
-                    valueColor: AlwaysStoppedAnimation<Color>(colors.textMuted),
-                  ),
-                )
-              else
-                RevericIcon(
-                  RevericIcons.chat_bubble_outline,
-                  size: 14,
-                  color: colors.textSubtle,
-                ),
-              const SizedBox(width: RevericSpacing.sm),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: typo.uiSmall.copyWith(color: colors.textSecondary),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    Text(
-                      subtitle,
-                      style: typo.uiTiny.copyWith(
-                        color: isProcessing ? colors.accent : colors.textMuted,
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  String _formatSessionTime(BuildContext context, DateTime when) {
-    final now = DateTime.now();
-    final date = DateTime(when.year, when.month, when.day);
-    final today = DateTime(now.year, now.month, now.day);
-    final diff = today.difference(date).inDays;
-    if (diff == 0) {
-      final hh = when.hour.toString().padLeft(2, '0');
-      final mm = when.minute.toString().padLeft(2, '0');
-      return context.t(LocaleKeys.homeToday, namedArgs: {'time': '$hh:$mm'});
-    }
-    if (diff == 1) return context.t(LocaleKeys.homeYesterday);
-    if (diff < 7) {
-      return context.t(LocaleKeys.homeDaysAgo, namedArgs: {'count': '$diff'});
-    }
-    return '${when.year}-${when.month.toString().padLeft(2, '0')}-${when.day.toString().padLeft(2, '0')}';
   }
 
   Future<void> createDemoNovelWithNavigation(

@@ -16,7 +16,7 @@
 //   .agents/rules/form.md
 
 import 'dart:math' as math;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import '../../../shared/components/reveric_button.dart';
@@ -95,6 +95,7 @@ class NarrationSetup extends HookConsumerWidget {
             if (lookupAudioChannelModel(
                   provider.type,
                   id,
+                  providerId: provider.id,
                 )?.capabilities.requiresVoice ==
                 true)
               (provider: provider, id: id),
@@ -107,6 +108,7 @@ class NarrationSetup extends HookConsumerWidget {
         : lookupAudioChannelModel(
             selected.provider.type,
             selected.id,
+            providerId: selected.provider.id,
           )!.capabilities;
     final narrator = form.getValue<String>(_Field.narrator)!;
     final include = form.getValue<bool>(_Field.includeNarration)!;
@@ -143,10 +145,12 @@ class NarrationSetup extends HookConsumerWidget {
             ),
           ),
         );
+        const segmentLimit = 500;
+        final modelLimit = capability!.maxPromptCharacters;
         final segments = compileNarration(
           source,
           settings,
-          maxCharacters: math.min(500, capability!.maxPromptCharacters),
+          maxCharacters: math.min(segmentLimit, modelLimit ?? segmentLimit),
           supportsInstructions: capability.supportsInstructions,
         );
         if (!context.mounted) {
@@ -211,6 +215,7 @@ class NarrationSetup extends HookConsumerWidget {
         final available = lookupAudioChannelModel(
           choice.provider.type,
           choice.id,
+          providerId: choice.provider.id,
         )!.capabilities.voices;
         form.updateValue(_Field.narrator, available.firstOrNull ?? '');
         form.updateValue(_Field.voices, <String, String>{

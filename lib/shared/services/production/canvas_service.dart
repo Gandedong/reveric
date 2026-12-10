@@ -19,6 +19,8 @@ import '../../database/app_database.dart'
 import '../../models/generation/task.dart';
 import '../../database/novel_content_database.dart';
 import '../../models/video/request.dart';
+import '../../models/ai_provider.dart' show AiProviderX;
+import '../../models/provider_model.dart';
 import '../../models/director/document.dart';
 import '../../models/production/settings.dart';
 import '../../models/production/panorama.dart';
@@ -806,7 +808,92 @@ class ProductionCanvasService {
         }),
       );
 
+  Future<CanvasNode> addVideoEdit(
+    String sourceNodeId, {
+    ProductionNodePlacement? placement,
+  }) => _addVideoDerivative(sourceNodeId, VideoMode.video_edit, placement);
+
+  Future<CanvasNode> addVideoExtension(
+    String sourceNodeId, {
+    ProductionNodePlacement? placement,
+  }) => _addVideoDerivative(sourceNodeId, VideoMode.video_extend, placement);
+
   /// 派生草稿、输入与节点一次写入；后续任务提交失败仍保留可编辑草稿。
+  Future<CanvasNode> _addVideoDerivative(
+    String sourceNodeId,
+    VideoMode mode,
+    ProductionNodePlacement? placement,
+  ) async {
+    final asset = await videoSource(sourceNodeId);
+    final providers = await library.database.aiProviderDao.getAll();
+    final models = [
+      for (final provider in providers)
+        if (!provider.isPluginProvider &&
+            provider.enabled &&
+            provider.hasCredentialConfiguration)
+          for (final model in provider.videoModels)
+            if (resolveVideoModel(provider, model) case final spec?
+                when spec.capabilities.modes.contains(mode))
+              (
+                providerId: provider.id,
+                modelId: model,
+                resolution: spec.resolutions.firstWhere(
+                  (resolution) => resolution.toLowerCase() == '1080p',
+                  orElse: () => spec.resolutions.first,
+                ),
+              ),
+    ];
+    return write(sourceNodeId, () async {
+      final source = await requireNode(sourceNodeId);
+      final sourceClip = source.clipId == null
+          ? null
+          : await shots.getShot(source.clipId!);
+      if ((source.mediaAssetId ?? sourceClip?.adoptedAssetId) != asset.id) {
+        throw const StoryboardException('invalid_reference');
+      }
+      final preferred = (sourceClip?.providerId, sourceClip?.modelId);
+      final selected =
+          models
+              .where((model) => (model.providerId, model.modelId) == preferred)
+              .firstOrNull ??
+          models.firstOrNull;
+      final episodeId = await episodeForCanvas(source.canvasId);
+      final clip = await shots.createVideo(
+        episodeId,
+        values: {
+          'reference_mode': mode.name,
+          'duration_ms': defaultDurationMs,
+          'resolution':
+              selected?.resolution ??
+              (mode == VideoMode.video_extend ? '1080P' : '1080p'),
+          if (mode == VideoMode.video_extend) 'ratio': 'adaptive',
+          if (selected != null) ...{
+            'provider_id': selected.providerId,
+            'model_id': selected.modelId,
+          },
+        },
+      );
+      final node = await shots.ensureClipNode(clip.id);
+      if (placement != null) {
+        await _moveAll(source.canvasId, placement.moves);
+      }
+      final position =
+          placement?.at ??
+          (x: source.x + (source.width ?? 300) + 120, y: source.y);
+      await db.canvasDao.updateActiveNodeFields(
+        node.id,
+        CanvasNodesCompanion(x: Value(position.x), y: Value(position.y)),
+      );
+      await shots.restoreInputs(clip.id, [
+        ProductionInput.node(
+          source.id,
+          VideoInputRole.reference_video,
+        ).toJson(),
+      ]);
+      return requireNode(node.id);
+    });
+  }
+
   Future<CanvasNode> addDerivedImage({
     required String sourceNodeId,
     required ProductionImageDraft draft,
@@ -1679,7 +1766,12 @@ class ProductionCanvasService {
     while (pending.isNotEmpty) {
       final current = pending.removeLast();
       if (current == sourceId) {
-        throw const StoryboardException.field('invalid_reference', 'cycle');
+        throw StoryboardException.field(
+          'invalid_reference',
+          'cycle',
+          'Using canvas node "$sourceId" as an input to "$targetId" would '
+              'create a cycle. Use a source that does not depend on this clip.',
+        );
       }
       if (!visited.add(current)) {
         continue;
@@ -1908,7 +2000,14 @@ class ProductionCanvasService {
             ? null
             : await library.database.aiProviderDao.getById(providerId);
         if (provider == null) {
-          throw const StoryboardException.field('invalid_config', 'model');
+          throw StoryboardException.field(
+            'invalid_config',
+            'model',
+            providerId == null
+                ? 'Set provider_id and model_id together.'
+                : 'Provider "$providerId" was not found. Select an available '
+                      'provider_id and model_id.',
+          );
         }
         AudioCapabilities.forProvider(model, provider).validateSelection(
           inputs.where((i) => !i.isPrompt).map((i) => i.role.kind.name),
@@ -1921,12 +2020,25 @@ class ProductionCanvasService {
     }
     ProductionInput.validateList(inputs);
     final existing = await this.inputs(node.id);
-    for (final input in inputs) {
+    for (final (index, input) in inputs.indexed) {
+      final inputPath = 'inputs[$index]';
       if (input.isPrompt) {
         final source = await requireNode(input.refId);
-        if (source.type != canvasNodeTypeText ||
-            source.canvasId != node.canvasId) {
-          throw const StoryboardException('invalid_reference');
+        if (source.canvasId != node.canvasId) {
+          throw StoryboardException.field(
+            'invalid_reference',
+            '$inputPath.ref_id',
+            'Input "${input.id}" uses node "${source.id}" from another canvas. '
+                'Use a text node from the same canvas as this clip.',
+          );
+        }
+        if (source.type != canvasNodeTypeText) {
+          throw StoryboardException.field(
+            'invalid_reference',
+            '$inputPath.role',
+            'Input "${input.id}" with the prompt role requires a text node. '
+                'Canvas node "${source.id}" is ${source.type}.',
+          );
         }
         continue;
       }
@@ -1954,16 +2066,40 @@ class ProductionCanvasService {
       }
       if (input.refType == ProductionInputType.node) {
         final source = await db.canvasDao.getNodeById(input.refId);
-        if (source == null && unchanged) {
-          continue;
+        if (source == null) {
+          if (unchanged) {
+            continue;
+          }
+          throw StoryboardException.field(
+            'invalid_reference',
+            '$inputPath.ref_id',
+            'Canvas node "${input.refId}" for input "${input.id}" was not found. '
+                'Use an existing node ID from this canvas.',
+          );
         }
-        if (source == null ||
-            source.canvasId != node.canvasId ||
-            (!source.isGenerationNode && source.mediaAssetId == null)) {
-          throw const StoryboardException('invalid_reference');
+        if (source.canvasId != node.canvasId) {
+          throw StoryboardException.field(
+            'invalid_reference',
+            '$inputPath.ref_id',
+            'Input "${input.id}" uses node "${source.id}" from another canvas. '
+                'Use a node from the same canvas as this clip.',
+          );
+        }
+        if (!source.isGenerationNode && source.mediaAssetId == null) {
+          throw StoryboardException.field(
+            'invalid_reference',
+            '$inputPath.ref_id',
+            'Canvas node "${source.id}" for input "${input.id}" has no media. '
+                'Select a ${input.role.kind.name} source for ${input.roleName}.',
+          );
         }
         if (source.isGenerationNode && source.type != input.role.kind.name) {
-          throw const StoryboardException('invalid_reference');
+          throw StoryboardException.field(
+            'invalid_reference',
+            '$inputPath.role',
+            'Input "${input.id}" with role ${input.roleName} requires a ${input.role.kind.name} '
+                'source. Canvas node "${source.id}" is ${source.type}.',
+          );
         }
         if (!unchanged && source.mediaAssetId != null) {
           await requireAsset(source.mediaAssetId!, type: input.role.kind.name);

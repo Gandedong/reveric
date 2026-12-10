@@ -19,7 +19,7 @@
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -36,6 +36,7 @@ import 'package:reveric/shared/widgets/editor_line_numbers.dart';
 import 'package:reveric/shared/utils/text_input_formatters.dart';
 import 'package:reveric/desktop/widgets/workspace/editor_focus_lines_layer.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:reveric/shared/localization/app_localization.dart';
 
 void main() {
   setUpAll(() async {
@@ -137,6 +138,63 @@ void main() {
     await tester.pump();
     expect(controller.text, '\u3000\u3000你好');
     expect(controller.selection.baseOffset, 4);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('dialogue setting toggles full paired dialogue highlights', (
+    tester,
+  ) async {
+    const content = '”她说：“你好。”“再见。”走远了。“未写完';
+    var dialogueHighlightEnabled = false;
+    var dialogueHighlightColor = const Color(0x55FFD54F);
+    await tester.pumpWidget(
+      _wrapEditor(
+        _editor(content: content),
+        isDialogueHighlightEnabled: () => dialogueHighlightEnabled,
+        dialogueHighlightColor: () => dialogueHighlightColor,
+      ),
+    );
+    await tester.pumpAndSettle();
+    final editableState = tester.state<EditableTextState>(
+      find.descendant(
+        of: find.byKey(const ValueKey('chapter-content-selection-listener')),
+        matching: find.byType(EditableText),
+      ),
+    );
+    Iterable<TextSpan> highlightedSpans() {
+      final span = editableState.renderEditable.text! as TextSpan;
+      expect(span.toPlainText(), content);
+      return span.children!.whereType<TextSpan>().where(
+        (child) => child.style?.backgroundColor != null,
+      );
+    }
+
+    final container = ProviderScope.containerOf(
+      editableState.context,
+      listen: false,
+    );
+    expect(highlightedSpans(), isEmpty);
+    dialogueHighlightEnabled = true;
+    container.invalidate(editorDialogueHighlightEnabledProvider);
+    await tester.pumpAndSettle();
+    expect(highlightedSpans().map((span) => span.text), ['“你好。”', '“再见。”']);
+    expect(highlightedSpans().map((span) => span.style!.backgroundColor), [
+      dialogueHighlightColor,
+      dialogueHighlightColor,
+    ]);
+    dialogueHighlightColor = const Color(0x6642A5F5);
+    container.invalidate(editorHighlightColorProvider);
+    await tester.pumpAndSettle();
+    expect(highlightedSpans().map((span) => span.style!.backgroundColor), [
+      dialogueHighlightColor,
+      dialogueHighlightColor,
+    ]);
+    dialogueHighlightEnabled = false;
+    container.invalidate(editorDialogueHighlightEnabledProvider);
+    await tester.pumpAndSettle();
+    expect(highlightedSpans(), isEmpty);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
@@ -543,6 +601,8 @@ Widget _wrapEditor(
   Widget child, {
   bool minimapEnabled = false,
   bool lineNumbersEnabled = false,
+  bool Function()? isDialogueHighlightEnabled,
+  Color Function()? dialogueHighlightColor,
 }) {
   return EasyLocalization(
     key: UniqueKey(),
@@ -564,6 +624,12 @@ Widget _wrapEditor(
             editorLineNumbersEnabledProvider.overrideWithValue(
               lineNumbersEnabled,
             ),
+            editorDialogueHighlightEnabledProvider.overrideWith(
+              (ref) => isDialogueHighlightEnabled?.call() ?? false,
+            ),
+            editorHighlightColorProvider.overrideWith(
+              (ref) => dialogueHighlightColor?.call(),
+            ),
             editorLineEnabledProvider.overrideWithValue(true),
             editorLineStyleProvider.overrideWithValue(
               EditorLineStyle.sparseDashed,
@@ -579,7 +645,7 @@ Widget _wrapEditor(
             editorEntityBoldProvider.overrideWithValue(false),
           ],
           child: MaterialApp(
-            localizationsDelegates: context.localizationDelegates,
+            localizationsDelegates: context.revericLocalizationDelegates,
             supportedLocales: context.supportedLocales,
             locale: context.locale,
             theme: RevericThemeData.reveric.toThemeData(),

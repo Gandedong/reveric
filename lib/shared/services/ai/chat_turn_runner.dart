@@ -55,7 +55,6 @@ import '../../localization/locale_keys.dart';
 import '../../logger/app_logger.dart';
 import '../../models/map_studio_nav.dart' show mapTopLevelWorldOf;
 import '../../models/agent_skill.dart';
-import '../../models/agent_skill_reference.dart';
 import '../../models/ai_chat_models.dart';
 import '../../models/ai_run_failure.dart';
 import '../../models/novel_agent_skill.dart';
@@ -116,6 +115,35 @@ import '../working_overlay.dart'
 import 'tools.dart';
 
 final _log = AppLogger.forModule('ChatTurnRunner');
+
+enum ChatSendBlock {
+  session_unavailable,
+  model_not_selected,
+  provider_missing,
+  provider_disabled,
+  provider_unsupported,
+  provider_unavailable,
+  api_key_missing,
+  base_url_missing,
+  model_unavailable,
+}
+
+@visibleForTesting
+ChatSendBlock classifyChatProviderBlock(AiProvider? provider, String model) {
+  return switch (provider) {
+    null => ChatSendBlock.provider_missing,
+    AiProvider(enabled: false) => ChatSendBlock.provider_disabled,
+    AiProvider()
+        when !provider.isTypeSupported || !provider.isPlatformSupported =>
+      ChatSendBlock.provider_unsupported,
+    AiProvider(hasCredentialConfiguration: false) =>
+      ChatSendBlock.api_key_missing,
+    AiProvider(hasBaseUrl: false) => ChatSendBlock.base_url_missing,
+    AiProvider() when !provider.supportsModel(model) =>
+      ChatSendBlock.model_unavailable,
+    _ => ChatSendBlock.provider_unavailable,
+  };
+}
 
 /// 等待全局 SubAgent 真源完成加载，再生成本轮可执行列表。
 ///
@@ -352,12 +380,15 @@ String _userFriendlyError(
   required String fallback,
   String? providerId,
 }) {
+  if (error is ChatAttachmentException) {
+    return tr(error.messageKey);
+  }
   if (error is AgentProcessException) {
     return localizeAiRunFailure(error.failure.withProviderId(providerId), tr);
   }
   // 本地历史预检失败：请求未发出，当前会话历史已损坏，重试无效，引导新开会话。
   if (error is ProviderHistoryValidationException) {
-    return tr(LocaleKeys.aiBadRequest);
+    return tr(LocaleKeys.aiChatHistoryInvalid);
   }
   if (isContextLengthExceeded(error)) {
     return localizeAiRunFailure(
@@ -828,20 +859,18 @@ class ChatTurnRunner {
 
     Future<AgentSkillLoadResult?> loader(String name) async {
       // NovelAgentSkill 命中（含 disabled/blocked）优先级高于 bundled。
-      final current = await container.read(installedAgentSkillsProvider.future);
-      for (final skill in current) {
-        if (skill.name == name) {
-          if (!skill.isExecutable) {
-            return null;
-          }
-          return AgentSkillLoadResult(
-            instructions: skill.prompt,
-            references: [
-              for (final ref in skill.references)
-                AgentSkillReferenceDescriptor(path: ref.path),
-            ],
-          );
+      final skill = await container
+          .read(installedAgentSkillsProvider.notifier)
+          .readPackageByName(name, forExecution: true);
+      if (skill != null) {
+        if (!skill.isExecutable) {
+          return null;
         }
+        return AgentSkillLoadResult(
+          instructions: skill.prompt,
+          skillRoot: skill.skillRoot,
+          references: skill.references,
+        );
       }
       // Bundled Control Skills fallback：仅对 bundledControlCallNames 中的固定
       // call_name 生效。
@@ -857,10 +886,7 @@ class ChatTurnRunner {
         }
         return AgentSkillLoadResult(
           instructions: bundled.prompt,
-          references: [
-            for (final reference in bundled.references)
-              AgentSkillReferenceDescriptor(path: reference.path),
-          ],
+          references: bundled.references,
         );
       }
       return null;
@@ -917,7 +943,10 @@ class ChatTurnRunner {
     ];
   }
 
-  List<AgentHook> _traceHooks({required String? sessionId}) {
+  List<AgentHook> _traceHooks({
+    required String? sessionId,
+    required AiClient client,
+  }) {
     final initialSession = container.read(aiChatSessionProvider(sessionId));
     if (initialSession.model == null) {
       return const [];
@@ -929,9 +958,9 @@ class ChatTurnRunner {
       sessionId: () =>
           container.read(aiChatSessionProvider(sessionId)).sessionId ??
           sessionId,
-      model: () => container.read(aiChatSessionProvider(sessionId)).model,
-      providerId: () =>
-          container.read(aiChatSessionProvider(sessionId)).providerId,
+      model: () => client.chatModel,
+      providerId: () => client.providerId,
+      providerType: () => client.providerType,
       sessionMode: initialSession.sessionMode.value,
       cancelSource: () => runtime.lastCancellationSource,
     );
@@ -984,7 +1013,7 @@ class ChatTurnRunner {
         );
   }
 
-  Future<AiClient?> resolveAiService({
+  Future<({AiClient? client, ChatSendBlock? block})> resolveAiService({
     int? requestId,
     required String? sessionId,
   }) async {
@@ -992,7 +1021,7 @@ class ChatTurnRunner {
       _log.error(
         'resolveAiService rejected non-persisted sessionId=$sessionId',
       );
-      return null;
+      return (client: null, block: ChatSendBlock.session_unavailable);
     }
     final session = container.read(aiChatSessionProvider(sessionId));
     final runtime = container.read(aiChatRuntimeProvider(sessionId).notifier);
@@ -1002,7 +1031,7 @@ class ChatTurnRunner {
         'sessionId=$sessionId provider=${session.providerId} '
         'model=${session.model}',
       );
-      return null;
+      return (client: null, block: ChatSendBlock.model_not_selected);
     }
     final config = container.read(
       currentAiConfigProvider(
@@ -1011,12 +1040,16 @@ class ChatTurnRunner {
       ),
     );
     if (config == null || !config.isValid) {
+      final block = classifyChatProviderBlock(
+        container.read(aiSettingsProvider).findConfigById(session.providerId!),
+        session.model!,
+      );
       _log.warning(
         'resolveAiService null: config invalid sessionId=$sessionId '
         'provider=${session.providerId} model=${session.model} '
-        'hasConfig=${config != null} isValid=${config?.isValid}',
+        'reason=${block.name}',
       );
-      return null;
+      return (client: null, block: block);
     }
     final availableSubAgents = await _availableSubAgents;
 
@@ -1250,7 +1283,7 @@ class ChatTurnRunner {
     if (toolManager != null) {
       _configureChatToolCallbacks(toolManager: toolManager);
     }
-    return service;
+    return (client: service, block: null);
   }
 
   Future<Agent?> getOrCreateChatAgent({required String? sessionId}) async {
@@ -1637,7 +1670,7 @@ class ChatTurnRunner {
 
     final chatHooks = [
       ..._usageHooks(sessionId: parentSessionId, source: 'chat'),
-      ..._traceHooks(sessionId: parentSessionId),
+      ..._traceHooks(sessionId: parentSessionId, client: client),
     ];
     final currentNovelDb = currentDatabasePath == null
         ? null
@@ -1781,13 +1814,48 @@ class ChatTurnRunner {
     String? streamingMessageId,
     String? userMessageId,
     String? sourceTurnId,
+    String? appendFromMessageId,
     bool completionInput = false,
+  }) async {
+    final scopeLifetime = container.listen(
+      aiChatSessionProvider(sessionId).exists,
+      (_, _) {},
+    );
+    try {
+      return await _runTurn(
+        text,
+        requestId: requestId,
+        sessionId: sessionId,
+        streamingMessageId: streamingMessageId,
+        userMessageId: userMessageId,
+        sourceTurnId: sourceTurnId,
+        appendFromMessageId: appendFromMessageId,
+        completionInput: completionInput,
+        scopeLifetime: scopeLifetime,
+      );
+    } finally {
+      scopeLifetime.close();
+    }
+  }
+
+  Future<ChatTurnOutcome> _runTurn(
+    String text, {
+    required int requestId,
+    required String? sessionId,
+    required String? streamingMessageId,
+    required String? userMessageId,
+    required String? sourceTurnId,
+    required String? appendFromMessageId,
+    required bool completionInput,
+    required ProviderSubscription<bool> scopeLifetime,
   }) async {
     if (completionInput && (sourceTurnId == null || sourceTurnId.isEmpty)) {
       throw ArgumentError('Completion input requires its original user turn.');
     }
     final serviceUnavailableText = tr(LocaleKeys.aiServiceUnavailable);
     final requestFailedText = tr(LocaleKeys.aiRequestFailed);
+    ChatTurnOutcome cancelledAfterDisposal() =>
+        ChatTurnOutcome.cancelled(sessionId: sessionId, requestId: requestId);
     final sessionNotifier = container.read(
       aiChatSessionProvider(sessionId).notifier,
     );
@@ -1946,7 +2014,7 @@ class ChatTurnRunner {
             .agent
             ?.contextManager
             .snapshot();
-        if (syncMessages) {
+        if (syncMessages && appendFromMessageId == null) {
           await persistence.saveMessages(
             sessionId: sid,
             messages: session.messages,
@@ -1955,6 +2023,7 @@ class ChatTurnRunner {
           );
         } else {
           await persistence.upsertCompletedMessages(
+            appendFromMessageId: appendFromMessageId,
             sessionId: sid,
             messages: session.messages,
             novelDatabase: novelDb,
@@ -2047,6 +2116,9 @@ class ChatTurnRunner {
         _resolveOrchestratorAllowedTools(agent.toolManager, mode),
       );
     } catch (error, stackTrace) {
+      if (scopeLifetime.closed) {
+        return cancelledAfterDisposal();
+      }
       final wasUserCancelled = runtime.cancelledRequestIds.contains(requestId);
       sessionNotifier.setWaitingForResponse(false);
       sessionNotifier.endStreamingMessage();
@@ -2125,6 +2197,9 @@ class ChatTurnRunner {
               inputMessage.blocks.any((b) => b is AiAttachmentBlock)
           ? await hydrateChatBlocks(inputMessage.blocks, strict: true)
           : <MessageBlock>[];
+      if (scopeLifetime.closed) {
+        return cancelledAfterDisposal();
+      }
       _log.info(
         'turn timing stage=input_hydrated elapsedMs=${turnWatch.elapsedMilliseconds} '
         'blocks=${inputBlocks.length} requestId=$requestId',
@@ -2137,6 +2212,9 @@ class ChatTurnRunner {
         completionInput: completionInput,
         takeCompletionMessages: takeCompletionMessages,
       )) {
+        if (scopeLifetime.closed) {
+          return cancelledAfterDisposal();
+        }
         if (!loggedFirstEvent) {
           loggedFirstEvent = true;
           _log.info(
@@ -2719,6 +2797,9 @@ class ChatTurnRunner {
         }
       }
 
+      if (scopeLifetime.closed) {
+        return cancelledAfterDisposal();
+      }
       settleActiveToolCallsForTurn();
 
       if (uiAssistantStreaming) {
@@ -2745,10 +2826,10 @@ class ChatTurnRunner {
         onAgentContextSettled?.call(runtime.agent!);
       }
     } catch (e, st) {
-      final wasUserCancelled = container
-          .read(aiChatRuntimeProvider(sessionId).notifier)
-          .cancelledRequestIds
-          .contains(requestId);
+      if (scopeLifetime.closed) {
+        return cancelledAfterDisposal();
+      }
+      final wasUserCancelled = runtime.cancelledRequestIds.contains(requestId);
       String? warningMessage;
       if (wasUserCancelled) {
         _log.info('requestId=$requestId request cancelled during error path');
@@ -2787,13 +2868,17 @@ class ChatTurnRunner {
     } finally {
       // AgentCompactionEnd / 重试后的下一事件可能因取消或事件流异常未被消费；
       // 无论 turn 如何结束，都不能让瞬态提示泄漏到下一轮。
-      if (container.read(aiChatRuntimeProvider(sessionId)).requestSequence ==
-          requestId) {
+      if (!scopeLifetime.closed &&
+          container.read(aiChatRuntimeProvider(sessionId)).requestSequence ==
+              requestId) {
         sessionNotifier.setCompactingContext(false);
         sessionNotifier.setWaitingForResponse(false);
       }
     }
 
+    if (scopeLifetime.closed) {
+      return cancelledAfterDisposal();
+    }
     if (wasCancelled || turnError == null) {
       await _maybeAutoCommitTurn(
         sessionId,
@@ -2802,6 +2887,9 @@ class ChatTurnRunner {
             ? requestSourceTurnIds
             : null,
       );
+    }
+    if (scopeLifetime.closed) {
+      return cancelledAfterDisposal();
     }
 
     // 统一返回：失败优先，其次取消，否则完成。failed 的 finalText 取 AgentDone（不含错误文案）。

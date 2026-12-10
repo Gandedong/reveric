@@ -7,7 +7,7 @@
 //   lib/shared/localization/locale_keys.dart
 //   assets/translations/en/settings.json
 //   assets/translations/zh-CN/settings.json
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../../shared/localization/app_localization.dart';
@@ -32,22 +32,28 @@ class DesktopUpdateEntry extends ConsumerWidget {
       LocaleKeys.settingsUpdateEntry,
       namedArgs: {'version': info.version},
     );
+    final highlight = info.changelog?.highlight?.resolve(
+      Localizations.localeOf(context),
+    );
+    final tooltipMessage = highlight != null && highlight.isNotEmpty
+        ? '$label\n$highlight'
+        : label;
     void open() {
       showSettingsSectionDialog(context, 'about');
     }
 
     if (iconOnly) {
       return IconButton(
-        tooltip: label,
+        tooltip: tooltipMessage,
         onPressed: open,
         icon: RevericIcon(
           RevericIcons.system_update_outlined,
-          color: colors.accent,
+          color: colors.accentAmber,
         ),
       );
     }
     return Tooltip(
-      message: label,
+      message: tooltipMessage,
       child: TextButton(
         onPressed: open,
         child: Text(
@@ -56,7 +62,7 @@ class DesktopUpdateEntry extends ConsumerWidget {
           overflow: TextOverflow.ellipsis,
           style: RevericTheme.typographyOf(
             context,
-          ).uiSmall.copyWith(color: colors.accent),
+          ).uiSmallSemibold.copyWith(color: colors.accentAmber),
         ),
       ),
     );

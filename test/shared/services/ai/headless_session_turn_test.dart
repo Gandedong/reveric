@@ -388,6 +388,43 @@ void main() {
     },
   );
 
+  test(
+    'continuation appends after history and retains the first turn on retry',
+    () async {
+      final path = '${tempDir.path}/continuation.sqlite';
+      final db = container.read(novelContentDatabaseProvider(path));
+      final persistence = container.read(
+        aiSessionPersistenceServiceProvider(
+          novelId: 'novel_1',
+          databasePath: path,
+        ),
+      );
+      const sessionId = 'session_1';
+      final old = AiMessage.user(id: 'old', content: 'Original history');
+      final stale = AiMessage.user(id: 'old', content: 'Stale in-memory copy');
+      final first = AiMessage.user(id: 'seed_1', content: 'First continuation');
+      final next = AiMessage.user(id: 'seed_2', content: 'Next continuation');
+      await persistence.upsertCompletedMessages(
+        sessionId: sessionId,
+        messages: [old],
+        novelDatabase: db,
+      );
+      final before = (await db.aiChatMessageDao.getBySession(sessionId)).single;
+      for (final seed in [first, first, next]) {
+        await persistence.upsertCompletedMessages(
+          sessionId: sessionId,
+          messages: [stale, seed],
+          novelDatabase: db,
+          appendFromMessageId: seed.id,
+        );
+      }
+      final rows = await db.aiChatMessageDao.getBySession(sessionId);
+      expect(rows.first, before);
+      expect(rows.map((row) => row.id), ['old', 'seed_1', 'seed_2']);
+      expect(rows.map((row) => row.sequence), [0, 1, 2]);
+    },
+  );
+
   test('drops cached agent before restoring an unloaded headless session', () {
     const sessionId = 'ai_session_stale_agent';
     final runtime = container.read(aiChatRuntimeProvider(sessionId).notifier);

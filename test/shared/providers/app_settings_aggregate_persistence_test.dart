@@ -12,7 +12,7 @@ import 'dart:convert';
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter/material.dart' show Brightness;
+import 'package:flutter/widgets.dart' show Brightness;
 import 'package:reveric/desktop/widgets/workspace/chapter_outline_window.dart';
 import 'package:reveric/shared/database/app_database.dart';
 import 'package:reveric/shared/models/ai_provider.dart';
@@ -397,6 +397,36 @@ void main() {
         (await database.aiProviderDao.getById(unrelated.id))!.toJson(),
         unrelated.toJson(),
       );
+    },
+  );
+
+  test(
+    'transcription provider models persist independently without a default ASR model',
+    () async {
+      final database = AppDatabase.forTest(NativeDatabase.memory());
+      final container = _createContainer(database);
+      addTearDown(() async {
+        container.dispose();
+        await database.close();
+      });
+      await container.read(appSettingsProvider.future);
+      final notifier = container.read(appSettingsProvider.notifier);
+      const modelId = 'qwen/qwen3-asr-1.7b';
+      final provider = aiProviderBuiltinById('openai')!.copyWith(
+        type: 'openrouter',
+        enabled: true,
+        apiKey: 'test-key',
+        asrModels: const [modelId],
+      );
+      await notifier.setAiProviderConfig(provider);
+      final optionId = '${provider.id}::$modelId';
+      await expectLater(
+        notifier.setDefaultAiModelForKind(AiModelKind.asr, optionId),
+        throwsUnsupportedError,
+      );
+      expect((await database.aiProviderDao.getById(provider.id))?.asrModels, [
+        modelId,
+      ]);
     },
   );
 

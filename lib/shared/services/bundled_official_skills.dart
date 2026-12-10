@@ -223,11 +223,11 @@ const List<BundledOfficialSkillSpec> bundledOfficialSkillSpecs = [
       'assets/official_skills/screenplay-production/references/video-prompts.md',
       'assets/official_skills/screenplay-production/references/wan-prompts.md',
     ],
-    version: 7,
+    version: 10,
     contentHash:
-        '26db6e1851aa54ad7ec91422b7bffd727483888a12209af635f6d37f17c37d48',
+        '7a23be19657331a57708fa5ff81cecf2294cbf6980a845ee15a86e57db1e09ed',
     sortOrder: 12,
-    updatedAt: '2026-11-19T02:34:41+08:00',
+    updatedAt: '2026-12-09T18:00:00+08:00',
   ),
 ];
 

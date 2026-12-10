@@ -9,7 +9,7 @@
 //   assets/translations/zh-CN/ai.json
 // 遵循的 Rules:
 //   .agents/rules/hooks.md
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:cross_file/cross_file.dart';
@@ -123,7 +123,9 @@ class ChatComposerController extends TextEditingController {
     bool preserveImageNumber = false,
   }) {
     if (_nextToken > 0xf8ff) {
-      throw const ChatAttachmentException('too_many');
+      throw const ChatAttachmentException(
+        ChatAttachmentFailure.too_many_attachments,
+      );
     }
     if (attachment.isImage) {
       final number = preserveImageNumber && (attachment.imageNumber ?? 0) > 0
@@ -139,25 +141,52 @@ class ChatComposerController extends TextEditingController {
     return token;
   }
 
-  void insertFiles(Iterable<XFile> files) {
-    final selected = files.toList();
-    for (final file in selected) {
-      if (!chatFileExtensions.contains(
-        p.extension(file.name).toLowerCase().replaceFirst('.', ''),
-      )) {
-        throw const ChatAttachmentException('unsupported');
+  void insertFiles(Iterable<XFile> files, {bool allowPathReferences = false}) {
+    final selected = files.map((file) {
+      final extension = p.extension(file.name).toLowerCase();
+      return (
+        attachment: ChatDraftAttachment(file),
+        inline:
+            extension.isNotEmpty &&
+            chatFileExtensions.contains(extension.substring(1)),
+      );
+    }).toList();
+    if (selected.isEmpty) {
+      return;
+    }
+    for (final item in selected) {
+      if (!item.inline &&
+          (!allowPathReferences || !p.isAbsolute(item.attachment.file.path))) {
+        throw const ChatAttachmentException(ChatAttachmentFailure.unsupported);
       }
     }
     final existingCount = snapshot().attachments.values
         .where((a) => a.isImage)
         .length;
     if (existingCount +
-            selected.where((f) => ChatDraftAttachment(f).isImage).length >
+            selected.where((item) => item.attachment.isImage).length >
         chatImageMaxCount) {
-      throw const ChatAttachmentException('too_many');
+      throw const ChatAttachmentException(
+        ChatAttachmentFailure.too_many_images,
+      );
     }
+    final parts = [
+      for (final item in selected)
+        item.inline ? register(item.attachment) : item.attachment.file.path,
+    ];
+    if (selected.every((item) => item.inline)) {
+      insertText(parts.join());
+      return;
+    }
+    final range = selection.isValid
+        ? selection
+        : TextSelection.collapsed(offset: text.length);
     insertText(
-      selected.map((file) => register(ChatDraftAttachment(file))).join(),
+      [
+        if (range.start > 0 && text[range.start - 1] != '\n') '',
+        ...parts,
+        if (range.end == text.length || text[range.end] != '\n') '',
+      ].join('\n'),
     );
   }
 
