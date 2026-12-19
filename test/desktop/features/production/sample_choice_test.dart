@@ -1,15 +1,15 @@
 // 职责: 验证样片在「比例 · 分辨率」里与分辨率互斥选择，pill 和发送按钮如实反映这次提交。
 // 关联文件:
-//   lib/desktop/features/production/spec_panel.dart
-//   lib/desktop/features/production/generate_button.dart
+//   lib/shared/widgets/production/spec_panel.dart
+//   lib/shared/widgets/production/generate_button.dart
 //   lib/shared/localization/locale_keys.dart
 //   assets/translations/en/screenplay.json
 //   assets/translations/zh-CN/screenplay.json
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:reveric/desktop/features/production/generate_button.dart';
-import 'package:reveric/desktop/features/production/spec_panel.dart';
+import 'package:reveric/shared/widgets/production/generate_button.dart';
+import 'package:reveric/shared/widgets/production/spec_panel.dart';
 import '../../director/harness.dart';
 
 void main() {
@@ -103,6 +103,42 @@ void main() {
       await tester.pumpAndSettle();
     },
   );
+
+  testWidgets('the send button only stops waiting after confirmation', (
+    tester,
+  ) async {
+    var stops = 0;
+    await tester.pumpWidget(
+      directorTestApp(
+        Center(
+          child: ProductionGenerateButton(
+            onGenerate: () => fail('Unexpected generation'),
+            blocked: 'Busy',
+            draft: false,
+            repeat: true,
+            onStopWaiting: () async {
+              stops++;
+              return true;
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Stop waiting'));
+    await tester.pumpAndSettle();
+    expect(find.text('Stop waiting for this video?'), findsOneWidget);
+    await tester.tap(find.text('Keep waiting'));
+    await tester.pumpAndSettle();
+    expect(stops, 0);
+    await tester.tap(find.byTooltip('Stop waiting'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Stop waiting'));
+    await tester.pumpAndSettle();
+    expect(stops, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
 
   testWidgets('send button names the sample and explains blocked reasons', (
     tester,

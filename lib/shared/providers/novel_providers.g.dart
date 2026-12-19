@@ -335,8 +335,94 @@ final class ImageBatchSlotsFamily extends $Family
   String toString() => r'imageBatchSlotsProvider';
 }
 
+/// 作品读取的唯一装配点；测试和其他来源替换这一处。
+
+@ProviderFor(novelQueries)
+final novelQueriesProvider = NovelQueriesFamily._();
+
+/// 作品读取的唯一装配点；测试和其他来源替换这一处。
+
+final class NovelQueriesProvider
+    extends $FunctionalProvider<NovelQueries, NovelQueries, NovelQueries>
+    with $Provider<NovelQueries> {
+  /// 作品读取的唯一装配点；测试和其他来源替换这一处。
+  NovelQueriesProvider._({
+    required NovelQueriesFamily super.from,
+    required SourceRef super.argument,
+  }) : super(
+         retry: null,
+         name: r'novelQueriesProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$novelQueriesHash();
+
+  @override
+  String toString() {
+    return r'novelQueriesProvider'
+        ''
+        '($argument)';
+  }
+
+  @$internal
+  @override
+  $ProviderElement<NovelQueries> $createElement($ProviderPointer pointer) =>
+      $ProviderElement(pointer);
+
+  @override
+  NovelQueries create(Ref ref) {
+    final argument = this.argument as SourceRef;
+    return novelQueries(ref, argument);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(NovelQueries value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<NovelQueries>(value),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is NovelQueriesProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$novelQueriesHash() => r'459077eaef4030bf1238c5a7b2548c879de04df8';
+
+/// 作品读取的唯一装配点；测试和其他来源替换这一处。
+
+final class NovelQueriesFamily extends $Family
+    with $FunctionalFamilyOverride<NovelQueries, SourceRef> {
+  NovelQueriesFamily._()
+    : super(
+        retry: null,
+        name: r'novelQueriesProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  /// 作品读取的唯一装配点；测试和其他来源替换这一处。
+
+  NovelQueriesProvider call(SourceRef source) =>
+      NovelQueriesProvider._(argument: source, from: this);
+
+  @override
+  String toString() => r'novelQueriesProvider';
+}
+
 @ProviderFor(novels)
-final novelsProvider = NovelsProvider._();
+final novelsProvider = NovelsFamily._();
 
 final class NovelsProvider
     extends
@@ -346,19 +432,26 @@ final class NovelsProvider
           Stream<List<Novel>>
         >
     with $FutureModifier<List<Novel>>, $StreamProvider<List<Novel>> {
-  NovelsProvider._()
-    : super(
-        from: null,
-        argument: null,
-        retry: null,
-        name: r'novelsProvider',
-        isAutoDispose: true,
-        dependencies: null,
-        $allTransitiveDependencies: null,
-      );
+  NovelsProvider._({
+    required NovelsFamily super.from,
+    required SourceRef super.argument,
+  }) : super(
+         retry: null,
+         name: r'novelsProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
 
   @override
   String debugGetCreateSourceHash() => _$novelsHash();
+
+  @override
+  String toString() {
+    return r'novelsProvider'
+        ''
+        '($argument)';
+  }
 
   @$internal
   @override
@@ -368,11 +461,40 @@ final class NovelsProvider
 
   @override
   Stream<List<Novel>> create(Ref ref) {
-    return novels(ref);
+    final argument = this.argument as SourceRef;
+    return novels(ref, argument);
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is NovelsProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
   }
 }
 
-String _$novelsHash() => r'836d37d1c2e466f470badb39df794e810ddd8b9b';
+String _$novelsHash() => r'efedfcacbca567679d246c129a78f9afa5bd96a5';
+
+final class NovelsFamily extends $Family
+    with $FunctionalFamilyOverride<Stream<List<Novel>>, SourceRef> {
+  NovelsFamily._()
+    : super(
+        retry: null,
+        name: r'novelsProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  NovelsProvider call(SourceRef source) =>
+      NovelsProvider._(argument: source, from: this);
+
+  @override
+  String toString() => r'novelsProvider';
+}
 
 /// 回收站中的作品。
 
@@ -426,7 +548,7 @@ final class NovelProvider
     with $FutureModifier<Novel?>, $StreamProvider<Novel?> {
   NovelProvider._({
     required NovelFamily super.from,
-    required String super.argument,
+    required WorkRef super.argument,
   }) : super(
          retry: null,
          name: r'novelProvider',
@@ -452,7 +574,7 @@ final class NovelProvider
 
   @override
   Stream<Novel?> create(Ref ref) {
-    final argument = this.argument as String;
+    final argument = this.argument as WorkRef;
     return novel(ref, argument);
   }
 
@@ -467,10 +589,10 @@ final class NovelProvider
   }
 }
 
-String _$novelHash() => r'56507444887f4dabb1ba39d6e90f14dff8680c5b';
+String _$novelHash() => r'c3b8297e8b3188948b92c9156ad5610d42464a90';
 
 final class NovelFamily extends $Family
-    with $FunctionalFamilyOverride<Stream<Novel?>, String> {
+    with $FunctionalFamilyOverride<Stream<Novel?>, WorkRef> {
   NovelFamily._()
     : super(
         retry: null,
@@ -480,59 +602,145 @@ final class NovelFamily extends $Family
         isAutoDispose: true,
       );
 
-  NovelProvider call(String novelId) =>
-      NovelProvider._(argument: novelId, from: this);
+  NovelProvider call(WorkRef work) =>
+      NovelProvider._(argument: work, from: this);
 
   @override
   String toString() => r'novelProvider';
 }
 
-@ProviderFor(novelActions)
-final novelActionsProvider = NovelActionsProvider._();
+/// 页面发起的作品写入入口；非本机来源只读，在这里直接拒绝。
 
-final class NovelActionsProvider
+@ProviderFor(novelCommands)
+final novelCommandsProvider = NovelCommandsFamily._();
+
+/// 页面发起的作品写入入口；非本机来源只读，在这里直接拒绝。
+
+final class NovelCommandsProvider
+    extends $FunctionalProvider<NovelCommands, NovelCommands, NovelCommands>
+    with $Provider<NovelCommands> {
+  /// 页面发起的作品写入入口；非本机来源只读，在这里直接拒绝。
+  NovelCommandsProvider._({
+    required NovelCommandsFamily super.from,
+    required SourceRef super.argument,
+  }) : super(
+         retry: null,
+         name: r'novelCommandsProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$novelCommandsHash();
+
+  @override
+  String toString() {
+    return r'novelCommandsProvider'
+        ''
+        '($argument)';
+  }
+
+  @$internal
+  @override
+  $ProviderElement<NovelCommands> $createElement($ProviderPointer pointer) =>
+      $ProviderElement(pointer);
+
+  @override
+  NovelCommands create(Ref ref) {
+    final argument = this.argument as SourceRef;
+    return novelCommands(ref, argument);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(NovelCommands value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<NovelCommands>(value),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is NovelCommandsProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$novelCommandsHash() => r'994e4d9e0637a6fb597b64dd28aa3fe4b1971f1b';
+
+/// 页面发起的作品写入入口；非本机来源只读，在这里直接拒绝。
+
+final class NovelCommandsFamily extends $Family
+    with $FunctionalFamilyOverride<NovelCommands, SourceRef> {
+  NovelCommandsFamily._()
+    : super(
+        retry: null,
+        name: r'novelCommandsProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  /// 页面发起的作品写入入口；非本机来源只读，在这里直接拒绝。
+
+  NovelCommandsProvider call(SourceRef source) =>
+      NovelCommandsProvider._(argument: source, from: this);
+
+  @override
+  String toString() => r'novelCommandsProvider';
+}
+
+@ProviderFor(novelWriteService)
+final novelWriteServiceProvider = NovelWriteServiceProvider._();
+
+final class NovelWriteServiceProvider
     extends
         $FunctionalProvider<
-          NovelActionsService,
-          NovelActionsService,
-          NovelActionsService
+          NovelWriteService,
+          NovelWriteService,
+          NovelWriteService
         >
-    with $Provider<NovelActionsService> {
-  NovelActionsProvider._()
+    with $Provider<NovelWriteService> {
+  NovelWriteServiceProvider._()
     : super(
         from: null,
         argument: null,
         retry: null,
-        name: r'novelActionsProvider',
+        name: r'novelWriteServiceProvider',
         isAutoDispose: true,
         dependencies: null,
         $allTransitiveDependencies: null,
       );
 
   @override
-  String debugGetCreateSourceHash() => _$novelActionsHash();
+  String debugGetCreateSourceHash() => _$novelWriteServiceHash();
 
   @$internal
   @override
-  $ProviderElement<NovelActionsService> $createElement(
+  $ProviderElement<NovelWriteService> $createElement(
     $ProviderPointer pointer,
   ) => $ProviderElement(pointer);
 
   @override
-  NovelActionsService create(Ref ref) {
-    return novelActions(ref);
+  NovelWriteService create(Ref ref) {
+    return novelWriteService(ref);
   }
 
   /// {@macro riverpod.override_with_value}
-  Override overrideWithValue(NovelActionsService value) {
+  Override overrideWithValue(NovelWriteService value) {
     return $ProviderOverride(
       origin: this,
-      providerOverride: $SyncValueProvider<NovelActionsService>(value),
+      providerOverride: $SyncValueProvider<NovelWriteService>(value),
     );
   }
 }
 
-String _$novelActionsHash() => r'92bc12b7e86c1baf80754a2277820f1d486358ab';
+String _$novelWriteServiceHash() => r'd74275a5ca2eb86314cde11d177d9e3a3d7fa7ad';
 
 @ProviderFor(novelContentDatabase)
 final novelContentDatabaseProvider = NovelContentDatabaseFamily._();
@@ -682,7 +890,7 @@ final class NovelContentServiceProvider
 }
 
 String _$novelContentServiceHash() =>
-    r'5f9f4baa8d1a4358596c594b58a0383f2676cb06';
+    r'9db6795b8a3d38035099309fe67081c66f375e09';
 
 final class NovelContentServiceFamily extends $Family
     with $FunctionalFamilyOverride<NovelContentService, String> {
@@ -849,7 +1057,7 @@ final class WorkingOverlayServiceProvider
 }
 
 String _$workingOverlayServiceHash() =>
-    r'387e22f806d0df064e7bddd001e0b86c73c691ab';
+    r'0527a38bff2e5ff8be2edf10a1fd0bb357b6e0ab';
 
 final class WorkingOverlayServiceFamily extends $Family
     with $FunctionalFamilyOverride<WorkingOverlayService, String> {
@@ -867,791 +1075,6 @@ final class WorkingOverlayServiceFamily extends $Family
 
   @override
   String toString() => r'workingOverlayServiceProvider';
-}
-
-@ProviderFor(chapters)
-final chaptersProvider = ChaptersFamily._();
-
-final class ChaptersProvider
-    extends
-        $FunctionalProvider<
-          AsyncValue<List<Chapter>>,
-          List<Chapter>,
-          Stream<List<Chapter>>
-        >
-    with $FutureModifier<List<Chapter>>, $StreamProvider<List<Chapter>> {
-  ChaptersProvider._({
-    required ChaptersFamily super.from,
-    required String super.argument,
-  }) : super(
-         retry: null,
-         name: r'chaptersProvider',
-         isAutoDispose: true,
-         dependencies: null,
-         $allTransitiveDependencies: null,
-       );
-
-  @override
-  String debugGetCreateSourceHash() => _$chaptersHash();
-
-  @override
-  String toString() {
-    return r'chaptersProvider'
-        ''
-        '($argument)';
-  }
-
-  @$internal
-  @override
-  $StreamProviderElement<List<Chapter>> $createElement(
-    $ProviderPointer pointer,
-  ) => $StreamProviderElement(pointer);
-
-  @override
-  Stream<List<Chapter>> create(Ref ref) {
-    final argument = this.argument as String;
-    return chapters(ref, argument);
-  }
-
-  @override
-  bool operator ==(Object other) {
-    return other is ChaptersProvider && other.argument == argument;
-  }
-
-  @override
-  int get hashCode {
-    return argument.hashCode;
-  }
-}
-
-String _$chaptersHash() => r'41ecf843016adadfc35e68c57eb3ee6c3df7c471';
-
-final class ChaptersFamily extends $Family
-    with $FunctionalFamilyOverride<Stream<List<Chapter>>, String> {
-  ChaptersFamily._()
-    : super(
-        retry: null,
-        name: r'chaptersProvider',
-        dependencies: null,
-        $allTransitiveDependencies: null,
-        isAutoDispose: true,
-      );
-
-  ChaptersProvider call(String databasePath) =>
-      ChaptersProvider._(argument: databasePath, from: this);
-
-  @override
-  String toString() => r'chaptersProvider';
-}
-
-@ProviderFor(chapterTree)
-final chapterTreeProvider = ChapterTreeFamily._();
-
-final class ChapterTreeProvider
-    extends
-        $FunctionalProvider<
-          AsyncValue<List<Chapter>>,
-          List<Chapter>,
-          Stream<List<Chapter>>
-        >
-    with $FutureModifier<List<Chapter>>, $StreamProvider<List<Chapter>> {
-  ChapterTreeProvider._({
-    required ChapterTreeFamily super.from,
-    required String super.argument,
-  }) : super(
-         retry: null,
-         name: r'chapterTreeProvider',
-         isAutoDispose: true,
-         dependencies: null,
-         $allTransitiveDependencies: null,
-       );
-
-  @override
-  String debugGetCreateSourceHash() => _$chapterTreeHash();
-
-  @override
-  String toString() {
-    return r'chapterTreeProvider'
-        ''
-        '($argument)';
-  }
-
-  @$internal
-  @override
-  $StreamProviderElement<List<Chapter>> $createElement(
-    $ProviderPointer pointer,
-  ) => $StreamProviderElement(pointer);
-
-  @override
-  Stream<List<Chapter>> create(Ref ref) {
-    final argument = this.argument as String;
-    return chapterTree(ref, argument);
-  }
-
-  @override
-  bool operator ==(Object other) {
-    return other is ChapterTreeProvider && other.argument == argument;
-  }
-
-  @override
-  int get hashCode {
-    return argument.hashCode;
-  }
-}
-
-String _$chapterTreeHash() => r'606d753abc1c3344298df96540852b3b0e6d4931';
-
-final class ChapterTreeFamily extends $Family
-    with $FunctionalFamilyOverride<Stream<List<Chapter>>, String> {
-  ChapterTreeFamily._()
-    : super(
-        retry: null,
-        name: r'chapterTreeProvider',
-        dependencies: null,
-        $allTransitiveDependencies: null,
-        isAutoDispose: true,
-      );
-
-  ChapterTreeProvider call(String databasePath) =>
-      ChapterTreeProvider._(argument: databasePath, from: this);
-
-  @override
-  String toString() => r'chapterTreeProvider';
-}
-
-/// 当前故事状态快照（最新 active）。没有快照时发出 null。
-
-@ProviderFor(currentStateSnapshot)
-final currentStateSnapshotProvider = CurrentStateSnapshotFamily._();
-
-/// 当前故事状态快照（最新 active）。没有快照时发出 null。
-
-final class CurrentStateSnapshotProvider
-    extends
-        $FunctionalProvider<
-          AsyncValue<NovelStateSnapshot?>,
-          NovelStateSnapshot?,
-          Stream<NovelStateSnapshot?>
-        >
-    with
-        $FutureModifier<NovelStateSnapshot?>,
-        $StreamProvider<NovelStateSnapshot?> {
-  /// 当前故事状态快照（最新 active）。没有快照时发出 null。
-  CurrentStateSnapshotProvider._({
-    required CurrentStateSnapshotFamily super.from,
-    required String super.argument,
-  }) : super(
-         retry: null,
-         name: r'currentStateSnapshotProvider',
-         isAutoDispose: true,
-         dependencies: null,
-         $allTransitiveDependencies: null,
-       );
-
-  @override
-  String debugGetCreateSourceHash() => _$currentStateSnapshotHash();
-
-  @override
-  String toString() {
-    return r'currentStateSnapshotProvider'
-        ''
-        '($argument)';
-  }
-
-  @$internal
-  @override
-  $StreamProviderElement<NovelStateSnapshot?> $createElement(
-    $ProviderPointer pointer,
-  ) => $StreamProviderElement(pointer);
-
-  @override
-  Stream<NovelStateSnapshot?> create(Ref ref) {
-    final argument = this.argument as String;
-    return currentStateSnapshot(ref, argument);
-  }
-
-  @override
-  bool operator ==(Object other) {
-    return other is CurrentStateSnapshotProvider && other.argument == argument;
-  }
-
-  @override
-  int get hashCode {
-    return argument.hashCode;
-  }
-}
-
-String _$currentStateSnapshotHash() =>
-    r'78d1cd73e55c6748a4b94df9ef5a43bf4b2b0acf';
-
-/// 当前故事状态快照（最新 active）。没有快照时发出 null。
-
-final class CurrentStateSnapshotFamily extends $Family
-    with $FunctionalFamilyOverride<Stream<NovelStateSnapshot?>, String> {
-  CurrentStateSnapshotFamily._()
-    : super(
-        retry: null,
-        name: r'currentStateSnapshotProvider',
-        dependencies: null,
-        $allTransitiveDependencies: null,
-        isAutoDispose: true,
-      );
-
-  /// 当前故事状态快照（最新 active）。没有快照时发出 null。
-
-  CurrentStateSnapshotProvider call(String databasePath) =>
-      CurrentStateSnapshotProvider._(argument: databasePath, from: this);
-
-  @override
-  String toString() => r'currentStateSnapshotProvider';
-}
-
-@ProviderFor(chapterById)
-final chapterByIdProvider = ChapterByIdFamily._();
-
-final class ChapterByIdProvider
-    extends
-        $FunctionalProvider<AsyncValue<Chapter?>, Chapter?, Stream<Chapter?>>
-    with $FutureModifier<Chapter?>, $StreamProvider<Chapter?> {
-  ChapterByIdProvider._({
-    required ChapterByIdFamily super.from,
-    required ({String path, String chapterId}) super.argument,
-  }) : super(
-         retry: null,
-         name: r'chapterByIdProvider',
-         isAutoDispose: true,
-         dependencies: null,
-         $allTransitiveDependencies: null,
-       );
-
-  @override
-  String debugGetCreateSourceHash() => _$chapterByIdHash();
-
-  @override
-  String toString() {
-    return r'chapterByIdProvider'
-        ''
-        '$argument';
-  }
-
-  @$internal
-  @override
-  $StreamProviderElement<Chapter?> $createElement($ProviderPointer pointer) =>
-      $StreamProviderElement(pointer);
-
-  @override
-  Stream<Chapter?> create(Ref ref) {
-    final argument = this.argument as ({String path, String chapterId});
-    return chapterById(ref, path: argument.path, chapterId: argument.chapterId);
-  }
-
-  @override
-  bool operator ==(Object other) {
-    return other is ChapterByIdProvider && other.argument == argument;
-  }
-
-  @override
-  int get hashCode {
-    return argument.hashCode;
-  }
-}
-
-String _$chapterByIdHash() => r'c401277e59b5441db34f81222431d1669c3a4535';
-
-final class ChapterByIdFamily extends $Family
-    with
-        $FunctionalFamilyOverride<
-          Stream<Chapter?>,
-          ({String path, String chapterId})
-        > {
-  ChapterByIdFamily._()
-    : super(
-        retry: null,
-        name: r'chapterByIdProvider',
-        dependencies: null,
-        $allTransitiveDependencies: null,
-        isAutoDispose: true,
-      );
-
-  ChapterByIdProvider call({required String path, required String chapterId}) =>
-      ChapterByIdProvider._(
-        argument: (path: path, chapterId: chapterId),
-        from: this,
-      );
-
-  @override
-  String toString() => r'chapterByIdProvider';
-}
-
-/// 编辑器正文加载专用：只含原表正文列，不含 VIEW 计算章号（章号走章节树）。
-/// 避开 `chapters` VIEW 的窗口函数开销，详见 [ChapterDao.watchContentById]。
-
-@ProviderFor(chapterContentById)
-final chapterContentByIdProvider = ChapterContentByIdFamily._();
-
-/// 编辑器正文加载专用：只含原表正文列，不含 VIEW 计算章号（章号走章节树）。
-/// 避开 `chapters` VIEW 的窗口函数开销，详见 [ChapterDao.watchContentById]。
-
-final class ChapterContentByIdProvider
-    extends
-        $FunctionalProvider<AsyncValue<Chapter?>, Chapter?, Stream<Chapter?>>
-    with $FutureModifier<Chapter?>, $StreamProvider<Chapter?> {
-  /// 编辑器正文加载专用：只含原表正文列，不含 VIEW 计算章号（章号走章节树）。
-  /// 避开 `chapters` VIEW 的窗口函数开销，详见 [ChapterDao.watchContentById]。
-  ChapterContentByIdProvider._({
-    required ChapterContentByIdFamily super.from,
-    required ({String path, String chapterId}) super.argument,
-  }) : super(
-         retry: null,
-         name: r'chapterContentByIdProvider',
-         isAutoDispose: true,
-         dependencies: null,
-         $allTransitiveDependencies: null,
-       );
-
-  @override
-  String debugGetCreateSourceHash() => _$chapterContentByIdHash();
-
-  @override
-  String toString() {
-    return r'chapterContentByIdProvider'
-        ''
-        '$argument';
-  }
-
-  @$internal
-  @override
-  $StreamProviderElement<Chapter?> $createElement($ProviderPointer pointer) =>
-      $StreamProviderElement(pointer);
-
-  @override
-  Stream<Chapter?> create(Ref ref) {
-    final argument = this.argument as ({String path, String chapterId});
-    return chapterContentById(
-      ref,
-      path: argument.path,
-      chapterId: argument.chapterId,
-    );
-  }
-
-  @override
-  bool operator ==(Object other) {
-    return other is ChapterContentByIdProvider && other.argument == argument;
-  }
-
-  @override
-  int get hashCode {
-    return argument.hashCode;
-  }
-}
-
-String _$chapterContentByIdHash() =>
-    r'f3e56d467fdd85bf72cd873e09dda99bf403b5f6';
-
-/// 编辑器正文加载专用：只含原表正文列，不含 VIEW 计算章号（章号走章节树）。
-/// 避开 `chapters` VIEW 的窗口函数开销，详见 [ChapterDao.watchContentById]。
-
-final class ChapterContentByIdFamily extends $Family
-    with
-        $FunctionalFamilyOverride<
-          Stream<Chapter?>,
-          ({String path, String chapterId})
-        > {
-  ChapterContentByIdFamily._()
-    : super(
-        retry: null,
-        name: r'chapterContentByIdProvider',
-        dependencies: null,
-        $allTransitiveDependencies: null,
-        isAutoDispose: true,
-      );
-
-  /// 编辑器正文加载专用：只含原表正文列，不含 VIEW 计算章号（章号走章节树）。
-  /// 避开 `chapters` VIEW 的窗口函数开销，详见 [ChapterDao.watchContentById]。
-
-  ChapterContentByIdProvider call({
-    required String path,
-    required String chapterId,
-  }) => ChapterContentByIdProvider._(
-    argument: (path: path, chapterId: chapterId),
-    from: this,
-  );
-
-  @override
-  String toString() => r'chapterContentByIdProvider';
-}
-
-@ProviderFor(lastWrittenChapter)
-final lastWrittenChapterProvider = LastWrittenChapterFamily._();
-
-final class LastWrittenChapterProvider
-    extends
-        $FunctionalProvider<AsyncValue<Chapter?>, Chapter?, Stream<Chapter?>>
-    with $FutureModifier<Chapter?>, $StreamProvider<Chapter?> {
-  LastWrittenChapterProvider._({
-    required LastWrittenChapterFamily super.from,
-    required String super.argument,
-  }) : super(
-         retry: null,
-         name: r'lastWrittenChapterProvider',
-         isAutoDispose: true,
-         dependencies: null,
-         $allTransitiveDependencies: null,
-       );
-
-  @override
-  String debugGetCreateSourceHash() => _$lastWrittenChapterHash();
-
-  @override
-  String toString() {
-    return r'lastWrittenChapterProvider'
-        ''
-        '($argument)';
-  }
-
-  @$internal
-  @override
-  $StreamProviderElement<Chapter?> $createElement($ProviderPointer pointer) =>
-      $StreamProviderElement(pointer);
-
-  @override
-  Stream<Chapter?> create(Ref ref) {
-    final argument = this.argument as String;
-    return lastWrittenChapter(ref, argument);
-  }
-
-  @override
-  bool operator ==(Object other) {
-    return other is LastWrittenChapterProvider && other.argument == argument;
-  }
-
-  @override
-  int get hashCode {
-    return argument.hashCode;
-  }
-}
-
-String _$lastWrittenChapterHash() =>
-    r'c81fda2554152b71c0ace2dc92f7c049d2828020';
-
-final class LastWrittenChapterFamily extends $Family
-    with $FunctionalFamilyOverride<Stream<Chapter?>, String> {
-  LastWrittenChapterFamily._()
-    : super(
-        retry: null,
-        name: r'lastWrittenChapterProvider',
-        dependencies: null,
-        $allTransitiveDependencies: null,
-        isAutoDispose: true,
-      );
-
-  LastWrittenChapterProvider call(String databasePath) =>
-      LastWrittenChapterProvider._(argument: databasePath, from: this);
-
-  @override
-  String toString() => r'lastWrittenChapterProvider';
-}
-
-@ProviderFor(lastEditedChapter)
-final lastEditedChapterProvider = LastEditedChapterFamily._();
-
-final class LastEditedChapterProvider
-    extends
-        $FunctionalProvider<AsyncValue<Chapter?>, Chapter?, Stream<Chapter?>>
-    with $FutureModifier<Chapter?>, $StreamProvider<Chapter?> {
-  LastEditedChapterProvider._({
-    required LastEditedChapterFamily super.from,
-    required String super.argument,
-  }) : super(
-         retry: null,
-         name: r'lastEditedChapterProvider',
-         isAutoDispose: true,
-         dependencies: null,
-         $allTransitiveDependencies: null,
-       );
-
-  @override
-  String debugGetCreateSourceHash() => _$lastEditedChapterHash();
-
-  @override
-  String toString() {
-    return r'lastEditedChapterProvider'
-        ''
-        '($argument)';
-  }
-
-  @$internal
-  @override
-  $StreamProviderElement<Chapter?> $createElement($ProviderPointer pointer) =>
-      $StreamProviderElement(pointer);
-
-  @override
-  Stream<Chapter?> create(Ref ref) {
-    final argument = this.argument as String;
-    return lastEditedChapter(ref, argument);
-  }
-
-  @override
-  bool operator ==(Object other) {
-    return other is LastEditedChapterProvider && other.argument == argument;
-  }
-
-  @override
-  int get hashCode {
-    return argument.hashCode;
-  }
-}
-
-String _$lastEditedChapterHash() => r'e174f4531db917334446e83dee06737709e0e23d';
-
-final class LastEditedChapterFamily extends $Family
-    with $FunctionalFamilyOverride<Stream<Chapter?>, String> {
-  LastEditedChapterFamily._()
-    : super(
-        retry: null,
-        name: r'lastEditedChapterProvider',
-        dependencies: null,
-        $allTransitiveDependencies: null,
-        isAutoDispose: true,
-      );
-
-  LastEditedChapterProvider call(String databasePath) =>
-      LastEditedChapterProvider._(argument: databasePath, from: this);
-
-  @override
-  String toString() => r'lastEditedChapterProvider';
-}
-
-@ProviderFor(characterProfiles)
-final characterProfilesProvider = CharacterProfilesFamily._();
-
-final class CharacterProfilesProvider
-    extends
-        $FunctionalProvider<
-          AsyncValue<List<CharacterProfile>>,
-          List<CharacterProfile>,
-          Stream<List<CharacterProfile>>
-        >
-    with
-        $FutureModifier<List<CharacterProfile>>,
-        $StreamProvider<List<CharacterProfile>> {
-  CharacterProfilesProvider._({
-    required CharacterProfilesFamily super.from,
-    required String super.argument,
-  }) : super(
-         retry: null,
-         name: r'characterProfilesProvider',
-         isAutoDispose: true,
-         dependencies: null,
-         $allTransitiveDependencies: null,
-       );
-
-  @override
-  String debugGetCreateSourceHash() => _$characterProfilesHash();
-
-  @override
-  String toString() {
-    return r'characterProfilesProvider'
-        ''
-        '($argument)';
-  }
-
-  @$internal
-  @override
-  $StreamProviderElement<List<CharacterProfile>> $createElement(
-    $ProviderPointer pointer,
-  ) => $StreamProviderElement(pointer);
-
-  @override
-  Stream<List<CharacterProfile>> create(Ref ref) {
-    final argument = this.argument as String;
-    return characterProfiles(ref, argument);
-  }
-
-  @override
-  bool operator ==(Object other) {
-    return other is CharacterProfilesProvider && other.argument == argument;
-  }
-
-  @override
-  int get hashCode {
-    return argument.hashCode;
-  }
-}
-
-String _$characterProfilesHash() => r'eb2cf2a50383b91013354440dd4b2856c38432d3';
-
-final class CharacterProfilesFamily extends $Family
-    with $FunctionalFamilyOverride<Stream<List<CharacterProfile>>, String> {
-  CharacterProfilesFamily._()
-    : super(
-        retry: null,
-        name: r'characterProfilesProvider',
-        dependencies: null,
-        $allTransitiveDependencies: null,
-        isAutoDispose: true,
-      );
-
-  CharacterProfilesProvider call(String databasePath) =>
-      CharacterProfilesProvider._(argument: databasePath, from: this);
-
-  @override
-  String toString() => r'characterProfilesProvider';
-}
-
-@ProviderFor(items)
-final itemsProvider = ItemsFamily._();
-
-final class ItemsProvider
-    extends
-        $FunctionalProvider<
-          AsyncValue<List<Item>>,
-          List<Item>,
-          Stream<List<Item>>
-        >
-    with $FutureModifier<List<Item>>, $StreamProvider<List<Item>> {
-  ItemsProvider._({
-    required ItemsFamily super.from,
-    required ({String path, String type}) super.argument,
-  }) : super(
-         retry: null,
-         name: r'itemsProvider',
-         isAutoDispose: true,
-         dependencies: null,
-         $allTransitiveDependencies: null,
-       );
-
-  @override
-  String debugGetCreateSourceHash() => _$itemsHash();
-
-  @override
-  String toString() {
-    return r'itemsProvider'
-        ''
-        '$argument';
-  }
-
-  @$internal
-  @override
-  $StreamProviderElement<List<Item>> $createElement($ProviderPointer pointer) =>
-      $StreamProviderElement(pointer);
-
-  @override
-  Stream<List<Item>> create(Ref ref) {
-    final argument = this.argument as ({String path, String type});
-    return items(ref, path: argument.path, type: argument.type);
-  }
-
-  @override
-  bool operator ==(Object other) {
-    return other is ItemsProvider && other.argument == argument;
-  }
-
-  @override
-  int get hashCode {
-    return argument.hashCode;
-  }
-}
-
-String _$itemsHash() => r'ec1a3fffc97b2f522b80227166ee6908ad034846';
-
-final class ItemsFamily extends $Family
-    with
-        $FunctionalFamilyOverride<
-          Stream<List<Item>>,
-          ({String path, String type})
-        > {
-  ItemsFamily._()
-    : super(
-        retry: null,
-        name: r'itemsProvider',
-        dependencies: null,
-        $allTransitiveDependencies: null,
-        isAutoDispose: true,
-      );
-
-  ItemsProvider call({required String path, required String type}) =>
-      ItemsProvider._(argument: (path: path, type: type), from: this);
-
-  @override
-  String toString() => r'itemsProvider';
-}
-
-@ProviderFor(foreshadowings)
-final foreshadowingsProvider = ForeshadowingsFamily._();
-
-final class ForeshadowingsProvider
-    extends
-        $FunctionalProvider<
-          AsyncValue<List<Foreshadowing>>,
-          List<Foreshadowing>,
-          Stream<List<Foreshadowing>>
-        >
-    with
-        $FutureModifier<List<Foreshadowing>>,
-        $StreamProvider<List<Foreshadowing>> {
-  ForeshadowingsProvider._({
-    required ForeshadowingsFamily super.from,
-    required String super.argument,
-  }) : super(
-         retry: null,
-         name: r'foreshadowingsProvider',
-         isAutoDispose: true,
-         dependencies: null,
-         $allTransitiveDependencies: null,
-       );
-
-  @override
-  String debugGetCreateSourceHash() => _$foreshadowingsHash();
-
-  @override
-  String toString() {
-    return r'foreshadowingsProvider'
-        ''
-        '($argument)';
-  }
-
-  @$internal
-  @override
-  $StreamProviderElement<List<Foreshadowing>> $createElement(
-    $ProviderPointer pointer,
-  ) => $StreamProviderElement(pointer);
-
-  @override
-  Stream<List<Foreshadowing>> create(Ref ref) {
-    final argument = this.argument as String;
-    return foreshadowings(ref, argument);
-  }
-
-  @override
-  bool operator ==(Object other) {
-    return other is ForeshadowingsProvider && other.argument == argument;
-  }
-
-  @override
-  int get hashCode {
-    return argument.hashCode;
-  }
-}
-
-String _$foreshadowingsHash() => r'1754de4a217753d87e4c78faed2bfdfd8d2d6c61';
-
-final class ForeshadowingsFamily extends $Family
-    with $FunctionalFamilyOverride<Stream<List<Foreshadowing>>, String> {
-  ForeshadowingsFamily._()
-    : super(
-        retry: null,
-        name: r'foreshadowingsProvider',
-        dependencies: null,
-        $allTransitiveDependencies: null,
-        isAutoDispose: true,
-      );
-
-  ForeshadowingsProvider call(String databasePath) =>
-      ForeshadowingsProvider._(argument: databasePath, from: this);
-
-  @override
-  String toString() => r'foreshadowingsProvider';
 }
 
 @ProviderFor(workingChanges)
@@ -1875,7 +1298,7 @@ final class WorkingFieldReviewsProvider
 }
 
 String _$workingFieldReviewsHash() =>
-    r'3b138ad3a16aaa1ccc398bed0765abe94823c98b';
+    r'aa6b3fea64fb03965a5c1abd66edadae1bf8b9af';
 
 /// 只订阅审阅涉及的资源表；直接手动编辑也会使右侧快照刷新。
 
@@ -2949,244 +2372,6 @@ final class AiChatSessionsByModeFamily extends $Family
   String toString() => r'aiChatSessionsByModeProvider';
 }
 
-@ProviderFor(documents)
-final documentsProvider = DocumentsFamily._();
-
-final class DocumentsProvider
-    extends
-        $FunctionalProvider<
-          AsyncValue<List<Document>>,
-          List<Document>,
-          Stream<List<Document>>
-        >
-    with $FutureModifier<List<Document>>, $StreamProvider<List<Document>> {
-  DocumentsProvider._({
-    required DocumentsFamily super.from,
-    required ({String path, String type}) super.argument,
-  }) : super(
-         retry: null,
-         name: r'documentsProvider',
-         isAutoDispose: true,
-         dependencies: null,
-         $allTransitiveDependencies: null,
-       );
-
-  @override
-  String debugGetCreateSourceHash() => _$documentsHash();
-
-  @override
-  String toString() {
-    return r'documentsProvider'
-        ''
-        '$argument';
-  }
-
-  @$internal
-  @override
-  $StreamProviderElement<List<Document>> $createElement(
-    $ProviderPointer pointer,
-  ) => $StreamProviderElement(pointer);
-
-  @override
-  Stream<List<Document>> create(Ref ref) {
-    final argument = this.argument as ({String path, String type});
-    return documents(ref, path: argument.path, type: argument.type);
-  }
-
-  @override
-  bool operator ==(Object other) {
-    return other is DocumentsProvider && other.argument == argument;
-  }
-
-  @override
-  int get hashCode {
-    return argument.hashCode;
-  }
-}
-
-String _$documentsHash() => r'ef14db751a0a28e92fa6579a248cf0f230388c9d';
-
-final class DocumentsFamily extends $Family
-    with
-        $FunctionalFamilyOverride<
-          Stream<List<Document>>,
-          ({String path, String type})
-        > {
-  DocumentsFamily._()
-    : super(
-        retry: null,
-        name: r'documentsProvider',
-        dependencies: null,
-        $allTransitiveDependencies: null,
-        isAutoDispose: true,
-      );
-
-  DocumentsProvider call({required String path, required String type}) =>
-      DocumentsProvider._(argument: (path: path, type: type), from: this);
-
-  @override
-  String toString() => r'documentsProvider';
-}
-
-@ProviderFor(outlines)
-final outlinesProvider = OutlinesFamily._();
-
-final class OutlinesProvider
-    extends
-        $FunctionalProvider<
-          AsyncValue<List<OutlineDraft>>,
-          List<OutlineDraft>,
-          Stream<List<OutlineDraft>>
-        >
-    with
-        $FutureModifier<List<OutlineDraft>>,
-        $StreamProvider<List<OutlineDraft>> {
-  OutlinesProvider._({
-    required OutlinesFamily super.from,
-    required String super.argument,
-  }) : super(
-         retry: null,
-         name: r'outlinesProvider',
-         isAutoDispose: true,
-         dependencies: null,
-         $allTransitiveDependencies: null,
-       );
-
-  @override
-  String debugGetCreateSourceHash() => _$outlinesHash();
-
-  @override
-  String toString() {
-    return r'outlinesProvider'
-        ''
-        '($argument)';
-  }
-
-  @$internal
-  @override
-  $StreamProviderElement<List<OutlineDraft>> $createElement(
-    $ProviderPointer pointer,
-  ) => $StreamProviderElement(pointer);
-
-  @override
-  Stream<List<OutlineDraft>> create(Ref ref) {
-    final argument = this.argument as String;
-    return outlines(ref, argument);
-  }
-
-  @override
-  bool operator ==(Object other) {
-    return other is OutlinesProvider && other.argument == argument;
-  }
-
-  @override
-  int get hashCode {
-    return argument.hashCode;
-  }
-}
-
-String _$outlinesHash() => r'b7ea8102a19ece8cdc590766069eaed3d346d6ee';
-
-final class OutlinesFamily extends $Family
-    with $FunctionalFamilyOverride<Stream<List<OutlineDraft>>, String> {
-  OutlinesFamily._()
-    : super(
-        retry: null,
-        name: r'outlinesProvider',
-        dependencies: null,
-        $allTransitiveDependencies: null,
-        isAutoDispose: true,
-      );
-
-  OutlinesProvider call(String databasePath) =>
-      OutlinesProvider._(argument: databasePath, from: this);
-
-  @override
-  String toString() => r'outlinesProvider';
-}
-
-@ProviderFor(outline)
-final outlineProvider = OutlineFamily._();
-
-final class OutlineProvider
-    extends
-        $FunctionalProvider<
-          AsyncValue<OutlineDraft?>,
-          OutlineDraft?,
-          Stream<OutlineDraft?>
-        >
-    with $FutureModifier<OutlineDraft?>, $StreamProvider<OutlineDraft?> {
-  OutlineProvider._({
-    required OutlineFamily super.from,
-    required ({String path, String documentId}) super.argument,
-  }) : super(
-         retry: null,
-         name: r'outlineProvider',
-         isAutoDispose: true,
-         dependencies: null,
-         $allTransitiveDependencies: null,
-       );
-
-  @override
-  String debugGetCreateSourceHash() => _$outlineHash();
-
-  @override
-  String toString() {
-    return r'outlineProvider'
-        ''
-        '$argument';
-  }
-
-  @$internal
-  @override
-  $StreamProviderElement<OutlineDraft?> $createElement(
-    $ProviderPointer pointer,
-  ) => $StreamProviderElement(pointer);
-
-  @override
-  Stream<OutlineDraft?> create(Ref ref) {
-    final argument = this.argument as ({String path, String documentId});
-    return outline(ref, path: argument.path, documentId: argument.documentId);
-  }
-
-  @override
-  bool operator ==(Object other) {
-    return other is OutlineProvider && other.argument == argument;
-  }
-
-  @override
-  int get hashCode {
-    return argument.hashCode;
-  }
-}
-
-String _$outlineHash() => r'e83d4140a316286e5869c5a54b9ff13ad2659d6c';
-
-final class OutlineFamily extends $Family
-    with
-        $FunctionalFamilyOverride<
-          Stream<OutlineDraft?>,
-          ({String path, String documentId})
-        > {
-  OutlineFamily._()
-    : super(
-        retry: null,
-        name: r'outlineProvider',
-        dependencies: null,
-        $allTransitiveDependencies: null,
-        isAutoDispose: true,
-      );
-
-  OutlineProvider call({required String path, required String documentId}) =>
-      OutlineProvider._(
-        argument: (path: path, documentId: documentId),
-        from: this,
-      );
-
-  @override
-  String toString() => r'outlineProvider';
-}
-
 @ProviderFor(entityRelations)
 final entityRelationsProvider = EntityRelationsFamily._();
 
@@ -3203,7 +2388,7 @@ final class EntityRelationsProvider
   EntityRelationsProvider._({
     required EntityRelationsFamily super.from,
     required ({
-      String path,
+      WorkRef work,
       String entityType,
       String entityId,
       String? relationType,
@@ -3238,14 +2423,14 @@ final class EntityRelationsProvider
     final argument =
         this.argument
             as ({
-              String path,
+              WorkRef work,
               String entityType,
               String entityId,
               String? relationType,
             });
     return entityRelations(
       ref,
-      path: argument.path,
+      work: argument.work,
       entityType: argument.entityType,
       entityId: argument.entityId,
       relationType: argument.relationType,
@@ -3263,14 +2448,14 @@ final class EntityRelationsProvider
   }
 }
 
-String _$entityRelationsHash() => r'b45ec3e6f34f231ded59d28c2002b9b81e8c2cd3';
+String _$entityRelationsHash() => r'bdd6e62423c612d030b5d7be93562275cdfc309a';
 
 final class EntityRelationsFamily extends $Family
     with
         $FunctionalFamilyOverride<
           Stream<List<RelationSummary>>,
           ({
-            String path,
+            WorkRef work,
             String entityType,
             String entityId,
             String? relationType,
@@ -3286,13 +2471,13 @@ final class EntityRelationsFamily extends $Family
       );
 
   EntityRelationsProvider call({
-    required String path,
+    required WorkRef work,
     required String entityType,
     required String entityId,
     String? relationType,
   }) => EntityRelationsProvider._(
     argument: (
-      path: path,
+      work: work,
       entityType: entityType,
       entityId: entityId,
       relationType: relationType,

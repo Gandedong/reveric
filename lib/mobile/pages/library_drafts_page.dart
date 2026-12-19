@@ -4,7 +4,7 @@
 //   lib/mobile/pages/workspace_editor_page.dart
 //   lib/mobile/widgets/novel_cover.dart
 //   lib/shared/providers/novel_providers.dart
-//   lib/shared/services/novel_actions.dart
+//   lib/shared/services/novel_write.dart
 //   lib/shared/localization/locale_keys.dart
 //   assets/translations/en/library.json
 //   assets/translations/zh-CN/library.json
@@ -21,8 +21,9 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import '../../shared/localization/app_localization.dart';
 import '../../shared/localization/locale_keys.dart';
 import '../../shared/models/novel.dart';
+import '../../shared/models/work_ref.dart';
 import '../../shared/providers/novel_providers.dart';
-import '../../shared/services/novel_actions.dart';
+import '../../shared/services/novel_write.dart';
 import '../../shared/theme/theme.dart';
 import '../../shared/widgets/confirm_dialog.dart';
 import '../widgets/novel_cover.dart';
@@ -38,7 +39,7 @@ class MobileLibraryDraftsPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = RevericTheme.colorsOf(context);
     final typo = RevericTheme.typographyOf(context);
-    final novelsAsync = ref.watch(novelsProvider);
+    final novelsAsync = ref.watch(novelsProvider(localSource));
 
     Future<void> deleteNovel(Novel novel) async {
       final shouldDelete = await showConfirmDialog(
@@ -54,10 +55,10 @@ class MobileLibraryDraftsPage extends ConsumerWidget {
       if (!context.mounted || !shouldDelete) {
         return;
       }
-      final actions = ref.read(novelActionsProvider);
+      final actions = ref.read(novelCommandsProvider(localSource));
       final messenger = ScaffoldMessenger.of(context);
       try {
-        await actions.deleteNovel(novel);
+        await actions.deleteNovel(localWorkRef(novel.id));
         if (!context.mounted) {
           return;
         }
@@ -84,10 +85,10 @@ class MobileLibraryDraftsPage extends ConsumerWidget {
     }
 
     Future<void> addToLibrary(Novel novel) async {
-      final actions = ref.read(novelActionsProvider);
+      final actions = ref.read(novelCommandsProvider(localSource));
       final messenger = ScaffoldMessenger.of(context);
       try {
-        await actions.clearNovelDraft(novel.id);
+        await actions.clearNovelDraft(localWorkRef(novel.id));
         if (!context.mounted) {
           return;
         }

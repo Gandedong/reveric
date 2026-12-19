@@ -657,7 +657,7 @@ mixin _AiToolManagerReadMixin
   /// 快照要整份读写，所以不分页（`_applyReadOptions` 只分页 `value`）。
   Future<Map<String, dynamic>> _readStoryState(ParsedPath parsed) async {
     final field = parsed.field;
-    final snapshot = await _contentService.getCurrentStateSnapshot();
+    final snapshot = await _storyProgressQueries.getCurrent(_work);
     if (snapshot == null) {
       final empty = <String, dynamic>{'path': 'story_state', 'content': ''};
       return field == null
@@ -678,7 +678,7 @@ mixin _AiToolManagerReadMixin
     final id = parsed.id;
     final field = parsed.field;
     if (id == null) {
-      final nodes = await _contentService.getChapters();
+      final nodes = await _chapterQueries.getChapterTree(_work);
       final chapters = nodes.where((c) => c.isChapter).toList()
         ..sort((a, b) => (b.chapterNum ?? 0).compareTo(a.chapterNum ?? 0));
 
@@ -703,7 +703,7 @@ mixin _AiToolManagerReadMixin
       };
     }
 
-    final chapter = await _contentService.getChapterById(id);
+    final chapter = await _chapterQueries.getChapterById(_chapterRef(id));
     if (chapter == null || !chapter.isChapter) {
       return AiToolManager._structuredWriteError(
         path: 'chapters/$id',
@@ -714,8 +714,10 @@ mixin _AiToolManagerReadMixin
     }
 
     if (field == 'relations') {
-      final relations = await _contentService.entityRelationsService
-          .getRelationsForChapterEvidence(id);
+      final relations = await _relationQueries.getRelationsForChapterEvidence(
+        _work,
+        id,
+      );
       return {
         'path': parsed.displayPath,
         'value': relations.map(_relationToJson).toList(),
@@ -751,7 +753,7 @@ mixin _AiToolManagerReadMixin
     final id = parsed.id;
     final field = parsed.field;
     if (id == null) {
-      final nodes = await _contentService.getChapters();
+      final nodes = await _chapterQueries.getChapterTree(_work);
       final volumes = nodes.where((c) => c.isVolume).toList();
       return {
         'type': 'listing',
@@ -767,7 +769,7 @@ mixin _AiToolManagerReadMixin
       };
     }
 
-    final volume = await _contentService.getChapterById(id);
+    final volume = await _chapterQueries.getChapterById(_chapterRef(id));
     if (volume == null || !volume.isVolume) {
       return AiToolManager._structuredWriteError(
         path: 'volumes/$id',
@@ -792,7 +794,7 @@ mixin _AiToolManagerReadMixin
     final id = parsed.id;
     final field = parsed.field;
     if (id == null) {
-      final entries = await _contentService.getCharacterProfiles();
+      final entries = await _characterQueries.getProfiles();
       return {
         'type': 'listing',
         'entries': entries
@@ -812,7 +814,7 @@ mixin _AiToolManagerReadMixin
       };
     }
 
-    final entry = await _contentService.getCharacterProfileById(id);
+    final entry = await _characterQueries.getProfile(id);
     if (entry == null) {
       return AiToolManager._structuredWriteError(
         path: 'characters/$id',
@@ -860,14 +862,17 @@ mixin _AiToolManagerReadMixin
     final id = parsed.id;
     final field = parsed.field;
     if (id == null) {
-      final entries = await _contentService.getForeshadowings();
+      final entries = await _foreshadowingQueries.getAll(_work);
       return {
         'type': 'listing',
         'entries': entries.map((e) => {'id': e.id, 'title': e.title}).toList(),
       };
     }
 
-    final entry = await _contentService.getForeshadowingById(id);
+    final entry = await _foreshadowingQueries.get((
+      work: _work,
+      foreshadowingId: id,
+    ));
     if (entry == null) {
       return AiToolManager._structuredWriteError(
         path: 'foreshadowing/$id',
@@ -901,7 +906,7 @@ mixin _AiToolManagerReadMixin
     final id = parsed.id;
     final field = parsed.field;
     if (id == null) {
-      final entries = await _contentService.locationsService.getLocations();
+      final entries = await _mapQueries.getLocations(_work);
       return {
         'type': 'listing',
         'entries': entries
@@ -917,7 +922,7 @@ mixin _AiToolManagerReadMixin
       };
     }
 
-    final entry = await _contentService.locationsService.getLocationById(id);
+    final entry = await _mapQueries.getLocationById(_locationRef(id));
     if (entry == null) {
       return AiToolManager._structuredWriteError(
         path: 'locations/$id',
@@ -942,7 +947,7 @@ mixin _AiToolManagerReadMixin
 
   Future<Map<String, dynamic>> _readRelation(ParsedPath parsed) async {
     if (parsed.resourceSegment == 'change_logs') {
-      return _readToolRelationHistory(_contentService, parsed);
+      return _readToolRelationHistory(_relationQueries, _work, parsed);
     }
     final id = parsed.id;
     final queryParameters = parsed.queryParameters;
@@ -952,16 +957,16 @@ mixin _AiToolManagerReadMixin
     }
 
     if (id == null) {
-      final allRelations = await _contentService.entityRelationsService
-          .getAllRelations();
+      final allRelations = await _relationQueries.getAllRelations(_work);
       return {
         'type': 'listing',
         'entries': allRelations.map(_relationToJson).toList(),
       };
     }
 
-    final relation = await _contentService.entityRelationsService
-        .getRelationSummaryById(id);
+    final relation = await _relationQueries.getRelationSummaryById(
+      _relationRef(id),
+    );
     if (relation == null) {
       return AiToolManager._structuredWriteError(
         path: 'relations/$id',
@@ -978,8 +983,7 @@ mixin _AiToolManagerReadMixin
       };
     }
     try {
-      final detail = await _contentService.entityRelationsService
-          .getRelationById(id);
+      final detail = await _relationQueries.getRelationById(_relationRef(id));
       if (detail == null) {
         throw const RelationServiceException(
           'not_found',
@@ -1000,8 +1004,8 @@ mixin _AiToolManagerReadMixin
   Future<Map<String, dynamic>> _queryRelations(
     Map<String, String> query,
   ) async {
-    final service = _contentService.entityRelationsService;
-    final results = await service.queryRelationSummaries(
+    final results = await _relationQueries.queryRelationSummaries(
+      _work,
       sourceType: query['source_type'],
       sourceId: query['source_id'],
       targetType: query['target_type'],
@@ -1025,14 +1029,14 @@ mixin _AiToolManagerReadMixin
     final id = parsed.id;
     final field = parsed.field;
     if (id == null) {
-      final entries = await _contentService.getItemsByType(itemType);
+      final entries = await _itemQueries.getItems(_work, itemType);
       return {
         'type': 'listing',
         'entries': entries.map((e) => {'id': e.id, 'title': e.title}).toList(),
       };
     }
 
-    final entry = await _contentService.getItemById(id);
+    final entry = await _itemQueries.getItem((work: _work, itemId: id));
     if (entry == null) {
       return AiToolManager._structuredWriteError(
         path: '$collection/$id',
@@ -1054,6 +1058,8 @@ mixin _AiToolManagerReadMixin
       'title': entry.title,
       'content': entry.content,
       'category': entry.category,
+      if (collection == 'items')
+        'photos': entry.photos?.map((photo) => photo.toJson()).toList() ?? [],
     };
     return field == null
         ? values
@@ -1066,9 +1072,7 @@ mixin _AiToolManagerReadMixin
     final namePath = parsed.namePath;
     final field = parsed.field;
     if (namePath.isEmpty) {
-      final documents = await _contentService.documentsService.getChildren(
-        null,
-      );
+      final documents = await _documentQueries.getChildren(_work, null);
       final filteredDocs = documents.where((d) => d.type == documentType);
 
       return {
@@ -1085,8 +1089,11 @@ mixin _AiToolManagerReadMixin
       };
     }
 
-    final document = await _contentService.documentsService
-        .getDocumentByNamePath(type: documentType, namePath: namePath);
+    final document = await _documentQueries.findByNamePath(
+      _work,
+      type: documentType,
+      namePath: namePath,
+    );
     if (document == null) {
       final pathStr = namePath.join('/');
       return AiToolManager._structuredWriteError(
@@ -1107,9 +1114,7 @@ mixin _AiToolManagerReadMixin
         );
       }
 
-      final children = await _contentService.documentsService.getChildren(
-        document.id,
-      );
+      final children = await _documentQueries.getChildren(_work, document.id);
       final filteredChildren = children.where((d) => d.type == documentType);
 
       return {
@@ -1143,7 +1148,7 @@ mixin _AiToolManagerReadMixin
 
   Future<Map<String, dynamic>> _readOutline(ParsedPath parsed) async {
     if (!parsed.isOutlineBeat && parsed.isResourceListing) {
-      final outlines = await _contentService.outlineService.getAll();
+      final outlines = await _outlineQueries.getAll(_work);
       return {
         'type': 'listing',
         'entries': outlines
@@ -1217,8 +1222,10 @@ mixin _AiToolManagerReadMixin
   Future<List<Map<String, dynamic>>> _readCharacterSkills(
     String characterId,
   ) async {
-    final network = await _contentService.entityRelationsService
-        .getCharacterNetwork(characterId);
+    final network = await _relationQueries.getCharacterNetwork(
+      _work,
+      characterId,
+    );
     final relations = network['skills']?.cast<RelationSummary>() ?? [];
     if (relations.isEmpty) return [];
 
@@ -1226,7 +1233,7 @@ mixin _AiToolManagerReadMixin
         .map((r) => r.sourceType == entityTypeSkill ? r.sourceId : r.targetId)
         .toSet();
 
-    final skills = await _contentService.getItemsByIds(skillIds);
+    final skills = await _itemQueries.getItemsByIds(_work, skillIds);
     final skillById = {for (final s in skills) s.id: s};
 
     final result = <Map<String, dynamic>>[];

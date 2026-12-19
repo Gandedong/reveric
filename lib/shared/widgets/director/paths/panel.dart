@@ -15,11 +15,13 @@ import '../../../components/reveric_button.dart';
 import '../../../components/reveric_checkbox.dart';
 import '../../../components/reveric_select.dart';
 import '../../../models/director/path.dart';
+import '../../../models/director/properties.dart';
 import '../../../services/director/session.dart';
 import '../../../theme/theme.dart';
 import '../inspector/controls.dart';
 import '../strings.dart';
 import 'geometry.dart';
+import 'performance.dart';
 
 /// 角色属性里的「运动轨迹」分区：列出该角色的路径、新建路径并编辑选中的一条。
 class DirectorPathSection extends HookWidget {
@@ -45,6 +47,8 @@ class DirectorPathSection extends HookWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (!session.readOnly && path == null)
+          ActorPerformance(session: session, actorId: actorId),
         SectionTitle(tr(context, 'path')),
         for (final p in paths)
           Padding(
@@ -228,7 +232,7 @@ class DirectorPathSection extends HookWidget {
                         final value = double.tryParse(text);
                         if (value == null ||
                             !value.isFinite ||
-                            value.abs() > 50) {
+                            value.abs() > objectPositionLimit) {
                           return false;
                         }
                         editor.height = value;

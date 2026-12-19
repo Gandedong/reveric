@@ -22,6 +22,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
+import '../../../../shared/models/work_ref.dart';
 import '../../../../shared/database/novel_content_database.dart';
 import '../../../../shared/localization/app_localization.dart';
 import '../../../../shared/localization/locale_keys.dart';
@@ -67,7 +68,7 @@ class CanvasRegion extends HookConsumerWidget {
     super.key,
     required this.canvasId,
     required this.databasePath,
-    this.workId,
+    required this.workId,
     this.exportSource,
     this.novelName,
     this.showToolbar = false,
@@ -77,7 +78,7 @@ class CanvasRegion extends HookConsumerWidget {
 
   final String canvasId;
   final String databasePath;
-  final String? workId;
+  final String workId;
   final ({String id, String contentKind})? exportSource;
   final String? novelName;
 
@@ -165,6 +166,7 @@ class CanvasRegion extends HookConsumerWidget {
         ref
             .watch(
               canvasInvalidNodeIdsProvider((
+                work: localWorkRef(workId),
                 canvasId: canvasId,
                 databasePath: databasePath,
               )),
@@ -303,6 +305,7 @@ class CanvasRegion extends HookConsumerWidget {
       final center = controller.getViewportCenter();
       await showCanvasResourcePicker(
         context: context,
+        novelId: workId,
         databasePath: databasePath,
         canvasId: canvasId,
         viewportCenter: center.offset,
@@ -316,8 +319,7 @@ class CanvasRegion extends HookConsumerWidget {
         await ref
             .read(
               screenplayWorkspaceStateControllerProvider(
-                workId!,
-                databasePath,
+                localWorkRef(workId),
               ).notifier,
             )
             .openSceneScript(sceneId);
@@ -359,10 +361,11 @@ class CanvasRegion extends HookConsumerWidget {
           ),
         Expanded(
           child: CanvasBoard(
+            work: localWorkRef(workId),
             canvasId: canvasId,
             databasePath: databasePath,
             controller: controller,
-            onOpenScene: workId == null ? null : handleOpenScene,
+            onOpenScene: handleOpenScene,
             exportControl: exportSource == null
                 ? null
                 : CanvasExportButton(

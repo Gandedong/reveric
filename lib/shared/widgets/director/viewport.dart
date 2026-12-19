@@ -4,9 +4,7 @@
 //   lib/shared/services/director/scene_builder.dart
 //   lib/shared/widgets/director/paths/viewport.dart
 //   lib/shared/widgets/director/frame_content.dart
-//   lib/shared/localization/locale_keys.dart
-//   assets/translations/en/director.json
-//   assets/translations/zh-CN/director.json
+//   lib/shared/widgets/director/prop_content.dart
 // 遵循的 Rules: .agents/rules/hooks.md
 import 'dart:math' as math;
 
@@ -18,19 +16,25 @@ import '../../../shared/theme/theme.dart';
 import 'package:flutter_scene/scene.dart';
 import 'package:vector_math/vector_math.dart' as v;
 
+import 'package:reveric/shared/models/director/document.dart';
+import 'package:reveric/shared/models/director/properties.dart';
 import 'package:reveric/shared/services/director/camera.dart';
 import 'package:reveric/shared/models/director/sampling.dart';
-import 'package:reveric/shared/models/director/presets.dart';
 import 'package:reveric/shared/services/director/scene_builder.dart';
 import 'package:reveric/shared/services/director/session.dart';
 import 'package:reveric/shared/widgets/director/gizmo.dart';
 import 'package:reveric/shared/widgets/director/pointer_gesture.dart';
 import 'grid.dart';
+import 'panels/background_image.dart';
 import 'frame_content.dart';
-import 'strings.dart';
-import '../../services/director/prop_models.dart';
+import 'prop_content.dart';
 import 'overlay.dart';
 import 'paths/viewport.dart';
+
+double directorEditorMinFar(DirectorDocument document) {
+  final size = (document.world?['terrain']?['size'] as num?)?.toDouble();
+  return size == null ? 200.0 : math.max(400.0, size * 2.5);
+}
 
 class ViewState extends ChangeNotifier {
   bool output = false;
@@ -57,7 +61,14 @@ class ViewState extends ChangeNotifier {
     notifyListeners();
   }
 
-  DirectorCamera camera() => DirectorCamera(position: eye, target: target);
+  DirectorCamera camera({double minFar = 200}) => DirectorCamera(
+    position: eye,
+    target: target,
+    fovFar: math
+        .max(minFar, (eye - target).length * 4)
+        .clamp(200.0, cameraOpticsRanges['far']!.$2)
+        .toDouble(),
+  );
   void orbit(double dx, double dy) {
     final offset = eye - target, r = offset.length;
     final yaw = math.atan2(offset.x, offset.z) - dx * 0.008,
@@ -78,7 +89,7 @@ class ViewState extends ChangeNotifier {
   }
 }
 
-class DirectorViewport extends HookWidget {
+class DirectorViewport extends StatelessWidget {
   const DirectorViewport({
     super.key,
     required this.session,
@@ -89,33 +100,19 @@ class DirectorViewport extends HookWidget {
   final ViewState view;
   final bool preview;
   @override
-  Widget build(BuildContext context) {
-    useListenable(session.history);
-    final paths = session.history.document.objects
-        .where((o) => propModelAssets.containsKey(o['geometry_key']))
-        .map((o) => o['geometry_key'])
-        .join('|');
-    final future = useMemoized(
-      () => paths.isEmpty ? null : PropModels.load(session.history.document),
-      [paths],
-    );
-    final loaded = useFuture(future);
-    if (future != null && loaded.connectionState != ConnectionState.done) {
-      return Center(child: Text(tr(context, 'loading')));
-    }
-    if (loaded.hasError) {
-      return Center(child: Text(tr(context, 'operation_failed')));
-    }
-    return DirectorFrameContent(
+  Widget build(BuildContext context) => DirectorPropContent(
+    session: session,
+    preview: preview,
+    builder: (props) => DirectorFrameContent(
       session: session,
       builder: (context) => _LoadedDirectorViewport(
-        props: loaded.data ?? const {},
+        props: props,
         session: session,
         view: view,
         preview: preview,
       ),
-    );
-  }
+    ),
+  );
 }
 
 class _LoadedDirectorViewport extends HookWidget {
@@ -140,15 +137,15 @@ class _LoadedDirectorViewport extends HookWidget {
     useListenable(session.frame);
     useListenable(view);
     final document = session.history.visible;
-    // Geometry rebuilds for document or view-mode changes; gesture previews
-    // and frame changes only update node transforms.
+    // 镜头、位置与姿势变化不重建静态布景。
+    final layout = SceneBuilder.layoutOf(session.history.document);
     final builder = useMemoized(
       () => SceneBuilder(
         session.history.document,
         showGround: view.output,
         props: props,
       ),
-      [session.history.document, view.output, props],
+      [layout, view.output, props],
     );
     useEffect(() => builder.dispose, [builder]);
     final selectionColor = RevericTheme.colorsOf(context).accent;
@@ -158,13 +155,14 @@ class _LoadedDirectorViewport extends HookWidget {
           : null;
     }
     final cameraId = session.viewCameraId;
-    final camera = view.output
-        ? builder.apply(document, session.frame.value, cameraId)
-        : view.camera();
-    if (!view.output) {
-      builder.apply(document, session.frame.value, cameraId);
-      builder.scene.depthOfField.enabled = false;
-    }
+    final camera = builder.apply(
+      document,
+      session.frame.value,
+      cameraId,
+      editor: view.output
+          ? null
+          : view.camera(minFar: directorEditorMinFar(document)),
+    );
     final mode = session.tool == 'rotate' ? 'rotate' : 'move';
     final colors = RevericTheme.colorsOf(context);
     final typo = RevericTheme.typographyOf(context);
@@ -178,7 +176,7 @@ class _LoadedDirectorViewport extends HookWidget {
         if (size.isEmpty) {
           return const SizedBox.shrink();
         }
-        final sample = sampleDocument(document, session.frame.value);
+        final sample = builder.sample;
         final selected = sample.objects
             .where((o) => o['id'] == session.selected)
             .firstOrNull;
@@ -194,6 +192,7 @@ class _LoadedDirectorViewport extends HookWidget {
               );
         final gizmo =
             selected == null ||
+                attachmentAt(selected, session.frame.value) != null ||
                 preview ||
                 session.readOnly ||
                 session.pathEditor.active
@@ -284,6 +283,10 @@ class _LoadedDirectorViewport extends HookWidget {
                       document,
                       session.frame.value,
                     ).objects.where((o) => o['id'] == id).firstOrNull;
+                    if (gesture.original != null &&
+                        attachmentAt(gesture.original!, session.frame.value) != null) {
+                      gesture.original = null;
+                    }
                     if (gesture.original != null) {
                       gesture.ground = gesture.planePoint(e.position);
                     }
@@ -420,7 +423,7 @@ class _LoadedDirectorViewport extends HookWidget {
                   }
                 },
                 child: ColoredBox(
-                  color: view.output
+                  color: view.output || builder.hasWorld
                       ? Color(
                           0xFF000000 |
                               int.parse(
@@ -432,7 +435,9 @@ class _LoadedDirectorViewport extends HookWidget {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      if (!view.output)
+                      if (document.backgroundImage case final String digest)
+                        IgnorePointer(child: DirectorBackdrop(digest)),
+                      if (!view.output && !builder.hasWorld)
                         IgnorePointer(
                           child: CustomPaint(
                             painter: DirectorGridPainter(camera, colors.border),

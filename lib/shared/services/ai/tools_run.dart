@@ -142,6 +142,16 @@ class _RunCodemodeAccess {
 }
 
 const _generateImage = RunPermission.required('generation.image');
+const _audioCommands = {'assets', 'editing', 'ffmpeg'};
+const _audioAccess = {
+  'inspect_audio': _RunCodemodeAccess.read(),
+  'visualize_audio': _RunCodemodeAccess.denied(
+    'Audio charts require a direct Run call.',
+  ),
+  'listen_audio': _RunCodemodeAccess.denied(
+    'Audio clips require a direct Run call.',
+  ),
+};
 
 /// Folder rows shown in a file removal approval; the rest are only counted.
 const _approvalFolderLimit = 20;
@@ -149,6 +159,12 @@ const _approvalFolderLimit = 20;
 mixin _AiToolManagerRunMixin
     on _AiToolManagerImageMixin, _AiToolManagerAgentRulesRunMixin {
   bool get _mediaOperations => operationHost?.media == true;
+  bool get _audioOnly => operationHost?.audioOnlyProduction != null;
+  bool _mediaAvailable(String command, String action) =>
+      _mediaOperations ||
+      (_audioOnly &&
+          _audioCommands.contains(command) &&
+          _audioAccess.containsKey(action));
   bool get _sessionOperations => operationHost != null;
 
   Map<String, _RunCommandDefinition> get _runCommands => {
@@ -174,6 +190,7 @@ mixin _AiToolManagerRunMixin
       ),
     'assets': _RunCommandDefinition(
       codemode: const {
+        ..._audioAccess,
         'list': _RunCodemodeAccess.read(),
         'read': _RunCodemodeAccess.read(),
         'resolve-path': _RunCodemodeAccess.read(),
@@ -190,6 +207,9 @@ mixin _AiToolManagerRunMixin
         'list': RunPermission.none(),
         'read': RunPermission.none(),
         'resolve-path': RunPermission.none(),
+        'inspect_audio': RunPermission.none(),
+        'visualize_audio': RunPermission.none(),
+        'listen_audio': RunPermission.none(),
         'view-image': RunPermission.none(),
         'certify': RunPermission.none(),
         'share': RunPermission.none(),
@@ -203,6 +223,7 @@ mixin _AiToolManagerRunMixin
         'schema': _RunCodemodeAccess.read(),
         'presets': _RunCodemodeAccess.read(),
         'sample': _RunCodemodeAccess.read(),
+        'inspect': _RunCodemodeAccess.read(),
         'list': _RunCodemodeAccess.read(),
         'read': _RunCodemodeAccess.read(),
         'create': _RunCodemodeAccess.write(),
@@ -222,6 +243,7 @@ mixin _AiToolManagerRunMixin
         'schema': RunPermission.none(),
         'presets': RunPermission.none(),
         'sample': RunPermission.none(),
+        'inspect': RunPermission.none(),
         'frames': RunPermission.none(),
         'list': RunPermission.none(),
         'create': RunPermission.none(),
@@ -299,6 +321,7 @@ mixin _AiToolManagerRunMixin
       codemode: const {
         'list': _RunCodemodeAccess.read(),
         'read-text': _RunCodemodeAccess.read(),
+        'grep': _RunCodemodeAccess.read(),
         'read-video-metadata': _RunCodemodeAccess.read(),
         'read-audio-metadata': _RunCodemodeAccess.read(),
         'remove': _RunCodemodeAccess.write(),
@@ -309,6 +332,7 @@ mixin _AiToolManagerRunMixin
       session: true,
       subcommands: const {
         'read-text': RunPermission.required('files.read'),
+        'grep': RunPermission.required('files.read'),
         'view-image': RunPermission.required('files.read'),
         'read-video-metadata': RunPermission.required('files.read'),
         'read-audio-metadata': RunPermission.required('files.read'),
@@ -322,7 +346,7 @@ mixin _AiToolManagerRunMixin
         'capabilities': _RunCodemodeAccess.read(),
         'probe': _RunCodemodeAccess.read(),
         'execute': _RunCodemodeAccess.write(),
-        'inspect_audio': _RunCodemodeAccess.read(),
+        ..._audioAccess,
         'frames': _RunCodemodeAccess.denied(
           'Frame images must be viewed through a direct Run call.',
         ),
@@ -332,6 +356,8 @@ mixin _AiToolManagerRunMixin
         'capabilities': RunPermission.none(),
         'probe': RunPermission.required('files.read'),
         'inspect_audio': RunPermission.required('files.read'),
+        'visualize_audio': RunPermission.required('files.read'),
+        'listen_audio': RunPermission.required('files.read'),
         'frames': RunPermission.required('files.read'),
         'execute': RunPermission.required('files.read'),
       },
@@ -386,7 +412,7 @@ mixin _AiToolManagerRunMixin
         'preview': _RunCodemodeAccess.write(),
         'export': _RunCodemodeAccess.write(),
         'cleanup': _RunCodemodeAccess.write(),
-        'inspect_audio': _RunCodemodeAccess.read(),
+        ..._audioAccess,
         'frames': _RunCodemodeAccess.denied(
           'Frame images must be viewed through a direct Run call.',
         ),
@@ -403,6 +429,8 @@ mixin _AiToolManagerRunMixin
         'preview': RunPermission.none(),
         'export': RunPermission.none(),
         'inspect_audio': RunPermission.none(),
+        'visualize_audio': RunPermission.none(),
+        'listen_audio': RunPermission.none(),
         'frames': RunPermission.none(),
         'cleanup': RunPermission.none(),
       },
@@ -427,6 +455,7 @@ mixin _AiToolManagerRunMixin
     'agent-skills': _RunCommandDefinition(
       codemode: const {
         'list': _RunCodemodeAccess.read(),
+        'read': _RunCodemodeAccess.read(),
         'search': _RunCodemodeAccess.read(),
         'get': _RunCodemodeAccess.read(),
         'reference-list': _RunCodemodeAccess.read(),
@@ -458,6 +487,7 @@ mixin _AiToolManagerRunMixin
     'subagents': _RunCommandDefinition(
       codemode: const {
         'list': _RunCodemodeAccess.read(),
+        'read': _RunCodemodeAccess.read(),
         'create': _RunCodemodeAccess.write(),
         'update': _RunCodemodeAccess.write(),
         'delete': _RunCodemodeAccess.write(),
@@ -516,6 +546,12 @@ mixin _AiToolManagerRunMixin
     ),
   };
 
+  /// 由宿主按当前命令表生成帮助，避免同时维护两份动作清单。
+  Map<String, List<String>> get runCommandActions => {
+    for (final entry in _runCommands.entries)
+      entry.key: entry.value.codemode.keys.toList(growable: false),
+  };
+
   Future<Map<String, dynamic>> _handleRun(Map<String, dynamic> input) async {
     final startedAt = DateTime.now();
     var command = _parseStringArgument(input['command']);
@@ -557,7 +593,7 @@ mixin _AiToolManagerRunMixin
 
       final definition = _runCommands[command];
       if (definition == null ||
-          (definition.media && !_mediaOperations) ||
+          (definition.media && !_mediaAvailable(command, subcommand)) ||
           (definition.session && !_sessionOperations)) {
         return _runTextResult(
           stdout: _unknownCommandText(command),
@@ -612,6 +648,9 @@ mixin _AiToolManagerRunMixin
           '${_otherCommandHint(command, subcommand)}',
         );
       }
+      if (definition.media) {
+        _checkAudioInput(subcommand);
+      }
       return await definition.run(
         RunCommandSpec(command, subcommand, permission),
         options,
@@ -655,6 +694,25 @@ mixin _AiToolManagerRunMixin
         ),
         'hint': hint,
       };
+    }
+  }
+
+  void _checkAudioInput(String action) {
+    if (action == 'visualize_audio' && !supportsImageInput) {
+      throw const ToolOperationException(
+        'unsupported',
+        'This model does not accept audio charts.',
+        hint: 'Use inspect_audio for numeric levels or select a vision model.',
+      );
+    }
+    if (action == 'listen_audio' && !supportsAudioInput) {
+      throw ToolOperationException(
+        'unsupported',
+        'The current model or provider cannot receive audio.',
+        hint: supportsImageInput
+            ? 'Use visualize_audio for a chart or inspect_audio for numeric levels.'
+            : 'Use inspect_audio for numeric levels or select an audio model.',
+      );
     }
   }
 
@@ -745,7 +803,7 @@ mixin _AiToolManagerRunMixin
     final owners = [
       for (final entry in _runCommands.entries)
         if (entry.key != command &&
-            !(entry.value.media && !_mediaOperations) &&
+            !(entry.value.media && !_mediaAvailable(entry.key, subcommand)) &&
             !(entry.value.session && !_sessionOperations) &&
             entry.value.codemode.containsKey(subcommand))
           entry.key,
@@ -769,18 +827,30 @@ mixin _AiToolManagerRunMixin
       return mcpRunHelp;
     }
     if (_currentToolExecutionContext?.parentToolCallId == null) {
-      return '${mcpRunHandler != null && mcpAllowed?.call() == true && (command == null || command.isEmpty) ? 'mcp: discover and call enabled MCP tools. Use Run help mcp.\n' : ''}${_helpFor(command, operations: _mediaOperations, sessionOperations: _sessionOperations, contentKind: contentKind)}';
+      if (_audioOnly && _audioCommands.contains(command)) {
+        return command == 'assets'
+            ? _assetAudioHelp
+            : 'Only inspect_audio, visualize_audio and listen_audio are available. '
+                  '${_bundledSkillCommandGuidance(command!, contentKind: contentKind)}';
+      }
+      final audioHelp = _audioOnly && command == null
+          ? '\n  assets, editing, ffmpeg: only inspect_audio, visualize_audio and listen_audio. Load AgentSkill "${bundledControlRunCommandToCallName['ffmpeg']}".'
+          : '';
+      return '${mcpRunHandler != null && mcpAllowed?.call() == true && (command == null || command.isEmpty) ? 'mcp: discover and call enabled MCP tools. Use Run help mcp.\n' : ''}${_helpFor(command, operations: _mediaOperations, sessionOperations: _sessionOperations, contentKind: contentKind)}$audioHelp';
     }
     final lines = <String>[];
     for (final entry in _runCommands.entries) {
       final definition = entry.value;
       if ((command != null && command != entry.key) ||
-          (definition.media && !_mediaOperations) ||
           (definition.session && !_sessionOperations)) {
         continue;
       }
       final actions = definition.codemode.entries
-          .where((action) => action.value.deniedReason == null)
+          .where(
+            (action) =>
+                action.value.deniedReason == null &&
+                (!definition.media || _mediaAvailable(entry.key, action.key)),
+          )
           .map((action) => action.key)
           .toList();
       if (actions.isEmpty) {
@@ -788,11 +858,20 @@ mixin _AiToolManagerRunMixin
       }
       lines.add('${entry.key}: ${actions.join(', ')}');
       if (command != null) {
-        // These groups have no excluded actions, so their existing usage is safe.
-        if (entry.key == 'assets') {
+        // Script help must not suggest direct-only actions.
+        if (_audioOnly && _audioCommands.contains(entry.key)) {
+          lines.add(switch (entry.key) {
+            'editing' =>
+              'inspect_audio options={editing_id, expected_revision, start_frame, end_frame, clip_id?}.',
+            'assets' =>
+              'inspect_audio options={id, start_ms, end_ms, window_ms?}.',
+            _ => 'inspect_audio options={path, start_ms, end_ms, window_ms?}.',
+          });
+        } else if (entry.key == 'assets') {
           lines.add(
             'list options={type?, search?, work_id?}; read options={id}; '
             'resolve-path options={asset_id} returns absolute_path; '
+            'inspect_audio options={id, start_ms, end_ms, window_ms?}; '
             'certify options={id, provider_id}; share options={id}; '
             'transcribe options={id, provider_id, model_id}.',
           );
@@ -817,7 +896,9 @@ mixin _AiToolManagerRunMixin
     String subcommand,
     Map<String, dynamic> options,
   ) async {
-    final build = operationHost?.production,
+    final build = _audioAccess.containsKey(subcommand)
+            ? operationHost?.audioProduction
+            : operationHost?.production,
         manager = operationHost?.operations,
         context = _currentToolExecutionContext;
     if (build == null || manager == null || context == null) {
@@ -900,16 +981,17 @@ mixin _AiToolManagerRunMixin
       } on UnsupportedError {
         throw const ToolOperationException(
           'unsupported',
-          'FFmpeg processing requires Windows or macOS.',
+          'FFmpeg processing is unavailable on this device.',
         );
       }
     }
     final extracting = subcommand == 'frames';
-    final inspectingAudio = subcommand == 'inspect_audio';
-    final fileInput = extracting || inspectingAudio;
+    final audio = _audioAccess.containsKey(subcommand);
+    final fileInput = extracting || audio;
     final allowed = switch (subcommand) {
       'frames' => {'path', 'timestamps_ms'},
       'inspect_audio' => {'path', 'start_ms', 'end_ms', 'window_ms'},
+      'visualize_audio' || 'listen_audio' => {'path', 'start_ms', 'end_ms'},
       _ => {'args'},
     };
     if (options.keys.any((key) => !allowed.contains(key))) {
@@ -919,6 +1001,13 @@ mixin _AiToolManagerRunMixin
         ? contactSheetPositions(options['timestamps_ms'], 'timestamps_ms')
         : null;
     final source = fileInput ? _productionCommandText(options, 'path') : null;
+    final workOnly = _audioOnly || operationHost?.restrictFfmpegToWork == true;
+    if (workOnly && source != null && CommandPaths.isAbsolute(source)) {
+      throw const ToolPermissionException(
+        'permission_denied',
+        'On Android, use an audio or video file in this work’s directory.',
+      );
+    }
     final parsed = FfmpegArguments.parse(
       fileInput ? [source!] : options['args'],
       probe: fileInput || subcommand == 'probe',
@@ -953,6 +1042,7 @@ mixin _AiToolManagerRunMixin
         try {
           final plan = await command.inspect(
             parsed,
+            workRelativeOnly: workOnly,
             authorizeExternal: (paths) async {
               final label = paths.take(3).map(p.basename).join(', ');
               final shortLabel = String.fromCharCodes(label.runes.take(160));
@@ -979,9 +1069,17 @@ mixin _AiToolManagerRunMixin
           );
           await plan.verify();
           operation.checkCancelled();
-          if (inspectingAudio) {
+          if (audio) {
             return commandFileResult(
-              await command.inspectAudio(source!, options, cancellation),
+              subcommand == 'inspect_audio'
+                  ? await command.inspectAudio(source!, options, cancellation)
+                  : await command.audioContent(
+                      id,
+                      source!,
+                      options,
+                      cancellation,
+                      listen: subcommand == 'listen_audio',
+                    ),
               command.files,
             );
           }
@@ -997,14 +1095,14 @@ mixin _AiToolManagerRunMixin
             error.toString(),
             hint:
                 'Relative paths resolve from the work files directory; use Run '
-                'files list to find the exact path. Absolute paths must exist on '
+                'files list to find the exact path. On desktop, absolute paths must exist on '
                 'this device. Omit drawtext fontfile to use the built-in CJK '
                 'font. Do not construct filenames from asset IDs.',
           );
         } on UnsupportedError {
           throw const ToolOperationException(
             'unsupported',
-            'FFmpeg processing requires Windows or macOS.',
+            'This FFmpeg operation is unavailable on this device.',
           );
         } on FormatException catch (error) {
           throw ToolOperationException(
@@ -1025,8 +1123,9 @@ mixin _AiToolManagerRunMixin
     if (spec.subcommand == 'list' || spec.subcommand == 'remove') {
       return _runManagedFilesCommand(spec, options);
     }
+    final isGrep = spec.subcommand == 'grep';
     final mode = switch (spec.subcommand) {
-      'read-text' => 'text',
+      'read-text' || 'grep' => 'text',
       'view-image' => 'image',
       'read-video-metadata' => 'video',
       'read-audio-metadata' => 'audio',
@@ -1034,10 +1133,31 @@ mixin _AiToolManagerRunMixin
     };
     final accepted = {
       'path',
-      if (mode == 'text') ...['offset', 'limit', 'continuation'],
+      if (spec.subcommand == 'read-text') ...[
+        'offset',
+        'limit',
+        'continuation',
+      ],
+      if (isGrep) ...[
+        'pattern',
+        'ignore_case',
+        'literal',
+        'before',
+        'after',
+        'context',
+        'offset',
+        'limit',
+        'max_line_len',
+      ],
     };
     if (options.keys.any((key) => !accepted.contains(key))) {
       throw const FormatException('Unsupported files option.');
+    }
+    if (isGrep) {
+      final pattern = options['pattern'];
+      if (pattern is! String || pattern.isEmpty) {
+        throw const FormatException('pattern is required');
+      }
     }
     final context = _currentToolExecutionContext;
     final manager = operationHost?.operations;
@@ -1096,22 +1216,27 @@ mixin _AiToolManagerRunMixin
           () => unawaited(cancellation.cancel()),
         );
         try {
-          final result = await FileReader(files, FfmpegRunner())
-              .read(id, {
-                ...operation.input,
-                'path': source.path,
-                'mode': mode,
-              }, cancellation)
-              .timeout(
-                const Duration(seconds: 30) - elapsed.elapsed,
-                onTimeout: () async {
-                  await cancellation.cancel();
-                  throw const ToolOperationException(
-                    'timeout',
-                    'File reading exceeded 30 seconds.',
-                  );
-                },
+          final reader = FileReader(files, FfmpegRunner());
+          final Future<Map<String, dynamic>> future = isGrep
+              ? reader.grep(id, {
+                  ...operation.input,
+                  'path': source.path,
+                }, cancellation)
+              : reader.read(id, {
+                  ...operation.input,
+                  'path': source.path,
+                  'mode': mode,
+                }, cancellation);
+          final result = await future.timeout(
+            const Duration(seconds: 30) - elapsed.elapsed,
+            onTimeout: () async {
+              await cancellation.cancel();
+              throw const ToolOperationException(
+                'timeout',
+                'File reading exceeded 30 seconds.',
               );
+            },
+          );
           return commandFileResult(result, files);
         } on FormatException catch (error) {
           throw ToolOperationException(
@@ -1121,7 +1246,7 @@ mixin _AiToolManagerRunMixin
         } on UnsupportedError {
           throw const ToolOperationException(
             'unsupported',
-            'Media inspection requires Windows or macOS.',
+            'Media inspection is unavailable on this device.',
           );
         } on FileSystemException catch (error, stack) {
           _log.error('File snapshot failed', error: error, stackTrace: stack);
@@ -1326,18 +1451,27 @@ mixin _AiToolManagerRunMixin
       if (id is! String || id.trim().isEmpty) {
         throw const FormatException('run_id is required.');
       }
-      final response = switch (subcommand) {
-        'read' => manager.read(id, context),
-        'wait' => await manager.wait(
-          id,
-          context,
-          timeoutMs: number('timeout_ms', 30000),
-        ),
-        _ => manager.cancel(id, context),
-      };
+      if (subcommand == 'cancel') {
+        return manager.cancel(id, context);
+      }
+      final response = subcommand == 'read'
+          ? manager.read(id, context)
+          : await manager.wait(
+              id,
+              context,
+              timeoutMs: number('timeout_ms', 30000),
+            );
+      // A completed operation can replay a snapshot after a model switch.
+      if (fileContentPayload(response) != null && response['kind'] is String) {
+        final action = (response['kind'] as String).split('.').last;
+        final denial = _audioAccess[action]?.deniedReason;
+        if (denial != null && context.parentToolCallId != null) {
+          throw ToolPermissionException('permission_denied', denial);
+        }
+        _checkAudioInput(action);
+      }
       final build = operationHost?.production;
-      if (subcommand != 'cancel' &&
-          build != null &&
+      if (build != null &&
           {
             'assets.transcribe',
             'production.transcribe',
@@ -1348,7 +1482,12 @@ mixin _AiToolManagerRunMixin
       }
       return response;
     } on ToolOperationException catch (error) {
-      return {'ok': false, 'error_code': error.code, 'error': error.message};
+      return {
+        'ok': false,
+        'error_code': error.code,
+        'error': error.message,
+        if (error.hint != null) 'hint': error.hint,
+      };
     }
   }
 
@@ -1591,6 +1730,7 @@ mixin _AiToolManagerRunMixin
 
     if (!const {
       'list',
+      'read',
       'create',
       'update',
       'delete',
@@ -1676,7 +1816,13 @@ mixin _AiToolManagerRunMixin
         errorCode: ToolErrorCode.unavailable.name,
       );
     }
-    if (!const {'list', 'create', 'update', 'delete'}.contains(subcommand)) {
+    if (!const {
+      'list',
+      'read',
+      'create',
+      'update',
+      'delete',
+    }.contains(subcommand)) {
       throw _RunCommandException(
         _unknownSubagentsSubcommandText(subcommand),
         exitCode: 127,
@@ -1901,7 +2047,7 @@ mixin _AiToolManagerRunMixin
     }
     final subjectName = spec.command == 'item'
         ? await _subjectItemName(subjectId)
-        : (await _contentService.getCharacterProfileById(subjectId))?.name;
+        : (await _characterQueries.getProfile(subjectId))?.name;
     if (subjectName == null) {
       throw ToolOperationException('not_found', '$subjectKey not found.');
     }
@@ -1942,7 +2088,7 @@ mixin _AiToolManagerRunMixin
       verifyTarget: () async {
         final current = spec.command == 'item'
             ? await _subjectItemName(subjectId)
-            : (await _contentService.getCharacterProfileById(subjectId))?.name;
+            : (await _characterQueries.getProfile(subjectId))?.name;
         if (current == null) {
           throw ToolOperationException('conflict', '$subjectKey was removed.');
         }
@@ -1961,11 +2107,14 @@ mixin _AiToolManagerRunMixin
             ? await _handleGenerateAvatar(
                 operation.input,
                 referenceImagePath: source?.path,
+                cancellation: operation.cancellation,
               )
             : await _handleGeneratePhoto(
                 operation.input,
                 referenceImagePath: source?.path,
+                cancellation: operation.cancellation,
               );
+        operation.checkCancelled();
         return {
           ...result,
           if (result['local_path'] is String)
@@ -2020,7 +2169,7 @@ mixin _AiToolManagerRunMixin
   }
 
   Future<String?> _subjectItemName(String id) async {
-    final item = await _contentService.getItemById(id);
+    final item = await _itemQueries.getItem((work: _work, itemId: id));
     return item?.type == 'item' ? item!.title : null;
   }
 
@@ -2425,7 +2574,7 @@ String _operationHelpLines(String contentKind) =>
 
 String get _sessionHelpLines =>
     '''  settings        Open application settings for the user. Load AgentSkill "系统管理".
-  files           Read local files; list or remove managed files with glob patterns. Load AgentSkill "${bundledControlRunCommandToCallName['files']}".
+  files           Read or search local files; list or remove managed files with glob patterns. Load AgentSkill "${bundledControlRunCommandToCallName['files']}".
   operations      List, read, wait for, or cancel session operations. Load AgentSkill "${bundledControlRunCommandToCallName['operations']}".
 ''';
 
@@ -2554,7 +2703,7 @@ String _usageForAgentSkills(String subcommand) {
     'reference-delete' =>
       'Usage: command=agent-skills subcommand=reference-delete options={name, path}',
     _ =>
-      'Usage: command=agent-skills subcommand=list|create|update|delete|reference-list|reference-get|reference-create|reference-update|reference-move|reference-delete|search|get|install',
+      'Usage: command=agent-skills subcommand=list|read|create|update|delete|reference-list|reference-get|reference-create|reference-update|reference-move|reference-delete|search|get|install',
   };
 }
 

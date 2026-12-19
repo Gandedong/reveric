@@ -14,9 +14,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:reveric/shared/database/app_database.dart';
 import 'package:reveric/shared/database/novel_content_database.dart';
 import 'package:reveric/shared/services/ai/tools.dart';
-import 'package:reveric/shared/services/novel_actions.dart';
 import 'package:reveric/shared/services/novel_content.dart';
 import 'package:reveric/shared/services/working_overlay.dart';
+import '../../../helpers/novel_write_fixture.dart';
 
 void main() {
   test('keeps stable profile fields separate from current state', () async {
@@ -27,6 +27,9 @@ void main() {
     ).readAsString();
     expect(prompt, contains('故事连续性维护'));
     expect(prompt, contains('不凭记忆替代指南写入'));
+    expect(prompt, contains('用户规则或其他已加载技能写明了快照格式'));
+    expect(prompt, contains('按「故事连续性维护」的模板整份重写'));
+    expect(prompt, isNot(contains('只处理任务指定范围')));
     expect(prompt, isNot(contains('current_state**')));
 
     final reference = await File(
@@ -54,11 +57,12 @@ void main() {
       addTearDown(database.close);
       addTearDown(appDatabase.close);
 
-      final contentService = NovelContentService(database);
+      final contentService = NovelContentService(database, novelId: 'current');
       final overlay = WorkingOverlayService(
         database,
         contentService,
-        novelActionsService: NovelActionsService(appDatabase),
+        novelWriteService: buildNovelWriteService(appDatabase),
+        readNovel: appDatabase.novelDao.get,
       );
       final toolManager = AiToolManager(
         contentService,

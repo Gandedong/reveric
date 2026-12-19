@@ -6,6 +6,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reveric/shared/models/director/document.dart';
 import 'package:reveric/shared/models/director/pose.dart';
+import 'package:reveric/shared/models/director/schema.dart';
 import 'package:uuid/uuid.dart';
 
 Json actor() => {
@@ -183,7 +184,185 @@ void main() {
       hasLength(1),
     );
   });
-  test('track and path counts are independent of the shared key budget', () {
+  test('optional world round trips, copies and clears without changing v1', () {
+    final original = DirectorDocument.blank('Scene');
+    expect(original.world, isNull);
+    final schema = directorSchema()['document'];
+    expect(schema['required'], isNot(contains('world')));
+    final fields = schema['properties']['world']['properties'];
+    expect(fields['ground']['enum'], worldGrounds);
+    expect(fields['background']['enum'], worldBackgrounds);
+    expect(fields['fog']['enum'], worldFogModes);
+    expect(fields['weather']['enum'], worldWeather);
+    expect(fields['items']['items']['properties']['kind']['enum'], worldKinds);
+    expect(original.mutate((j) => j['world'] = {'weather': 'rain'}).world, {
+      ...newWorld(),
+      'weather': 'rain',
+    });
+    final world = newWorld()
+      ..['items'] = [
+        for (final kind in worldPointKinds)
+          worldItem(
+            kind,
+            [
+              [1, 2],
+            ],
+            scale: 1.4,
+            yaw: 30,
+            group: 'west',
+          ),
+        for (final kind in worldPathKinds)
+          worldItem(kind, [
+            [0, 0],
+            [1, 2],
+          ]),
+      ];
+    final d = original.mutate((j) => j['world'] = world);
+    final reopened = DirectorDocument.parse(d.encode());
+    expect(reopened.toJson()['version'], 1);
+    expect(reopened.world, world);
+    final copy = reopened.instantiate().world!;
+    for (final (i, item) in (copy['items'] as List).indexed) {
+      expect(item['id'], isNot(world['items'][i]['id']));
+      item['id'] = world['items'][i]['id'];
+    }
+    expect(copy, world);
+    reopened.world!['items'].clear();
+    expect(reopened.world, world);
+    expect(
+      reopened.mutate((j) => j.remove('world')).toJson(),
+      original.toJson(),
+    );
+  });
+  test(
+    'reject invalid world settings, duplicate identities and malformed items',
+    () {
+      final base = DirectorDocument.blank('Scene');
+      final tree = worldItem('tree', [
+        [0, 1],
+      ]);
+      for (final invalid in [
+        null,
+        {'template': 'ancient_street'},
+        {'seed': 1.5},
+        {'seed': -1},
+        {'seed': worldSeedMax + 1},
+        {'hour': 24.1},
+        {'weather': 'missing'},
+        {'ground': 'grass'},
+        {'ground_color': 'red'},
+        {'background': 'image'},
+        {'background_image': '../directory'},
+        {'background': 'invalid'},
+        {'gradient_top': '#gggggg'},
+        {'gradient_bottom': 'white'},
+        {'fog': true},
+        {'fog_color': 0},
+        {'fog_density': 1.1},
+        {'sunlight': 'false'},
+        {'crowd': 1},
+        {'extra': true},
+        {
+          'terrain': {'size': 1},
+        },
+        {'items': null},
+        {
+          'items': [tree, tree],
+        },
+        for (final bad in [
+          {'id': base.id},
+          {'id': 'x'},
+          {'kind': 'route'},
+          {'count': 2},
+          {'visible': 0},
+          {'yaw': null},
+          {'scale': 0},
+          {'width': 1},
+          {'group': ' '},
+          {'color': 'red'},
+          {'points': []},
+          {
+            'points': [
+              [0, 0, 0],
+            ],
+          },
+          {
+            'points': [
+              [0, 'z'],
+            ],
+          },
+          {
+            'points': [
+              [0, 0],
+              [1, 1],
+            ],
+          },
+          {
+            'kind': 'road',
+            'points': [
+              [0, 0],
+              [0, 0],
+            ],
+          },
+          {'extra': true},
+        ])
+          {
+            'items': [
+              {...tree, ...bad},
+            ],
+          },
+      ]) {
+        expect(
+          () => base.mutate((j) => j['world'] = invalid),
+          throwsA(isA<DocumentError>()),
+          reason: '$invalid',
+        );
+      }
+    },
+  );
+  test('budget estimates expanded geometry without allocating the mesh', () {
+    final base = DirectorDocument.blank('Budget');
+    final thousand = newWorld()
+      ..['items'] = [
+        for (var i = 0; i < 1024; i++)
+          worldItem('cherry', [
+            [i.toDouble(), 0],
+          ]),
+      ];
+    expect(
+      base.mutate((j) => j['world'] = thousand).world!['items'],
+      hasLength(1024),
+    );
+    for (final items in [
+      [
+        worldItem('route', [
+          [0, 0],
+          [1, 2],
+        ], count: 1000000),
+      ],
+      [
+        for (var i = 0; i < 170; i++)
+          worldItem('pagoda', [
+            [0, 0],
+          ], visible: false),
+      ],
+      [
+        worldItem('wall', List.generate(16000, (i) => [i / 10, 0])),
+      ],
+    ]) {
+      expect(
+        () => base.mutate((j) => j['world'] = {'items': items}),
+        throwsA(
+          isA<DocumentError>().having(
+            (e) => e.reason,
+            'reason',
+            'geometry_budget_exceeded',
+          ),
+        ),
+      );
+    }
+  });
+  test('long scenes accept many tracks, paths, moves and cameras', () {
     final d = DirectorDocument.blank('Scene').mutate((j) {
       for (var i = 0; i < 26; i++) {
         final a = actor();
@@ -200,9 +379,6 @@ void main() {
           'color',
           'visible',
         ]) {
-          if (j['tracks'].length == 128) {
-            break;
-          }
           j['tracks'].add({
             'id': const Uuid().v4(),
             'target_id': a['id'],
@@ -213,8 +389,22 @@ void main() {
           });
         }
       }
-      j['duration_frames'] = 720;
-      for (var i = 0; i < 128; i++) {
+      j['duration_frames'] = 3600;
+      for (var i = 0; i < 12; i++) {
+        j['cameras'].add(
+          DirectorDocument.newCamera('B', [300, 50, 300], [150, 0, 125], 35),
+        );
+      }
+      for (var i = 0; i < 260; i++) {
+        j['camera_moves'].add({
+          'id': const Uuid().v4(),
+          'camera_id': j['default_camera_id'],
+          'kind': 'static',
+          'start_frame': i,
+          'end_frame': i + 1,
+        });
+      }
+      for (var i = 0; i < 129; i++) {
         j['motion_paths'].add({
           'id': const Uuid().v4(),
           'target_id': j['objects'].last['id'],
@@ -230,8 +420,11 @@ void main() {
         });
       }
     });
-    expect(d.tracks, hasLength(128));
-    expect(d.paths, hasLength(128));
+    expect(d.tracks, hasLength(130));
+    expect(d.paths, hasLength(129));
+    expect(d.moves, hasLength(260));
+    expect(d.cameras, hasLength(13));
+    expect(DirectorDocument.parse(d.encode()).toJson(), d.toJson());
     expect(
       () => d.mutate(
         (j) => j['tracks'].add({
@@ -259,7 +452,7 @@ void main() {
   });
   test('file budget measures actual UTF-8 bytes before decoding', () {
     final text = DirectorDocument.blank('Scene').encode();
-    final exact = text.padRight(5 * 1024 * 1024);
+    final exact = text.padRight(DirectorDocument.maxBytes);
     expect(DirectorDocument.parse(exact).title, 'Scene');
     expect(
       () => DirectorDocument.parse('$exact '),
@@ -272,7 +465,9 @@ void main() {
       ),
     );
     expect(
-      () => DirectorDocument.fromJson({'oversize': '汉' * (2 * 1024 * 1024)}),
+      () => DirectorDocument.fromJson({
+        'oversize': '汉' * (DirectorDocument.maxBytes ~/ 3),
+      }),
       throwsA(
         isA<DocumentError>().having(
           (e) => e.reason,
@@ -282,37 +477,30 @@ void main() {
       ),
     );
   });
-  test('2048 shared units accepted and 2049 rejected', () {
+  test('thousands of keys also allow cuts and survive serialization', () {
     final d = DirectorDocument.blank('Scene').mutate((j) {
-      for (var i = 0; i < 3; i++) {
-        final a = actor();
-        j['objects'].add(a);
-        j['tracks'].add({
-          'id': const Uuid().v4(),
-          'target_id': a['id'],
-          'property': 'position',
-          'keys': [
-            for (var k = 0; k < (i == 2 ? 606 : 721); k++)
-              {
-                'frame': k,
-                'value': [0, 0, 0],
-                'easing': 'linear',
-              },
-          ],
-        });
-      }
-      j['duration_frames'] = 720;
+      final a = actor();
+      j['objects'].add(a);
+      j['tracks'].add({
+        'id': const Uuid().v4(),
+        'target_id': a['id'],
+        'property': 'position',
+        'keys': [
+          for (var k = 0; k <= 2400; k++)
+            {
+              'frame': k,
+              'value': [k / 10, 0, 0],
+              'easing': 'linear',
+            },
+        ],
+      });
+      j['duration_frames'] = 2400;
+      j['camera_cuts'].add({
+        'id': const Uuid().v4(),
+        'frame': 2300,
+        'camera_id': j['default_camera_id'],
+      });
     });
-    expect(d.tracks, hasLength(3));
-    expect(
-      () => d.mutate(
-        (j) => j['camera_cuts'].add({
-          'id': const Uuid().v4(),
-          'frame': 0,
-          'camera_id': d.defaultCameraId,
-        }),
-      ),
-      throwsA(isA<DocumentError>()),
-    );
+    expect(DirectorDocument.parse(d.encode()).toJson(), d.toJson());
   });
 }

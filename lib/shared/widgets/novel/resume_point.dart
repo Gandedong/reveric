@@ -22,6 +22,7 @@ import '../../models/content_kind.dart';
 import '../../models/novel.dart';
 import '../../models/novel_workspace.dart';
 import '../../models/screenplay.dart';
+import '../../models/work_ref.dart';
 import '../../providers/novel_providers.dart';
 import '../../providers/novel_workspace_state_provider.dart';
 import '../../providers/screenplay_providers.dart';
@@ -49,18 +50,17 @@ WorkResumePoint watchWorkResumePoint(
   if (!work.hasContentDatabase || work.contentKind == contentKindCanvas) {
     return const WorkResumePoint();
   }
-  final path = work.contentDatabasePath!;
   return work.contentKind == contentKindScreenplay
-      ? _screenplayResumePoint(context, ref, work, path)
-      : _novelResumePoint(context, ref, path);
+      ? _screenplayResumePoint(context, ref, work)
+      : _novelResumePoint(context, ref, localWorkRef(work.id));
 }
 
 WorkResumePoint _novelResumePoint(
   BuildContext context,
   WidgetRef ref,
-  String path,
+  WorkRef work,
 ) {
-  final chapter = ref.watch(lastEditedChapterProvider(path)).asData?.value;
+  final chapter = ref.watch(lastEditedChapterProvider(work)).asData?.value;
   if (chapter == null) {
     return const WorkResumePoint();
   }
@@ -82,18 +82,25 @@ WorkResumePoint _screenplayResumePoint(
   BuildContext context,
   WidgetRef ref,
   Novel work,
-  String path,
 ) {
-  final root = ref.watch(screenplayRootProvider(path)).asData?.value;
+  final root = ref
+      .watch(screenplayRootProvider(localWorkRef(work.id)))
+      .asData
+      ?.value;
   if (root == null) {
     return const WorkResumePoint();
   }
   final state = ref.watch(
-    screenplayWorkspaceStateControllerProvider(work.id, path),
+    screenplayWorkspaceStateControllerProvider(localWorkRef(work.id)),
   );
   final episodes =
       ref
-          .watch(screenplayEpisodesOfScreenplayProvider(path, root.id))
+          .watch(
+            screenplayEpisodesOfScreenplayProvider(
+              localWorkRef(work.id),
+              root.id,
+            ),
+          )
           .asData
           ?.value ??
       const <ScreenplayEpisodeRow>[];
@@ -105,12 +112,20 @@ WorkResumePoint _screenplayResumePoint(
     return const WorkResumePoint();
   }
   final seasons =
-      ref.watch(screenplaySeasonsProvider(path, root.id)).asData?.value ??
+      ref
+          .watch(screenplaySeasonsProvider(localWorkRef(work.id), root.id))
+          .asData
+          ?.value ??
       const <ScreenplaySeasonRow>[];
   final season = seasons.where((s) => s.id == episode.seasonId).firstOrNull;
   final previews =
       ref
-          .watch(screenplayEpisodeScriptPreviewProvider(path, episode.id))
+          .watch(
+            screenplayEpisodeScriptPreviewProvider(
+              localWorkRef(work.id),
+              episode.id,
+            ),
+          )
           .asData
           ?.value ??
       const <EpisodeScriptScenePreview>[];

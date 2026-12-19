@@ -117,12 +117,18 @@ mixin _AiToolManagerRemoveMixin
 
     if (parsed.collection == 'relations') {
       if (parsed.resourceSegment == 'change_logs') {
-        return _removeToolRelationChange(_contentService, parsed, force);
+        return _removeToolRelationChange(
+          _relationCommands,
+          _work,
+          parsed,
+          force,
+        );
       }
       final relationId = parsed.id!;
 
-      final relation = await _contentService.entityRelationsService
-          .getRelationSummaryById(relationId);
+      final relation = await _relationQueries.getRelationSummaryById(
+        _relationRef(relationId),
+      );
       if (relation == null) {
         return _removeNotFound(
           parsed: parsed,
@@ -132,7 +138,7 @@ mixin _AiToolManagerRemoveMixin
         );
       }
 
-      await _contentService.entityRelationsService.deleteRelation(relationId);
+      await _relationCommands.deleteRelation(_relationRef(relationId));
 
       return _attachMutationResourcePath(parsed, {
         'ok': true,
@@ -149,7 +155,7 @@ mixin _AiToolManagerRemoveMixin
 
     if (schema.isItemCollection) {
       final id = parsed.id!;
-      final entry = await _contentService.getItemById(id);
+      final entry = await _itemQueries.getItem((work: _work, itemId: id));
       if (entry == null || entry.type != schema.itemType) {
         return _enrichNotFoundError(
           parsed,
@@ -164,13 +170,14 @@ mixin _AiToolManagerRemoveMixin
       resourceId = entry.id;
       resourcePath = parsed.displayPath;
 
-      await _contentService.deleteItem(resourceId);
+      await _itemCommands.deleteItem((work: _work, itemId: resourceId));
     } else if (schema.usesNamePath) {
       // Document collections (lore, outlines, materials)
       final documentType = schema.documentType!;
 
       if (documentType == 'outline') {
-        final outline = await _contentService.outlineService.getByTitle(
+        final outline = await _outlineQueries.getByTitle(
+          _work,
           parsed.locator('title')!,
         );
         if (outline == null) {
@@ -184,13 +191,13 @@ mixin _AiToolManagerRemoveMixin
         resourceId = outline.documentId;
         resourcePath = parsed.displayPath;
 
-        await _contentService.outlineService.deleteOutline(resourceId);
+        await _outlineCommands.delete((work: _work, documentId: resourceId));
       } else {
-        final document = await _contentService.documentsService
-            .getDocumentByNamePath(
-              type: documentType,
-              namePath: parsed.namePath,
-            );
+        final document = await _documentQueries.findByNamePath(
+          _work,
+          type: documentType,
+          namePath: parsed.namePath,
+        );
         if (document == null) {
           return _removeNotFound(
             parsed: parsed,
@@ -215,17 +222,22 @@ mixin _AiToolManagerRemoveMixin
                   'Confirm with the user first, then retry Remove with recursive=true to delete the folder and all nested documents.',
             );
           }
-          await _contentService.documentsService.deleteDocumentRecursive(
-            resourceId,
-          );
+          await _documentCommands.deleteDocument((
+            work: _work,
+            documentId: resourceId,
+          ), recursive: true);
         } else {
           // is_folder 标记可能过期（并发建子节点，或历史数据标记不准），此时
           // deleteDocument 会抛裸 Exception 冒泡成 runtime error。转成与上面
           // 同款的结构化错误，让模型拿到可执行的下一步。
           try {
-            await _contentService.documentsService.deleteDocument(resourceId);
+            await _documentCommands.deleteDocument((
+              work: _work,
+              documentId: resourceId,
+            ));
           } on Exception {
-            final children = await _contentService.documentsService.getChildren(
+            final children = await _documentQueries.getChildren(
+              _work,
               resourceId,
             );
             if (children.isEmpty) {
@@ -251,8 +263,8 @@ mixin _AiToolManagerRemoveMixin
       switch (parsed.collection) {
         case 'chapters':
         case 'volumes':
-          final chapter = await _contentService.getChapterById(
-            resourceId,
+          final chapter = await _chapterQueries.getChapterById(
+            _chapterRef(resourceId),
             types: parsed.collection == 'volumes'
                 ? const {nodeTypeVolume}
                 : const {nodeTypeChapter, nodeTypeExtra},
@@ -265,11 +277,9 @@ mixin _AiToolManagerRemoveMixin
               force: force,
             );
           }
-          await _contentService.deleteChapter(resourceId);
+          await _chapterCommands.deleteChapter(_chapterRef(resourceId));
         case 'characters':
-          final character = await _contentService.getCharacterProfileById(
-            resourceId,
-          );
+          final character = await _characterQueries.getProfile(resourceId);
           if (character == null) {
             return _removeNotFound(
               parsed: parsed,
@@ -278,11 +288,12 @@ mixin _AiToolManagerRemoveMixin
               force: force,
             );
           }
-          await _contentService.deleteCharacterProfile(resourceId);
+          await _characterCommands.deleteCharacterProfile(resourceId);
         case 'foreshadowing':
-          final foreshadowing = await _contentService.getForeshadowingById(
-            resourceId,
-          );
+          final foreshadowing = await _foreshadowingQueries.get((
+            work: _work,
+            foreshadowingId: resourceId,
+          ));
           if (foreshadowing == null) {
             return _removeNotFound(
               parsed: parsed,
@@ -291,10 +302,14 @@ mixin _AiToolManagerRemoveMixin
               force: force,
             );
           }
-          await _contentService.deleteForeshadowing(resourceId);
+          await _foreshadowingCommands.delete((
+            work: _work,
+            foreshadowingId: resourceId,
+          ));
         case 'locations':
-          final location = await _contentService.locationsService
-              .getLocationById(resourceId);
+          final location = await _mapQueries.getLocationById(
+            _locationRef(resourceId),
+          );
           if (location == null) {
             return _removeNotFound(
               parsed: parsed,
@@ -303,7 +318,7 @@ mixin _AiToolManagerRemoveMixin
               force: force,
             );
           }
-          await _contentService.locationsService.deleteLocation(resourceId);
+          await _mapCommands.deleteLocation(_locationRef(resourceId));
         default:
           return AiToolManager._structuredWriteError(
             path: rawPath,

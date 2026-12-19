@@ -10,6 +10,7 @@
 //   assets/bundled_skills/story-continuity/references/relations.md
 
 import 'package:reveric/shared/app_config.dart';
+import 'package:reveric/shared/models/agent_skill.dart';
 import 'package:reveric/shared/models/content_kind.dart';
 
 import 'dart:convert';
@@ -20,7 +21,10 @@ import 'package:flutter/services.dart' show AssetBundle, rootBundle;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reveric/shared/database/novel_content_database.dart';
 import 'package:reveric/shared/models/director/presets.dart';
+import 'package:reveric/shared/models/director/schema.dart';
+import 'package:reveric/shared/services/director/query.dart';
 import 'package:reveric/shared/services/ai/ffmpeg/arguments.dart';
+import 'package:reveric/shared/services/ai/prompts/prompt_fragments.dart';
 import 'package:reveric/shared/services/production/contact_sheet.dart';
 import 'package:reveric/shared/services/bundled_control_skills.dart';
 
@@ -132,6 +136,35 @@ void main() {
     bundle = _FileAssetBundle();
   });
 
+  test('scene search instructions stay behind the staging reference', () async {
+    for (final kind in [contentKindScreenplay, contentKindCanvas]) {
+      final skill = (await loader.findByRunCommand(
+        bundle,
+        'stagings',
+        contentKind: kind,
+      ))!;
+      final summary = PromptFragments.availableSkills([
+        AgentSkillSummary(
+          name: skill.callName,
+          whenToUse: skill.whenToUse,
+          description: skill.description,
+        ),
+      ]);
+      final main = buildAgentSkillBlock(
+        skill.callName,
+        instructions: skill.prompt,
+        references: skill.references,
+      );
+      const path = 'references/stagings.md';
+      expect(summary, contains(skill.callName));
+      expect(summary, isNot(contains(path)));
+      expect(main, contains(path));
+      expect(main, isNot(contains('catalog=locations')));
+      final guide = skill.references.singleWhere((r) => r.path == path).content;
+      expect(guide, contains('catalog=locations'));
+    }
+  });
+
   test(
     'director skill catalogs match executable preset IDs and move requirements',
     () async {
@@ -139,6 +172,23 @@ void main() {
       final guide = skill!.references
           .singleWhere((r) => r.path == 'references/stagings.md')
           .content;
+      final sceneExample = jsonDecode(
+        guide
+            .split('## 布景和环境\n')
+            .last
+            .split('```json')
+            .elementAt(1)
+            .split('```')
+            .first,
+      );
+      expect(sceneExample['command'], 'stagings');
+      expect(sceneExample['subcommand'], 'presets');
+      expect(sceneExample['options']['catalog'], 'locations');
+      final scenes = directorPresets(
+        options: sceneExample['options'],
+        locationLabels: await loadLocationLabels(),
+      );
+      expect(scenes['locations'].single['id'], 'inn_hall');
       String section(String title) =>
           guide.split('### $title\n').last.split('\n##').first;
       List<String> tableIds(String title) => RegExp(r'`([^`]+)`')
@@ -152,7 +202,6 @@ void main() {
       final catalogs = {
         '人物模型': actorGeometries,
         '姿势': poseIds,
-        '道具': propPresets.map((p) => p.geometry).toList(),
         '机位': cameraPresets,
         '运镜': moveKinds,
       };
@@ -164,6 +213,18 @@ void main() {
           reason: entry.key,
         );
       }
+      final assets = section('道具');
+      final example = jsonDecode(
+        assets.split('```json').last.split('```').first,
+      );
+      expect(example['command'], 'stagings');
+      expect(example['subcommand'], 'presets');
+      final result = directorPresets(options: example['options']);
+      final inn = result['assets'].single;
+      expect(inn['geometry_key'], 'prop.heritage_inn.v1');
+      expect(inn['group'], 'heritage');
+      expect(assets, contains('local_size_m'));
+      expect(assets, contains('add_world_item'));
       final moveRows = section(
         '运镜',
       ).split('\n').where((l) => l.startsWith('|')).toList();
@@ -373,6 +434,8 @@ void main() {
       expect(structure, contains('场景标题写进场次字段，不写进正文'));
       expect(structure, contains('不得把整场正文或整段 Markdown 塞进一个动作元素'));
       expect(byPath['references/stagings.md'], contains('本次剧情依据'));
+      expect(byPath['references/stagings.md'], contains('只有可通行的桥面会自动升降'));
+      expect(byPath['references/stagings.md'], contains('台阶、山坡等高差需手动编排三维路径'));
       expect(byPath['references/stagings.md'], isNot(contains('场次正文')));
       expect(byPath['references/production-canvas.md'], contains('## 文本节点'));
       for (final skill in [canvas, screenplay]) {
@@ -504,6 +567,13 @@ void main() {
           final setup = skills.firstWhere((s) => s.callName == '创作向导');
           expect(setup.prompt, contains('# 创作向导'));
           expect(setup.prompt, contains('前置准备：先读，再问'));
+          expect(setup.prompt, contains('确认决策方式'));
+          expect(setup.prompt, contains('全部由 AI 决定'));
+          expect(setup.prompt, contains('我来决定各种细节'));
+          expect(
+            setup.prompt.indexOf('确认决策方式'),
+            lessThan(setup.prompt.indexOf('选择创作模式与按需附件')),
+          );
           expect(setup.prompt, contains('当前作品」段中的 `type`'));
           expect(setup.prompt, isNot(contains('Novels.type')));
           expect(setup.prompt, contains('Read {"path":"/works/{work_id}"}'));

@@ -24,6 +24,8 @@ import '../models/ai_chat_models.dart';
 import '../models/ai_provider.dart';
 import '../models/app_settings_aggregate_data.dart';
 import '../models/novel.dart';
+import '../models/optional.dart';
+import '../models/work_ref.dart';
 import '../providers/ai_providers.dart';
 import '../providers/novel_providers.dart';
 import '../providers/prompt_template_provider.dart';
@@ -450,10 +452,10 @@ List<String> _recentAssistantTexts(List<AiMessage> messages) {
 /// 为 Assistant 的 `list_novels` 工具提供书架可见作品。
 final assistantNovelListCallbackProvider =
     Provider<Future<List<Map<String, dynamic>>> Function()>((ref) {
-      final database = ref.watch(appDatabaseProvider);
+      final queries = ref.watch(novelQueriesProvider(localSource));
       return () async {
         try {
-          final novels = await database.novelDao.watchAll().first;
+          final novels = await queries.watchWorks(localSource).first;
           return novels.shelfVisible
               .map(
                 (novel) => <String, dynamic>{
@@ -524,19 +526,21 @@ final assistantCoordinatorProvider = Provider<AssistantCoordinator>((ref) {
     ref.invalidate(thisMonthUsageProvider);
   }
 
-  // create_novel / edit_novel 走 NovelActionsService 落地，与小说库其他入口一致。
+  // create_novel / edit_novel 属于外部入口发起的作品命令，走 NovelCommands。
   Future<Map<String, dynamic>> createNovel(Map<String, dynamic> novel) async {
     try {
-      final actions = ref.read(novelActionsProvider);
-      final novelId = await actions.createNovel(
-        title: novel['title'] as String? ?? '',
-        description: novel['description'] as String? ?? '',
-        authorName:
-            novel['author_name'] as String? ?? novel['authorName'] as String?,
-        category: novel['category'] as String? ?? '',
-        type: novel['type'] as String?,
-        tags: (novel['tags'] as List?)?.map((e) => e.toString()).toList(),
-      );
+      final novelId = await ref
+          .read(novelCommandsProvider(localSource))
+          .createNovel(
+            title: novel['title'] as String? ?? '',
+            description: novel['description'] as String? ?? '',
+            authorName:
+                novel['author_name'] as String? ??
+                novel['authorName'] as String?,
+            category: novel['category'] as String? ?? '',
+            type: novel['type'] as String?,
+            tags: (novel['tags'] as List?)?.map((e) => e.toString()).toList(),
+          );
       return {'ok': true, 'novel_id': novelId};
     } catch (error, stackTrace) {
       _log.error(
@@ -553,29 +557,29 @@ final assistantCoordinatorProvider = Provider<AssistantCoordinator>((ref) {
     Map<String, dynamic> fields,
   ) async {
     try {
-      final db = ref.read(appDatabaseProvider);
-      final novel = await db.novelDao.get(novelId);
-      if (novel == null) {
-        return {'ok': false, 'error': 'novel not found: $novelId'};
-      }
-      final actions = ref.read(novelActionsProvider);
-      await actions.updateNovel(
-        novel: novel,
-        title: fields['title'] as String? ?? novel.title,
-        description: fields['description'] as String? ?? novel.description,
-        authorName:
-            fields['author_name'] as String? ??
-            fields['authorName'] as String? ??
-            novel.authorName,
-        category: fields['category'] as String? ?? novel.category,
-        type: fields['type'] as String? ?? novel.type,
-        tags:
-            (fields['tags'] as List?)?.map((e) => e.toString()).toList() ??
-            novel.tags,
-        removeCover: false,
-      );
+      // 只写请求里出现的字段；没出现的字段保持库里的当前值，不覆盖并发修改。
+      await ref
+          .read(novelCommandsProvider(localSource))
+          .updateNovel(
+            work: localWorkRef(novelId),
+            title: Optional.ofNullable(fields['title'] as String?),
+            description: Optional.ofNullable(fields['description'] as String?),
+            authorName: Optional.ofNullable(
+              fields['author_name'] as String? ??
+                  fields['authorName'] as String?,
+            ),
+            category: Optional.ofNullable(fields['category'] as String?),
+            type: Optional.ofNullable(fields['type'] as String?),
+            tags: Optional.ofNullable(
+              (fields['tags'] as List?)?.map((e) => e.toString()).toList(),
+            ),
+          );
       return {'ok': true, 'novel_id': novelId};
     } catch (error, stackTrace) {
+      if (error is StateError &&
+          error.message == 'workspace.work_unavailable') {
+        return {'ok': false, 'error': 'novel not found: $novelId'};
+      }
       _log.error(
         '[RemoteBridge] editNovel failed novelId=$novelId error=$error',
         error: error,
@@ -587,8 +591,9 @@ final assistantCoordinatorProvider = Provider<AssistantCoordinator>((ref) {
 
   Future<Map<String, dynamic>> listChapters(String novelId) async {
     try {
-      final db = ref.read(appDatabaseProvider);
-      final novel = await db.novelDao.get(novelId);
+      final novel = await ref
+          .read(novelQueriesProvider(localSource))
+          .getWork(localWorkRef(novelId));
       if (novel == null) {
         return {'ok': false, 'error': 'novel not found: $novelId'};
       }
@@ -596,9 +601,9 @@ final assistantCoordinatorProvider = Provider<AssistantCoordinator>((ref) {
       if (path == null || path.isEmpty) {
         return {'ok': false, 'error': 'novel content database is unavailable'};
       }
-      final chapters = await ref
-          .read(novelContentServiceProvider(path))
-          .getChapters();
+      final work = localWorkRef(novelId);
+      final queries = await ref.read(chapterQueriesProvider(work).future);
+      final chapters = await queries.getChapterTree(work);
       return {
         'ok': true,
         'novel_id': novel.id,
@@ -834,7 +839,9 @@ final assistantCoordinatorProvider = Provider<AssistantCoordinator>((ref) {
         return {'ok': false, 'error': 'job session not found in database'};
       }
       final novelId = sessionRow.novelId;
-      final novel = await appDb.novelDao.get(novelId);
+      final novel = await container
+          .read(novelQueriesProvider(localSource))
+          .getWork(localWorkRef(novelId));
       final databasePath = novel?.contentDatabasePath;
       if (novel == null || databasePath == null || databasePath.isEmpty) {
         return {

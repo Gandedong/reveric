@@ -35,7 +35,6 @@ import '../shared/providers/ai_providers.dart';
 import '../shared/providers/novel_providers.dart';
 import '../shared/providers/production_audio.dart';
 import '../shared/providers/production_media.dart';
-import '../shared/providers/screenplay_providers.dart';
 import '../shared/providers/storyboard.dart';
 import '../shared/providers/video_tasks.dart';
 import '../shared/services/ai/headless_session_turn.dart';
@@ -1066,12 +1065,11 @@ class DebugControlServer {
     }
     final apply = body['apply'] == true;
     final work = await _requireWork(workId);
-    final database = _container.read(
-      novelContentDatabaseProvider(work.databasePath),
+    final content = _container.read(
+      workContentServiceProvider((path: work.databasePath, novelId: work.id)),
     );
-    final service = _container.read(
-      screenplayServiceProvider(work.databasePath),
-    );
+    final database = content.database;
+    final service = content.screenplayService;
     final episodes = await _selectEpisodes(database, body);
 
     final matches = <Map<String, dynamic>>[];

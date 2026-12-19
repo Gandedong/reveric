@@ -1,13 +1,16 @@
 // 职责: 验证画布媒体的内联播放、转录入口、弹窗快捷键和视频文件导出。
 // 关联文件:
-//   lib/desktop/features/production/inline_media.dart
-//   lib/desktop/features/production/transcription_action.dart
+//   lib/shared/widgets/production/inline_media.dart
+//   lib/shared/widgets/production/transcription_action.dart
 //   lib/shared/services/production/playback_service.dart
 //   test/desktop/director/harness.dart
 
+import 'package:reveric/desktop/features/production/platform.dart';
+import 'package:reveric/shared/widgets/production/platform_adapter.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 // ignore: depend_on_referenced_packages
@@ -18,12 +21,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:video_player/video_player.dart';
-import 'package:reveric/desktop/features/production/inline_media.dart';
+import 'package:reveric/shared/widgets/production/inline_media.dart';
 import 'package:reveric/desktop/features/asset/media_preview.dart';
-import 'package:reveric/desktop/features/production/board.dart';
-import 'package:reveric/desktop/features/production/node_bar.dart';
-import 'package:reveric/desktop/features/production/support.dart';
-import 'package:reveric/desktop/features/production/node_card.dart';
+import 'package:reveric/shared/widgets/production/board.dart';
+import 'package:reveric/shared/widgets/production/node_bar.dart';
+import 'package:reveric/shared/widgets/production/support.dart';
+import 'package:reveric/shared/widgets/production/node_card.dart';
 import 'package:reveric/shared/database/app_database.dart';
 import 'package:reveric/shared/database/novel_content_database.dart';
 import 'package:reveric/shared/models/production/asset_content.dart';
@@ -44,6 +47,10 @@ import 'package:reveric/shared/theme/theme.dart';
 import 'package:reveric/shared/widgets/app_background.dart';
 import 'package:reveric/third/flow/vyuh_node_flow.dart' as flow;
 import '../../director/harness.dart';
+
+Widget _desktopProductionApp(Widget child) => directorTestApp(
+  ProductionPlatformScope(adapter: desktopProductionPlatform, child: child),
+);
 
 void main() {
   late AppDatabase assets;
@@ -79,7 +86,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [playbackServiceProvider.overrideWithValue(playback)],
-        child: directorTestApp(
+        child: _desktopProductionApp(
           Center(
             child: SizedBox(
               width: 320,
@@ -167,7 +174,7 @@ void main() {
                 aiSettingsProvider.overrideWithValue(const AiSettings()),
                 settingsNavigationProvider.overrideWithValue(navigation),
               ],
-              child: directorTestApp(
+              child: _desktopProductionApp(
                 Center(
                   child: ProductionNodeBar(
                     service: service,
@@ -289,55 +296,65 @@ void main() {
                 () => service.addMedia(canvas.id, 'preview-asset'),
               ))!;
             }
-            await tester.pumpWidget(
-              ProviderScope(
-                overrides: [
-                  appBackgroundActiveProvider.overrideWithValue(false),
-                  aiSettingsProvider.overrideWithValue(AiSettings.defaults()),
-                  mediaLibraryServiceProvider.overrideWithValue(
-                    service.library,
-                  ),
-                  playbackServiceProvider.overrideWithValue(playback),
-                ],
-                child: directorTestApp(
-                  Builder(
-                    builder: (context) => ProductionBoard(
+            final previewApp = ProviderScope(
+              overrides: [
+                appBackgroundActiveProvider.overrideWithValue(false),
+                aiSettingsProvider.overrideWithValue(AiSettings.defaults()),
+                mediaLibraryServiceProvider.overrideWithValue(service.library),
+                playbackServiceProvider.overrideWithValue(playback),
+              ],
+              child: _desktopProductionApp(
+                Builder(
+                  builder: (context) => ProductionBoard(
+                    service: service,
+                    canvasId: canvas.id,
+                    selected: node.id,
+                    segments: const [],
+                    segmentLabels: const {},
+                    sceneLabels: const {},
+                    camera: ProductionBoardCamera(),
+                    onSelect: (_) {},
+                    onClear: () {},
+                    onConnect: (_, _, _) {},
+                    onOpenDirector: (_) {},
+                    bar: ProductionNodeBar(
                       service: service,
-                      canvasId: canvas.id,
-                      selected: node.id,
-                      segments: const [],
+                      path: root.path,
+                      node: node,
+                      clip: clip,
                       segmentLabels: const {},
-                      sceneLabels: const {},
-                      camera: ProductionBoardCamera(),
-                      onSelect: (_) {},
-                      onClear: () {},
-                      onConnect: (_, _, _) {},
-                      onOpenDirector: (_) {},
-                      bar: ProductionNodeBar(
-                        service: service,
-                        path: root.path,
-                        node: node,
-                        clip: clip,
-                        segmentLabels: const {},
-                        onPreview: () => productionRun(
+                      onPreview: () => productionRun(
+                        context,
+                        () => previewProductionAsset(
                           context,
-                          () => previewProductionAsset(
-                            context,
-                            service,
-                            'preview-asset',
-                          ),
+                          service,
+                          'preview-asset',
+                          nodeId: node.id,
                         ),
-                        onSource: null,
-                        onToSegments: null,
-                        onCopy: null,
-                        onDelete: () {},
-                        onOpenDirector: (_) {},
-                        onSelectNode: (_) {},
-                        onExport: (_) async {},
                       ),
+                      onSource: null,
+                      onToSegments: null,
+                      onCopy: null,
+                      onDelete: () {},
+                      onOpenDirector: (_) {},
+                      onSelectNode: (_) {},
+                      onExport: (_) async {},
                     ),
                   ),
                 ),
+              ),
+            );
+            String? addedPath;
+            String? addedCaption;
+            await tester.pumpWidget(
+              ProductionFrameChatScope(
+                episodeId: episode,
+                onAdd: (reference, caption, image) async {
+                  expect(image.name, endsWith('_frame_1000.png'));
+                  addedPath = reference.path;
+                  addedCaption = caption;
+                },
+                child: previewApp,
               ),
             );
             await tester.pumpAndSettle();
@@ -406,6 +423,24 @@ void main() {
                 await tester.sendKeyEvent(LogicalKeyboardKey.space);
                 expect(playback.player.value.isPlaying, isTrue);
                 await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+              } else if (type == 'video') {
+                addedPath = null;
+                addedCaption = null;
+                await tester.tap(find.text('Add to chat'));
+                // PNG encoding completes on the engine thread.
+                for (var i = 0; i < 50 && addedPath == null; i++) {
+                  await tester.pump(const Duration(milliseconds: 20));
+                  await tester.runAsync(
+                    () =>
+                        Future<void>.delayed(const Duration(milliseconds: 10)),
+                  );
+                }
+                await tester.pumpAndSettle();
+                expect(
+                  addedPath,
+                  '/episodes/$episode/production/canvas/nodes/${node.id}',
+                );
+                expect(addedCaption, '00:01.000 · Approx. frame 31');
               } else {
                 await tester.tap(find.byTooltip('Close'));
               }
@@ -598,7 +633,7 @@ void main() {
         });
         Widget buildInline(String path) => ProviderScope(
           overrides: [playbackServiceProvider.overrideWithValue(playback)],
-          child: directorTestApp(
+          child: _desktopProductionApp(
             Center(
               child: SizedBox(
                 width: 320,
@@ -716,6 +751,23 @@ class _SavePanel extends FileSelectorPlatform {
 }
 
 class _Playback extends PlaybackService {
+  @override
+  Future<VideoFrameCapture> captureFrame(String owner) async {
+    expect(active.value, owner);
+    final recorder = ui.PictureRecorder();
+    ui.Canvas(recorder).drawColor(const ui.Color(0xff0000ff), ui.BlendMode.src);
+    final picture = recorder.endRecording();
+    try {
+      return (
+        image: picture.toImageSync(2, 2),
+        timestamp: const Duration(seconds: 1),
+        frameNumber: 31,
+      );
+    } finally {
+      picture.dispose();
+    }
+  }
+
   final opens = <String>[];
   Completer<void>? gate;
   String? owner;

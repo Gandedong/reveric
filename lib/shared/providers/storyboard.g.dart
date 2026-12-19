@@ -72,7 +72,7 @@ final class StoryboardServiceProvider
   }
 }
 
-String _$storyboardServiceHash() => r'5ea2e24a8b994995306992aeafab4ac79ff1898f';
+String _$storyboardServiceHash() => r'03970377ca14336fd077e9d7423b679e4859aecf';
 
 final class StoryboardServiceFamily extends $Family
     with
@@ -181,82 +181,4 @@ final class StoryboardShotsFamily extends $Family
 
   @override
   String toString() => r'storyboardShotsProvider';
-}
-
-@ProviderFor(episodeProduction)
-final episodeProductionProvider = EpisodeProductionFamily._();
-
-final class EpisodeProductionProvider
-    extends
-        $FunctionalProvider<
-          AsyncValue<ScreenplayRow?>,
-          ScreenplayRow?,
-          Stream<ScreenplayRow?>
-        >
-    with $FutureModifier<ScreenplayRow?>, $StreamProvider<ScreenplayRow?> {
-  EpisodeProductionProvider._({
-    required EpisodeProductionFamily super.from,
-    required (String, String) super.argument,
-  }) : super(
-         retry: null,
-         name: r'episodeProductionProvider',
-         isAutoDispose: true,
-         dependencies: null,
-         $allTransitiveDependencies: null,
-       );
-
-  @override
-  String debugGetCreateSourceHash() => _$episodeProductionHash();
-
-  @override
-  String toString() {
-    return r'episodeProductionProvider'
-        ''
-        '$argument';
-  }
-
-  @$internal
-  @override
-  $StreamProviderElement<ScreenplayRow?> $createElement(
-    $ProviderPointer pointer,
-  ) => $StreamProviderElement(pointer);
-
-  @override
-  Stream<ScreenplayRow?> create(Ref ref) {
-    final argument = this.argument as (String, String);
-    return episodeProduction(ref, argument.$1, argument.$2);
-  }
-
-  @override
-  bool operator ==(Object other) {
-    return other is EpisodeProductionProvider && other.argument == argument;
-  }
-
-  @override
-  int get hashCode {
-    return argument.hashCode;
-  }
-}
-
-String _$episodeProductionHash() => r'c4954b5de671a3d2df2ff70bb9c2395ddaaecdc9';
-
-final class EpisodeProductionFamily extends $Family
-    with $FunctionalFamilyOverride<Stream<ScreenplayRow?>, (String, String)> {
-  EpisodeProductionFamily._()
-    : super(
-        retry: null,
-        name: r'episodeProductionProvider',
-        dependencies: null,
-        $allTransitiveDependencies: null,
-        isAutoDispose: true,
-      );
-
-  EpisodeProductionProvider call(String databasePath, String episodeId) =>
-      EpisodeProductionProvider._(
-        argument: (databasePath, episodeId),
-        from: this,
-      );
-
-  @override
-  String toString() => r'episodeProductionProvider';
 }

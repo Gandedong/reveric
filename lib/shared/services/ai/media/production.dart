@@ -51,23 +51,60 @@ class _DraftCompletionPreview {
   final app.GenerationTask source;
 }
 
-/// Session-bound operations. Approval-gated commands use [operations] on every platform;
-/// media commands are registered only when [media] is true.
+/// Session-bound operations. Approval-gated commands use [operations] on every platform.
 class ToolOperationHost {
   const ToolOperationHost(
     this.operations, {
     this.media = true,
+    this.externalAssetAccess = false,
     this.production,
+    this.audioOnlyProduction,
+    this.restrictFfmpegToWork = false,
     this.openSettings,
-  }) : assert(media || production == null);
+  }) : assert(media ? audioOnlyProduction == null : production == null);
+
+  factory ToolOperationHost.forChat(
+    ToolOperationManager operations, {
+    required bool mediaSupported,
+    required bool android,
+    required String contentKind,
+    required Future<ProductionToolHost> Function()? production,
+    required void Function(String section) openSettings,
+  }) {
+    final productionWork =
+        contentKind == contentKindCanvas ||
+        contentKind == contentKindScreenplay;
+    final media =
+        mediaSupported && (!android || (productionWork && production != null));
+    return ToolOperationHost(
+      operations,
+      media: media,
+      production: media ? production : null,
+      audioOnlyProduction: android && !media ? production : null,
+      restrictFfmpegToWork: android,
+      openSettings: openSettings,
+    );
+  }
+
   final ToolOperationManager operations;
   final void Function(String section)? openSettings;
 
-  /// The host provides production, editing, ffmpeg and local file commands.
+  /// The host provides production, editing and asset commands.
   final bool media;
+
+  /// Android 的 FFmpeg 输入及其依赖仅接受当前作品内的相对路径。
+  final bool restrictFfmpegToWork;
+
+  /// 外部客户端可查询小说生成素材，分享操作限定在本次明确指定的作品。
+  final bool externalAssetAccess;
 
   /// Absent when the session has no work content database.
   final Future<ProductionToolHost> Function()? production;
+
+  /// 普通小说会话可检查音频，但不提供制片服务给其他命令。
+  final Future<ProductionToolHost> Function()? audioOnlyProduction;
+  Future<ProductionToolHost> Function()? get audioProduction =>
+      production ?? audioOnlyProduction;
 }
 
 class ProductionToolHost {
@@ -125,21 +162,26 @@ class ProductionToolHost {
     return node;
   }
 
-  /// 将作品相对文件导入为制作产物，持久引用始终使用应用根相对路径。
-  Future<app.AssetRow> permanentAsset(String path, {String? kind}) async {
+  /// 将已授权的文件导入目标作品，持久引用始终使用应用根相对路径。
+  Future<app.AssetRow> permanentAsset(
+    String path, {
+    String? kind,
+    bool allowAbsolutePath = false,
+  }) async {
     final files = SessionFiles(
       root: canvas.library.root.path,
       novelId: canvas.novelId,
     );
-    if (CommandPaths.isAbsolute(path) || path.contains('://')) {
+    final absolute = CommandPaths.isAbsolute(path);
+    if ((absolute && !allowAbsolutePath) || path.contains('://')) {
       throw const ToolOperationException(
         'invalid_argument',
         'Read the file into the current work before adopting it.',
       );
     }
     final source = await CommandPaths(files).resolve(path);
-    final stored = files.reference(source);
-    if (SessionFiles.isSessionPath(stored)) {
+    final stored = absolute ? null : files.reference(source);
+    if (stored == null || SessionFiles.isSessionPath(stored)) {
       final asset = await canvas.library.importFile(
         source,
         name: p.basename(source.path),
@@ -665,12 +707,10 @@ class ProductionToolHost {
     Map<String, dynamic> failure = const {};
 
     final cancelled = Completer<Map<String, dynamic>>();
-    Future<void> cancel() async {
+    Future<void>? cancelling;
+    Future<void> cancel(String id) async {
       try {
-        final id = taskId;
-        final task = id == null
-            ? null
-            : await database.generationTaskDao.getById(id);
+        final task = await database.generationTaskDao.getById(id);
         if (task == null) {
           if (!cancelled.isCompleted) {
             cancelled.complete({
@@ -710,19 +750,26 @@ class ProductionToolHost {
       }
     }
 
-    final unlink = operation.cancellation.onCancel(() => unawaited(cancel()));
+    // 任务登记前收到取消时，等 prepared 拿到真实 ID 再取消，避免返回后
+    // 仍在创建任务，或者调用方已释放作品库却还需查询片段。
+    void requestCancellation() {
+      if (taskId case final id?) {
+        cancelling ??= cancel(id);
+      }
+    }
+
+    final unlink = operation.cancellation.onCancel(requestCancellation);
     Future<void> prepared(String id) async {
       taskId = id;
       operation.report(taskId: id);
       if (operation.cancellation.isCancellationRequested) {
-        await results.requestCancellation(id);
-        if (frozen is ProductionImagePreview) {
-          await images.cancel(id);
-        }
+        requestCancellation();
+        await cancelling;
       }
     }
 
-    Future<Map<String, dynamic>> generate() async {
+    StreamIterator<app.GenerationTask?>? updates;
+    Future<app.GenerationTask?> generate() async {
       operation.checkCancelled();
       switch (frozen) {
         case ProductionImagePreview(:final request):
@@ -751,6 +798,7 @@ class ProductionToolHost {
           :final draft,
         ):
           final video = await this.video();
+          operation.checkCancelled();
           final id = await video.create(
             novelId: canvas.novelId,
             sourceType: 'production_clip',
@@ -767,6 +815,7 @@ class ProductionToolHost {
           }
         case _DraftCompletionPreview(:final source):
           final video = await this.video();
+          operation.checkCancelled();
           final id = await video.createDraftCompletion(source.id);
           await prepared(id);
           if (!operation.cancellation.isCancellationRequested) {
@@ -776,22 +825,36 @@ class ProductionToolHost {
         default:
           throw StateError('Unknown generation preview');
       }
-      final task = await database.generationTaskDao
-          .watchTask(taskId!)
-          .where(
-            (task) =>
-                task != null &&
-                (task.status.isTerminal ||
-                    task.status == app.GenerationTaskStatus.action_required ||
-                    task.status == app.GenerationTaskStatus.submission_unknown),
-          )
-          .first;
-      await results.recover();
-      return {...await summary(task!), ...failure};
+      // 上游提交可以晚于本地取消结束。迟到的提交由任务服务收尾，
+      // 不再订阅任务或访问调用方已经释放的作品库。
+      if (cancelled.isCompleted) {
+        return null;
+      }
+      final stream = updates = StreamIterator(
+        database.generationTaskDao.watchTask(taskId!),
+      );
+      while (await stream.moveNext()) {
+        final task = stream.current;
+        if (task != null &&
+            (task.status.isTerminal ||
+                task.status == app.GenerationTaskStatus.action_required ||
+                task.status == app.GenerationTaskStatus.submission_unknown)) {
+          return task;
+        }
+      }
+      throw StateError('The generation task stream ended early.');
     }
 
     try {
-      return await Future.any([generate(), cancelled.future]);
+      final task = await Future.any<app.GenerationTask?>([
+        generate(),
+        cancelled.future.then((_) => null),
+      ]);
+      if (task == null) {
+        return await cancelled.future;
+      }
+      await results.recover();
+      return {...await summary(task), ...failure};
     } on VideoException catch (error) {
       final task = taskId == null
           ? null
@@ -809,6 +872,8 @@ class ProductionToolHost {
       );
     } finally {
       unlink();
+      await updates?.cancel();
+      await cancelling;
     }
   }
 

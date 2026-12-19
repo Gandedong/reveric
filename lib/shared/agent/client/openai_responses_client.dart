@@ -1,4 +1,4 @@
-// 职责: OpenAI Responses API provider client — reasoning encrypted_content + image + tool_result + trace headers
+// 职责: OpenAI Responses API provider client — reasoning encrypted_content + image/audio + tool_result + trace headers
 // 关联文件:
 //   lib/shared/agent/client.dart
 //   lib/shared/agent/message.dart
@@ -16,11 +16,13 @@ import 'package:meta/meta.dart';
 import 'package:open_responses/open_responses.dart' as or;
 
 import '../../logger/app_logger.dart';
+import '../../models/models_catalog.dart' show useResponsesDeveloperMessage;
 import '../client.dart';
 import '../message.dart'
     show
         AgentMessage,
         AgentMessageRole,
+        AudioBlock,
         ImageBlock,
         TextBlock,
         ThinkingBlock,
@@ -115,7 +117,11 @@ class OpenAIResponsesClient implements ProviderClient {
     );
   }
 
-  List<or.Item> _userItems(AgentMessage msg) {
+  or.InputContent _audioToInput(AudioBlock block) => or.InputAudioContent(
+    audioUrl: 'data:${block.mimeType};base64,${block.data}',
+  );
+
+  List<or.Item> _userItems(AgentMessage msg, List<or.InputContent> toolAudio) {
     final out = <or.Item>[];
 
     final toolResults = msg.blocks.whereType<ToolResultBlock>().toList();
@@ -130,6 +136,13 @@ class OpenAIResponsesClient implements ProviderClient {
               textBuf.write(text);
             case ImageBlock():
               imgs.add(c);
+            case AudioBlock():
+              toolAudio.add(
+                or.InputContent.text(
+                  'Audio from tool call ${jsonEncode(tr.toolCallId)}',
+                ),
+              );
+              toolAudio.add(_audioToInput(c));
             default:
               break;
           }
@@ -176,6 +189,8 @@ class OpenAIResponsesClient implements ProviderClient {
           }
         case ImageBlock():
           parts.add(_imageToInput(block));
+        case AudioBlock():
+          parts.add(_audioToInput(block));
         default:
           break;
       }
@@ -232,22 +247,59 @@ class OpenAIResponsesClient implements ProviderClient {
   }
 
   @visibleForTesting
-  List<or.Item> buildInputItems(List<AgentMessage> messages) {
-    preflightProviderHistory(messages, ProviderHistoryPolicy.openAiResponses);
-    final items = <or.Item>[];
+  List<or.Item> buildInputItems(List<AgentMessage> messages) =>
+      _buildInput(messages).items;
+
+  ({List<or.Item> items, String? instructions}) _buildInput(
+    List<AgentMessage> messages,
+  ) {
+    preflightProviderHistory(
+      messages,
+      ProviderHistoryPolicy.openAiResponses,
+      model: model,
+    );
+    final prompt = sanitizeSurrogates(
+      messages
+          .where((m) => m.role == AgentMessageRole.system)
+          .map((m) => m.content)
+          .join('\n'),
+    );
+    final asDeveloper =
+        prompt.isNotEmpty && useResponsesDeveloperMessage(model);
+    final items = <or.Item>[
+      if (asDeveloper) or.MessageItem.developerText(prompt),
+    ];
+    // Responses 只允许 user.content 携带 input_audio。先交齐并行调用的
+    // function_call_output，再按调用 ID 关联同一批音频，不改变持久化角色。
+    var toolAudio = <or.InputContent>[];
+    void flushToolAudio() {
+      if (toolAudio.isNotEmpty) {
+        items.add(or.MessageItem.user(toolAudio));
+        toolAudio = <or.InputContent>[];
+      }
+    }
+
     for (final msg in messages.where(
       (m) => m.role != AgentMessageRole.system,
     )) {
+      if (toolAudio.isNotEmpty &&
+          !msg.blocks.any((b) => b is ToolResultBlock)) {
+        flushToolAudio();
+      }
       switch (msg.role) {
         case AgentMessageRole.user:
-          items.addAll(_userItems(msg));
+          items.addAll(_userItems(msg, toolAudio));
         case AgentMessageRole.assistant:
           items.addAll(_assistantItems(msg));
         case AgentMessageRole.system:
           break;
       }
     }
-    return items;
+    flushToolAudio();
+    return (
+      items: items,
+      instructions: prompt.isEmpty || asDeveloper ? null : prompt,
+    );
   }
 
   or.Tool _toTool(ToolDef tool) {
@@ -281,18 +333,13 @@ class OpenAIResponsesClient implements ProviderClient {
     _cancelled = false;
     final opts = options ?? const AgentConfig();
     try {
-      final systemMsgs = messages.where(
-        (m) => m.role == AgentMessageRole.system,
-      );
-      final instructions = systemMsgs.map((m) => m.content).join('\n');
+      final input = _buildInput(messages);
 
       final response = await _client.responses.create(
         or.CreateResponseRequest(
           model: model ?? '',
-          input: or.ResponseInput.items(buildInputItems(messages)),
-          instructions: instructions.isNotEmpty
-              ? sanitizeSurrogates(instructions)
-              : null,
+          input: or.ResponseInput.items(input.items),
+          instructions: input.instructions,
           tools: tools?.map(_toTool).toList(),
           parallelToolCalls: true,
           store: false,
@@ -335,16 +382,12 @@ class OpenAIResponsesClient implements ProviderClient {
     var sawTerminalEvent = false;
     var lastEventType = 'none';
     var openToolCallsAtEof = 0;
-    final inputItems = buildInputItems(messages);
     try {
-      final systemMsgs = messages.where(
-        (m) => m.role == AgentMessageRole.system,
-      );
-      final instructions = systemMsgs.map((m) => m.content).join('\n');
+      final input = _buildInput(messages);
 
       _log.info(
         'responses stream start id=$streamId model=${model ?? 'none'} '
-        'messages=${messages.length} inputItems=${inputItems.length} '
+        'messages=${messages.length} inputItems=${input.items.length} '
         'tools=${tools?.length ?? 0} '
         'temperature=${opts.requestTemperature(model) ?? 'omitted'} '
         'maxOutputTokens=${opts.maxTokens} '
@@ -353,10 +396,8 @@ class OpenAIResponsesClient implements ProviderClient {
 
       final request = or.CreateResponseRequest(
         model: model ?? '',
-        input: or.ResponseInput.items(inputItems),
-        instructions: instructions.isNotEmpty
-            ? sanitizeSurrogates(instructions)
-            : null,
+        input: or.ResponseInput.items(input.items),
+        instructions: input.instructions,
         tools: tools?.map(_toTool).toList(),
         parallelToolCalls: true,
         store: false,

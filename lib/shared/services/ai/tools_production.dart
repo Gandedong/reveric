@@ -45,7 +45,7 @@ extension _ProductionTools on _AiToolManagerScreenplayMixin {
           ? 'production/settings'
           : 'screenplay';
       return await service.write('UPDATE_SETTINGS', settingsPath, () async {
-        final root = await service.getSettings();
+        final root = await _screenplayQueries.getRoot(_work);
         if (root == null) {
           return _notFound(parsed, 'screenplay');
         }
@@ -118,7 +118,13 @@ extension _ProductionTools on _AiToolManagerScreenplayMixin {
         }
         final saved = settings.isEmpty
             ? root
-            : await service.saveSettings(settings);
+            : await _screenplayCommands.updateSettings(
+                _work,
+                ratio: Optional.ofNullable(settings['ratio'] as String?),
+                resolution: Optional.ofNullable(
+                  settings['resolution'] as String?,
+                ),
+              );
         final updated =
             next != root.styleId ||
             saved.ratio != root.ratio ||
@@ -156,7 +162,8 @@ extension _ProductionTools on _AiToolManagerScreenplayMixin {
   Future<Map<String, dynamic>> _executeProductionMetadata(
     ParsedPath parsed,
   ) async {
-    final build = operationHost?.production;
+    final build =
+        _currentResourceCallContext?.production ?? operationHost?.production;
     if (build == null) {
       throw const ToolOperationException(
         'unavailable',
@@ -280,7 +287,9 @@ extension _ProductionTools on _AiToolManagerScreenplayMixin {
         if (canvasWork) {
           return shots.ensureCanvas('');
         }
-        final episode = (await db.screenplayDao.getEpisode(episodeId))!;
+        final episode = (await _screenplayQueries.getEpisode(
+          _episodeRef(episodeId),
+        ))!;
         final canvas = episode.canvasId == null
             ? null
             : await db.canvasDao.getCanvasById(episode.canvasId!);
@@ -346,7 +355,9 @@ extension _ProductionTools on _AiToolManagerScreenplayMixin {
             fields['ref_type'] != null) {
           throw const StoryboardException('invalid_reference');
         }
-        final build = operationHost?.production;
+        final build =
+            _currentResourceCallContext?.production ??
+            operationHost?.production;
         if (build == null) {
           throw const ToolOperationException(
             'unavailable',
@@ -361,23 +372,33 @@ extension _ProductionTools on _AiToolManagerScreenplayMixin {
           );
         }
         // 文件审批期间允许其他操作继续写入作品库。
-        final resolvedAssetId =
-            assetId ??
-            (await host.importPath(
-              path!,
-              _currentToolExecutionContext ??
-                  (throw const ToolOperationException(
-                    'unavailable',
-                    'Media import requires a chat session.',
-                  )),
-              operationHost?.operations ??
-                  (throw const ToolOperationException(
-                    'unavailable',
-                    'Media import requires session operations.',
-                  )),
-              _activeRunCallId ?? '',
+        Future<String> importMedia(String path) async {
+          if (_currentResourceCallContext?.production != null) {
+            return (await host.permanentAsset(
+              path,
+              allowAbsolutePath: true,
             )).id;
-        media = (canvas: host.canvas, assetId: resolvedAssetId);
+          }
+          return (await host.importPath(
+            path,
+            _currentToolExecutionContext ??
+                (throw const ToolOperationException(
+                  'unavailable',
+                  'Media import requires a chat session.',
+                )),
+            operationHost?.operations ??
+                (throw const ToolOperationException(
+                  'unavailable',
+                  'Media import requires session operations.',
+                )),
+            _activeRunCallId ?? '',
+          )).id;
+        }
+
+        media = (
+          canvas: host.canvas,
+          assetId: assetId ?? await importMedia(path!),
+        );
       }
       return await shots.write('AI_PRODUCTION', episodeId, () async {
         final canvas = await shots.ensureCanvas(episodeId);
@@ -619,8 +640,15 @@ extension _ProductionTools on _AiToolManagerScreenplayMixin {
   }
 }
 
+const _assetAudioHelp =
+    'assets inspect_audio: id, start_ms, end_ms required. Measure up to 10 seconds of audio or video, optional window_ms (10-1000). '
+    'assets visualize_audio: id, start_ms, end_ms required. Generate a waveform, spectrogram and level chart for up to 600 seconds. '
+    'assets listen_audio: id, start_ms, end_ms required. Listen to up to 60 seconds. '
+    'Call visualize_audio and listen_audio outside Codemode.';
+
 const _assetsHelp =
     'assets list: optional type and search (name substring). '
+    '$_assetAudioHelp '
     'assets read: id required. Returns id, name, type, file_path, specifications and certifications. '
     'assets resolve-path: asset_id required. Returns absolute_path for an existing local asset file. '
     'assets view-image: id required. Returns the same fields plus viewable image content; '
@@ -651,11 +679,16 @@ extension _AssetCommands on _AiToolManagerBase {
     String action,
     Map<String, dynamic> options,
   ) async {
-    if (contentKind != contentKindScreenplay &&
+    final novelQuery =
+        contentKind == contentKindNovel &&
+        operationHost?.externalAssetAccess == true &&
+        const {'list', 'read', 'view-image'}.contains(action);
+    if (!novelQuery &&
+        contentKind != contentKindScreenplay &&
         contentKind != contentKindCanvas) {
       throw const ToolOperationException(
         'unavailable',
-        'Asset queries require a screenplay or canvas work.',
+        'This asset action requires a screenplay or canvas work.',
       );
     }
     if (!{
@@ -663,6 +696,7 @@ extension _AssetCommands on _AiToolManagerBase {
       'read',
       'resolve-path',
       'view-image',
+      ..._audioAccess.keys,
       'certify',
       'share',
       'transcribe',
@@ -675,6 +709,8 @@ extension _AssetCommands on _AiToolManagerBase {
     _productionCommandKeys(options, switch (action) {
       'list' => {'type', 'search', 'work_id'},
       'resolve-path' => {'asset_id'},
+      'inspect_audio' => {'id', 'start_ms', 'end_ms', 'window_ms'},
+      'visualize_audio' || 'listen_audio' => {'id', 'start_ms', 'end_ms'},
       'certify' => {'id', 'provider_id'},
       'transcribe' => {'id', 'provider_id', 'model_id'},
       _ => {'id'},
@@ -692,7 +728,10 @@ extension _AssetCommands on _AiToolManagerBase {
         throw FormatException('$key must be a string.');
       }
     }
-    final build = operationHost?.production;
+    final audio = _audioAccess.containsKey(action);
+    final build = audio
+        ? operationHost?.audioProduction
+        : operationHost?.production;
     if (build == null) {
       throw const ToolOperationException(
         'unavailable',
@@ -718,7 +757,7 @@ extension _AssetCommands on _AiToolManagerBase {
     if (action == 'share') {
       return _shareAsset(host, id!);
     }
-    if (action == 'resolve-path') {
+    if (action == 'resolve-path' || audio) {
       final asset = await host.database.assetDao.getAsset(id!);
       if (asset == null ||
           (asset.novelId != null && asset.novelId != host.canvas.novelId)) {
@@ -732,6 +771,9 @@ extension _AssetCommands on _AiToolManagerBase {
           'not_found',
           'The asset has no local file.',
         );
+      }
+      if (audio && asset.type != 'audio' && asset.type != 'video') {
+        throw const FormatException('Select an audio or video asset.');
       }
       final library = host.canvas.library;
       final File file;
@@ -761,6 +803,58 @@ extension _AssetCommands on _AiToolManagerBase {
           'not_found',
           'The asset file does not exist.',
         );
+      }
+      if (audio) {
+        final session = _currentToolExecutionContext?.sessionId ?? sessionId;
+        if (session == null) {
+          throw const ToolOperationException(
+            'unavailable',
+            'Audio inspection requires an active chat session.',
+          );
+        }
+        final files = SessionFiles(
+          root: library.root.path,
+          novelId: host.canvas.novelId,
+        );
+        final command = FfmpegCommand(files, FfmpegRunner());
+        final cancellation = MediaCancellation();
+        final unlink = _currentToolExecutionContext?.cancellationToken
+            ?.onCancel(() => unawaited(cancellation.cancel()));
+        try {
+          final result = action == 'inspect_audio'
+              ? await command.inspectAudio(
+                  asset.path!,
+                  options,
+                  cancellation,
+                  assetFile: file,
+                )
+              : await command.audioContent(
+                  session,
+                  asset.path!,
+                  options,
+                  cancellation,
+                  listen: action == 'listen_audio',
+                  assetFile: file,
+                );
+          return commandFileResult({...result, 'id': id}, files);
+        } on MediaException catch (error) {
+          return {
+            'ok': false,
+            'error_code': error.reason.name,
+            'error': error.message ?? 'Cannot read audio from this asset.',
+            if (error.nativeLog != null) ...{
+              'exit_code': error.nativeExitCode,
+              'log': error.nativeLog,
+            },
+          };
+        } on UnsupportedError {
+          throw const ToolOperationException(
+            'unsupported',
+            'Audio inspection is unavailable on this device.',
+          );
+        } finally {
+          unlink?.call();
+        }
       }
       return {'ok': true, 'asset_id': id, 'absolute_path': file.path};
     }
@@ -867,7 +961,10 @@ extension _AssetCommands on _AiToolManagerBase {
     String id,
   ) async {
     final asset = await host.database.assetDao.getAsset(id);
-    if (asset == null) {
+    if (asset == null ||
+        (operationHost?.externalAssetAccess == true &&
+            asset.novelId != null &&
+            asset.novelId != host.canvas.novelId)) {
       throw const ToolOperationException('not_found', 'Asset not found.');
     }
     final canvas = host.canvas;
@@ -975,7 +1072,7 @@ extension _AssetCommands on _AiToolManagerBase {
     } on UnsupportedError {
       throw const ToolOperationException(
         'unsupported',
-        'Media inspection requires Windows or macOS.',
+        'Media inspection is unavailable on this device.',
       );
     } on FileSystemException catch (error, stack) {
       _log.error('Asset view failed', error: error, stackTrace: stack);

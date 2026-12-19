@@ -13,10 +13,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:reveric/shared/database/app_database.dart';
 import 'package:reveric/shared/database/novel_content_database.dart';
 import 'package:reveric/shared/models/novel_type.dart';
-import 'package:reveric/shared/services/novel_actions.dart';
 import 'package:reveric/shared/services/novel_content.dart';
 import 'package:reveric/shared/services/novel_import.dart';
 import 'package:reveric/shared/utils/storage_paths.dart';
+import '../../helpers/novel_write_fixture.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -27,7 +27,9 @@ void main() {
 
     setUp(() {
       appDb = AppDatabase.forTest(NativeDatabase.memory());
-      service = NovelImportService(actions: NovelActionsService(appDb));
+      service = NovelImportService(
+        novelWriteService: buildNovelWriteService(appDb),
+      );
     });
 
     tearDown(() async {
@@ -175,6 +177,10 @@ void main() {
         addTearDown(db.close);
 
         await db.seedDefaultWorkspace(includeInitialChapter: true);
+        final originalIds = (await contentService.getChapters())
+            .map((chapter) => chapter.id)
+            .toSet();
+        expect(originalIds, isNotEmpty);
         await contentService.replaceChaptersForImport(const [
           ImportedChapterNode(
             volumeTitle: '第一卷 风起',
@@ -201,6 +207,10 @@ void main() {
         expect(nodes[2].parentId, nodes[0].id);
         expect(nodes[3].parentId, isNull);
         expect(nodes[1].content, '少年走入山门。');
+        final replaced = (await db.select(db.chapters).get()).where(
+          (chapter) => chapter.deletedAt != notDeletedSentinel,
+        );
+        expect(replaced.map((chapter) => chapter.id).toSet(), originalIds);
       },
     );
 
@@ -263,7 +273,9 @@ void main() {
 　　“好，那大家就这么说定了！”
 ''');
 
-      final service = NovelImportService(actions: NovelActionsService(appDb));
+      final service = NovelImportService(
+        novelWriteService: buildNovelWriteService(appDb),
+      );
       final result = await service.importTxt(
         filePath: txtFile.path,
         title: 'novel',
@@ -356,7 +368,7 @@ void main() {
       await txtFile.writeAsString('第一章 初见\n少年走入山门。');
 
       final service = NovelImportService(
-        actions: NovelActionsService(appDb),
+        novelWriteService: buildNovelWriteService(appDb),
         chapterImporter: (_, _) async {
           throw StateError('simulated import failure');
         },

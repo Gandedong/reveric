@@ -21,13 +21,13 @@ import 'package:reveric/shared/services/ai/codemode/scheduler.dart';
 import 'package:reveric/shared/services/ai/media/production.dart';
 import 'package:reveric/shared/services/ai/tool_operations.dart';
 import 'package:reveric/shared/services/ai/tools.dart';
-import 'package:reveric/shared/services/novel_actions.dart';
 import 'package:reveric/shared/services/novel_content.dart';
 import 'package:reveric/shared/services/tool_permission_gate.dart';
 import 'package:reveric/shared/services/themes_orchestrator.dart';
 import 'package:reveric/shared/services/tool_permissions.dart';
 import 'package:reveric/shared/services/working_overlay.dart';
 import 'package:reveric/shared/utils/storage_paths.dart';
+import '../../../../helpers/novel_write_fixture.dart';
 
 typedef _Run =
     Future<Map<String, dynamic>> Function(Map<String, dynamic> input);
@@ -98,7 +98,8 @@ void main() {
       workingOverlayService: WorkingOverlayService(
         db,
         content,
-        novelActionsService: NovelActionsService(app),
+        novelWriteService: buildNovelWriteService(app),
+        readNovel: app.novelDao.get,
       ),
       workId: 'work',
       sessionId: 'owner',
@@ -178,10 +179,10 @@ void main() {
     () async {
       const blocked = {
         'files': ['view-image'],
-        'assets': ['view-image'],
-        'ffmpeg': ['frames'],
+        'assets': ['view-image', 'visualize_audio', 'listen_audio'],
+        'ffmpeg': ['frames', 'visualize_audio', 'listen_audio'],
         'stagings': ['frames'],
-        'editing': ['frames'],
+        'editing': ['frames', 'visualize_audio', 'listen_audio'],
         'map': ['draft'],
         'notify': ['progress', 'question', 'complete', 'error'],
       };
@@ -268,6 +269,8 @@ void main() {
             (await run({'command': alias, 'subcommand': group}))['output']
                 as String;
         expect(text, isNot(contains('view-image')));
+        expect(text, isNot(contains('visualize_audio')));
+        expect(text, isNot(contains('listen_audio')));
         expect(text, isNot(contains('frames')));
         expect(text, isNot(contains('subcommand=login')));
       }
@@ -742,6 +745,7 @@ void main() {
     () async {
       for (final action in [
         'read-text',
+        'grep',
         'view-image',
         'read-video-metadata',
         'read-audio-metadata',
@@ -749,7 +753,11 @@ void main() {
         final result = await run({
           'command': 'files',
           'subcommand': action,
-          'options': {'path': 'anything.txt', 'unexpected': true},
+          'options': {
+            'path': 'anything.txt',
+            if (action == 'grep') 'pattern': 'x',
+            'unexpected': true,
+          },
         }, direct: true);
         expect(result['error_code'], 'invalid_argument');
         expect(result['error'], 'Unsupported files option.');
@@ -766,6 +774,7 @@ void main() {
     );
     for (final sample in [
       ('read-text', 'png'),
+      ('grep', 'png'),
       ('view-image', 'txt'),
       ('read-video-metadata', 'txt'),
       ('read-audio-metadata', 'mp4'),
@@ -775,7 +784,10 @@ void main() {
       final result = await run({
         'command': 'files',
         'subcommand': sample.$1,
-        'options': {'path': file.path},
+        'options': {
+          'path': file.path,
+          if (sample.$1 == 'grep') 'pattern': 'not',
+        },
       }, direct: true);
       expect(result['ok'], false, reason: '$sample: $result');
       expect(result['error_code'], 'invalid_argument');

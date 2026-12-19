@@ -13,6 +13,7 @@
 //   .agents/rules/service-naming.md
 //   .agents/rules/error-handling.md
 import '../../models/provider_model.dart';
+import '../../models/comfy_workflow.dart';
 import '../../agent/agent_tool_dispatcher.dart';
 import '../plugins/host.dart';
 import 'dart:io';
@@ -160,7 +161,7 @@ class ImageTaskService {
       if (row.status == GenerationTaskStatus.running &&
           (row.providerTaskId != null || row.imageOutputs != null)) {
         // 上游已受理：保留任务 ID，由作者重新获取结果，不阻塞恢复。
-        await database.generationTaskDao.transition(
+        final changed = await database.generationTaskDao.transition(
           row.id,
           {row.status},
           const GenerationTasksCompanion(
@@ -168,11 +169,17 @@ class ImageTaskService {
             errorCode: Value('result_fetch_failed'),
           ),
         );
+        if (changed && row.imageOutputs == null) {
+          await onGenerationEvent?.call(
+            row,
+            MediaGenerationEvent.query_interrupted,
+          );
+        }
       } else if ({
         GenerationTaskStatus.prepared,
         GenerationTaskStatus.running,
       }.contains(row.status)) {
-        await database.generationTaskDao.transition(
+        final changed = await database.generationTaskDao.transition(
           row.id,
           {row.status},
           GenerationTasksCompanion(
@@ -180,6 +187,14 @@ class ImageTaskService {
             errorCode: const Value('interrupted'),
           ),
         );
+        if (changed) {
+          await onGenerationEvent?.call(
+            row,
+            row.status == GenerationTaskStatus.prepared
+                ? MediaGenerationEvent.prepare_failed
+                : MediaGenerationEvent.submit_unknown,
+          );
+        }
       } else if ({
             GenerationTaskStatus.saving,
             GenerationTaskStatus.action_required,
@@ -219,6 +234,17 @@ class ImageTaskService {
     return _track(future);
   }
 
+  ProductionImageRequest _freeze(ProductionImageRequest request, String id) {
+    final defaults = request.requestDefaults;
+    if (defaults?['comfyui'] == null) {
+      return request;
+    }
+    return request.withModelSnapshot(
+      request.capabilities,
+      freezeComfyDefaults(defaults, id),
+    );
+  }
+
   Future<String> _submit(
     String novelId,
     String sourceType,
@@ -247,7 +273,7 @@ class ImageTaskService {
             existing.sourceId != sourceId ||
             !const DeepCollectionEquality().equals(
               existing.requestJson.toJson(),
-              ImageGenerationRequest(request).toJson(),
+              ImageGenerationRequest(_freeze(request, taskId)).toJson(),
             )) {
           throw const StoryboardException('request_conflict');
         }
@@ -287,7 +313,7 @@ class ImageTaskService {
       providerId: provider.id,
       providerType: provider.type,
       modelId: request.modelId,
-      requestJson: ImageGenerationRequest(request),
+      requestJson: ImageGenerationRequest(_freeze(request, id)),
       status: GenerationTaskStatus.prepared,
     );
     final id =
@@ -322,13 +348,19 @@ class ImageTaskService {
       await onGenerationEvent?.call(prepared, MediaGenerationEvent.attempted);
       if (prepared.cancelRequestedAt != null ||
           prepared.status == GenerationTaskStatus.cancelled) {
-        await database.generationTaskDao.transition(
+        final changed = await database.generationTaskDao.transition(
           id,
           {GenerationTaskStatus.prepared},
           const GenerationTasksCompanion(
             status: Value(GenerationTaskStatus.cancelled),
           ),
         );
+        if (changed) {
+          await onGenerationEvent?.call(
+            prepared,
+            MediaGenerationEvent.cancelled_before_submit,
+          );
+        }
         return id;
       }
       await beforeSubmit(prepared);
@@ -345,7 +377,7 @@ class ImageTaskService {
         await operation.run(
           this,
           id,
-          request,
+          _freeze(request, id),
           provider,
           onFailure: reportFailure,
         );
@@ -373,14 +405,14 @@ class ImageTaskService {
   }
 
   Future<void> _cancel(String id) async {
-    await database.transaction(() async {
+    final change = await database.transaction(() async {
       final task = await requireRun(id);
       final retrievable =
           task.providerTaskId != null ||
           task.imageOutputs != null ||
           task.outputUrl != null ||
           task.path != null;
-      await database.generationTaskDao.transition(
+      final changed = await database.generationTaskDao.transition(
         id,
         {
           GenerationTaskStatus.prepared,
@@ -399,9 +431,26 @@ class ImageTaskService {
           errorMessage: Value(tr(LocaleKeys.productionImageWaitCancelled)),
         ),
       );
+      final issue = switch (task) {
+        _ when !changed => null,
+        GenerationTask(status: GenerationTaskStatus.prepared) =>
+          MediaGenerationEvent.cancelled_before_submit,
+        _ when !retrievable => MediaGenerationEvent.submit_unknown,
+        GenerationTask(providerTaskId: final String _)
+            when task.imageOutputs == null &&
+                task.outputUrl == null &&
+                task.path == null =>
+          MediaGenerationEvent.query_interrupted,
+        _ => null,
+      };
+      return (task, issue);
     });
     _active[id]?.cancel();
     _recovering[id]?.cancel();
+    final (task, issue) = change;
+    if (issue != null) {
+      await onGenerationEvent?.call(task, issue);
+    }
   }
 
   /// Received identity/state and local cancellation have one observable database order.
@@ -428,6 +477,12 @@ class ImageTaskService {
       );
       if (recorded && task.providerTaskId == null) {
         await onGenerationEvent?.call(task, MediaGenerationEvent.accepted);
+        if (task.cancelRequestedAt != null) {
+          await onGenerationEvent?.call(
+            task,
+            MediaGenerationEvent.query_interrupted,
+          );
+        }
       }
     });
   }
@@ -1065,7 +1120,7 @@ class ImageTaskService {
           existing.sourceId != preview.sourceId ||
           !const DeepCollectionEquality().equals(
             existing.requestJson.toJson(),
-            ImageGenerationRequest(preview.request).toJson(),
+            ImageGenerationRequest(_freeze(preview.request, taskId)).toJson(),
           )) {
         throw const StoryboardException('request_conflict');
       }
@@ -1140,10 +1195,37 @@ class ImageTaskService {
     } else if (fetch?.providerTaskId != null && task.providerTaskId == null) {
       await onGenerationEvent?.call(task, MediaGenerationEvent.accepted);
     }
+    final issue = switch (submission?.failureCode) {
+      _
+          when receivedOutputs ||
+              task.imageOutputs != null ||
+              task.path != null =>
+        null,
+      _ when error is AiImagePendingException => null,
+      _ when fetch?.providerTaskId != null || task.providerTaskId != null =>
+        MediaGenerationEvent.query_interrupted,
+      _ when task.status == GenerationTaskStatus.prepared =>
+        MediaGenerationEvent.prepare_failed,
+      'configuration_required' => MediaGenerationEvent.prepare_failed,
+      'rate_limited' => MediaGenerationEvent.submit_rate_limited,
+      'rejected' when submission?.code == AiImageErrorCode.rate_limit =>
+        MediaGenerationEvent.submit_rate_limited,
+      'rejected' ||
+      'authentication' ||
+      'invalid_request' => MediaGenerationEvent.submit_rejected,
+      _ => MediaGenerationEvent.submit_unknown,
+    };
     if (receivedOutputs || task.imageOutputs != null || task.path != null) {
       await onGenerationEvent?.call(task, MediaGenerationEvent.save_failed);
     }
-    await database.generationTaskDao.transition(
+    final submissionErrorCode = switch (submission?.failureCode) {
+      'configuration_required' ||
+      'invalid_request' ||
+      'authentication' ||
+      'rate_limited' => null,
+      final code => code,
+    };
+    final changed = await database.generationTaskDao.transition(
       id,
       {task.status},
       GenerationTasksCompanion(
@@ -1157,7 +1239,7 @@ class ImageTaskService {
               : GenerationTaskStatus.action_required,
         ),
         errorCode: Value(
-          submission?.failureCode ??
+          submissionErrorCode ??
               (fetch?.debugMessage == 'output_reference_unrefreshable'
                   ? 'output_reference_unrefreshable'
                   : task.path != null
@@ -1194,6 +1276,9 @@ class ImageTaskService {
         providerState: Value.absentIfNull(fetch?.providerState),
       ),
     );
+    if (changed && issue != null) {
+      await onGenerationEvent?.call(task, issue);
+    }
   }
 
   void _requireActive() {

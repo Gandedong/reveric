@@ -29,10 +29,13 @@ import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../../shared/database/novel_content_database.dart';
+import '../../shared/components/reveric_placeholder.dart';
 import '../../shared/localization/app_localization.dart';
 import '../../shared/localization/locale_keys.dart';
 import '../../shared/logger/app_logger.dart';
 import '../../shared/utils/text_input_composing.dart';
+import '../../shared/models/optional.dart';
+import '../../shared/models/work_ref.dart';
 import '../../shared/providers/novel_providers.dart';
 import '../../shared/theme/theme.dart';
 import '../../shared/widgets/md/reveric_markdown_editor.dart';
@@ -126,40 +129,48 @@ extension MobileEditorSectionMeta on MobileEditorSection {
 class MobileEntryEditorPage extends ConsumerWidget {
   const MobileEntryEditorPage({
     super.key,
-    required this.databasePath,
     required this.novelId,
     required this.section,
     required this.entryId,
   });
 
-  final String databasePath;
   final String novelId;
   final MobileEditorSection section;
   final String entryId;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final service = ref.watch(novelContentServiceProvider(databasePath));
+    final work = localWorkRef(novelId);
+    final container = ProviderScope.containerOf(context, listen: false);
 
     String? title;
     String? content;
     Item? selectedItem;
     String category = '';
     if (section.isDocument) {
-      final docs = ref
-          .watch(documentsProvider(path: databasePath, type: section.typeValue))
-          .asData
-          ?.value;
+      final result = ref.watch(
+        documentsProvider((work: work, type: section.typeValue)),
+      );
+      final docs = result.value;
       final doc = docs?.cast<Document?>().firstWhere(
         (d) => d?.id == entryId,
         orElse: () => null,
       );
+      if (doc == null && !result.isLoading) {
+        return Scaffold(
+          body: Center(
+            child: RevericPlaceholder.error(
+              title: context.t(LocaleKeys.commonLoadFailed),
+            ),
+          ),
+        );
+      }
       title = doc?.title;
       content = doc?.content;
       category = doc?.category ?? '';
     } else {
       final items = ref
-          .watch(itemsProvider(path: databasePath, type: section.typeValue))
+          .watch(itemsProvider((work: work, type: section.typeValue)))
           .asData
           ?.value;
       final item = items?.cast<Item?>().firstWhere(
@@ -177,7 +188,7 @@ class MobileEntryEditorPage extends ConsumerWidget {
     }
 
     return MobileEntryEditorView(
-      key: ValueKey(entryId),
+      key: ValueKey((work, entryId)),
       sectionLabel: context.t(section.labelKey),
       initialTitle: title,
       initialContent: content ?? '',
@@ -187,26 +198,30 @@ class MobileEntryEditorPage extends ConsumerWidget {
       categoryHint: context.t(section.categoryHintKey),
       photos: selectedItem == null
           ? null
-          : MobileCompendiumPhotos(
-              novelId: novelId,
-              databasePath: databasePath,
-              item: selectedItem,
-            ),
-      onSave: (t, c, cat) async {
+          : MobileCompendiumPhotos(novelId: novelId, item: selectedItem),
+      onSave: (previous, draft) async {
         try {
+          Optional<String> changed(String old, String next) =>
+              old == next ? const Optional.absent() : Optional.present(next);
           if (section.isDocument) {
-            await service.documentsService.updateDocument(
-              id: entryId,
-              title: t,
-              content: c,
-              category: cat,
+            final commands = await container.read(
+              documentCommandsProvider(work).future,
+            );
+            await commands.updateDocument(
+              (work: work, documentId: entryId),
+              title: changed(previous.title, draft.title),
+              content: changed(previous.content, draft.content),
+              category: changed(previous.category, draft.category),
             );
           } else {
-            await service.updateItem(
-              entryId: entryId,
-              title: t,
-              content: c,
-              category: cat,
+            final commands = await container.read(
+              itemCommandsProvider(work).future,
+            );
+            await commands.updateItem(
+              (work: work, itemId: entryId),
+              title: changed(previous.title, draft.title),
+              content: changed(previous.content, draft.content),
+              category: changed(previous.category, draft.category),
             );
           }
         } catch (error, stackTrace) {
@@ -246,7 +261,10 @@ class MobileEntryEditorView extends HookWidget {
   final String contentHint;
   final String categoryHint;
   final Widget? photos;
-  final Future<void> Function(String title, String content, String category)
+  final Future<void> Function(
+    EntryEditorValues previous,
+    EntryEditorValues draft,
+  )
   onSave;
 
   @override
@@ -280,8 +298,56 @@ class MobileEntryEditorView extends HookWidget {
         isTextInputComposing(contentController) ||
         isTextInputComposing(categoryController);
 
+    final syncing = useRef(false);
+    useEffect(() {
+      var active = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!active) {
+          return;
+        }
+        // 每个字段独立同步。组词结束后再合并该字段，让本地上屏的草稿优先。
+        void syncField(
+          TextEditingController controller,
+          String Function() merge,
+        ) {
+          runAfterComposing(controller, () {
+            if (!active) {
+              return;
+            }
+            final next = merge();
+            final current = controller == titleController
+                ? controller.text.trim()
+                : controller.text;
+            if (current == next) {
+              return;
+            }
+            syncing.value = true;
+            try {
+              controller.text = next;
+            } finally {
+              syncing.value = false;
+            }
+          });
+        }
+
+        syncField(
+          titleController,
+          () => saver.acceptExternal(title: initialTitle.trim()).title,
+        );
+        syncField(
+          contentController,
+          () => saver.acceptExternal(content: initialContent).content,
+        );
+        syncField(
+          categoryController,
+          () => saver.acceptExternal(category: initialCategory).category,
+        );
+      });
+      return () => active = false;
+    }, [saver, initialTitle, initialContent, initialCategory]);
+
     void scheduleSave() {
-      if (hasComposingText()) {
+      if (syncing.value || hasComposingText()) {
         return;
       }
       saver.update((

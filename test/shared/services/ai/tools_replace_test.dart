@@ -14,10 +14,11 @@ import 'package:reveric/shared/models/ai_session_mode.dart';
 import 'package:reveric/shared/models/content_kind.dart';
 import 'package:reveric/shared/models/screenplay_element.dart';
 import 'package:reveric/shared/services/ai/tools.dart';
-import 'package:reveric/shared/services/novel_actions.dart';
 import 'package:reveric/shared/services/novel_content.dart';
+import 'package:reveric/shared/models/optional.dart';
 import 'package:reveric/shared/services/screenplay_service.dart';
 import 'package:reveric/shared/services/working_overlay.dart';
+import '../../../helpers/novel_write_fixture.dart';
 
 void main() {
   group('Replace tool', () {
@@ -30,11 +31,12 @@ void main() {
     setUp(() {
       db = NovelContentDatabase.forTest(NativeDatabase.memory());
       appDb = AppDatabase.forTest(NativeDatabase.memory());
-      contentService = NovelContentService(db);
+      contentService = NovelContentService(db, novelId: 'current');
       overlay = WorkingOverlayService(
         db,
         contentService,
-        novelActionsService: NovelActionsService(appDb),
+        novelWriteService: buildNovelWriteService(appDb),
+        readNovel: appDb.novelDao.get,
       );
       toolManager = AiToolManager(
         contentService,
@@ -76,8 +78,14 @@ void main() {
       final service = ScreenplayService(db);
       final initial = await service.createInitialStructure();
       final root = (await db.screenplayDao.getRoot())!;
-      await service.updateSeason(seasonId: initial.seasonId, title: '线索季');
-      await service.updateEpisode(episodeId: initial.episodeId, title: '线索集');
+      await service.updateSeason(
+        seasonId: initial.seasonId,
+        title: const Optional.present('线索季'),
+      );
+      await service.updateEpisode(
+        episodeId: initial.episodeId,
+        title: const Optional.present('线索集'),
+      );
       await service.updateEpisodeOutline(
         episodeId: initial.episodeId,
         outline: '线索大纲',
@@ -167,7 +175,7 @@ void main() {
         );
         expect(preview['matched_fields'], 9, reason: '$preview');
         expect(preview['total_matches'], 9);
-        expect(preview['skipped_fields'], {'not_editable': 5});
+        expect(preview['skipped_fields'], {'not_editable': 4});
         expect((await db.screenplayDao.getEpisode(episodeId))!.outline, '线索大纲');
         expect((await db.screenplayDao.getBeat(beatId))!.description, '线索说明');
         expect(await overlay.getWorkingChanges(), isEmpty);
@@ -180,7 +188,13 @@ void main() {
         );
         expect(result['applied_fields'], 9, reason: '$result');
         expect(result['total_replacements'], 9);
-        expect((await db.screenplayDao.getEpisode(episodeId))!.outline, '新词大纲');
+        final episode = (await db.screenplayDao.getEpisode(episodeId))!;
+        expect(episode.outline, '新词大纲');
+        expect(episode.title, '线索集');
+        expect(
+          (await db.screenplayDao.getSeason(episode.seasonId))!.title,
+          '线索季',
+        );
         expect((await db.screenplayDao.getBeat(beatId))!.description, '线索说明');
         expect(result['failed'], isNull);
         expect(result['skipped_fields'], preview['skipped_fields']);

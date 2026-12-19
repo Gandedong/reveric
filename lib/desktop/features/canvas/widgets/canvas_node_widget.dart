@@ -1,6 +1,6 @@
 // 职责: 展示画布引用与便签卡片，并实时投影场次标题、季集场号及失效状态。
 // 关联文件:
-//   lib/desktop/features/canvas/canvas_palette.dart
+//   lib/shared/widgets/canvas/canvas_palette.dart
 //   lib/desktop/features/canvas/widgets/canvas_flow_adapter.dart
 //   lib/desktop/features/canvas/scene_reference.dart
 //   lib/shared/database/novel_content_database.dart
@@ -22,6 +22,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../shared/models/work_ref.dart';
 import '../../../../shared/database/novel_content_database.dart';
 import '../../../../shared/localization/app_localization.dart';
 import '../../../../shared/localization/locale_keys.dart';
@@ -29,7 +30,7 @@ import '../../../../shared/models/canvas_scene_reference.dart';
 import '../../../../shared/providers/canvas_providers.dart';
 import '../../../../shared/theme/canvas_card_metrics.dart';
 import '../../../../shared/theme/theme.dart';
-import '../canvas_palette.dart';
+import '../../../../shared/widgets/canvas/canvas_palette.dart';
 import '../scene_reference.dart';
 import 'canvas_flow_adapter.dart';
 
@@ -43,11 +44,11 @@ class CanvasNodeCard extends StatelessWidget {
     super.key,
     required this.node,
     this.animateEntry = false,
-    this.databasePath,
+    this.work,
   });
 
   final CanvasFlowNode node;
-  final String? databasePath;
+  final WorkRef? work;
 
   /// 首次出现时播一次入场动效。
   ///
@@ -64,11 +65,11 @@ class CanvasNodeCard extends StatelessWidget {
         if (data.node.type == canvasNodeTypeSticky) {
           card = CanvasStickyNodeCard(node: data.node, isSelected: isSelected);
         } else if (data.node.refType == canvasNodeRefTypeScreenplayScene &&
-            databasePath != null) {
+            work != null) {
           card = Consumer(
             builder: (context, ref, _) {
               final reference = ref
-                  .watch(canvasSceneReferencesProvider(databasePath!))
+                  .watch(canvasSceneReferencesProvider(work!))
                   .value?[data.node.refId];
               return CanvasReferenceNodeCard(
                 node: data.node,

@@ -1,13 +1,14 @@
 // 职责: 实体关系图的 Provider 管理，提供图数据、节点详情等状态。
 // 关联文件:
-//   lib/shared/services/entity_relations_service.dart
-//   lib/shared/services/novel_content.dart
+//   lib/shared/providers/relation_providers.dart
+//   lib/shared/providers/novel_providers.dart
 //   lib/shared/entity_graph/graph_widget.dart
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../database/novel_content_database.dart';
-import '../services/entity_relations_service.dart';
+import '../models/work_ref.dart';
 import '../providers/novel_providers.dart';
+import '../providers/relation_providers.dart';
 
 part 'providers.g.dart';
 
@@ -28,39 +29,32 @@ class EntityGraphNodeDetail {
 }
 
 @riverpod
-EntityRelationsService entityRelationsService(Ref ref, String databasePath) {
-  final database = ref.watch(novelContentDatabaseProvider(databasePath));
-  return EntityRelationsService(database);
-}
-
-@riverpod
-Stream<List<RelationSummary>> allRelations(Ref ref, String databasePath) {
-  final service = ref.watch(entityRelationsServiceProvider(databasePath));
-  return service.watchAllRelations();
+Stream<List<RelationSummary>> allRelations(Ref ref, WorkRef work) async* {
+  final queries = await ref.watch(relationQueriesProvider(work).future);
+  yield* queries.watchAllRelations(work);
 }
 
 @riverpod
 Future<Map<String, List<RelationSummary>>> characterNetwork(
-  Ref ref, {
-  required String databasePath,
-  required String characterId,
-}) async {
-  final service = ref.watch(entityRelationsServiceProvider(databasePath));
-  return service.getCharacterNetwork(characterId);
+  Ref ref,
+  CharacterRef target,
+) async {
+  final queries = await ref.watch(relationQueriesProvider(target.work).future);
+  return queries.getCharacterNetwork(target.work, target.characterId);
 }
 
 @riverpod
 Future<EntityGraphNodeDetail?> entityGraphNodeDetail(
   Ref ref, {
-  required String databasePath,
+  required WorkRef work,
   required String entityType,
   required String entityId,
 }) async {
-  final service = ref.watch(novelContentServiceProvider(databasePath));
-
   switch (entityType) {
     case entityTypeCharacter:
-      final character = await service.getCharacterProfileById(entityId);
+      final character = await ref.watch(
+        characterProfileProvider((work: work, characterId: entityId)).future,
+      );
       if (character == null) {
         return null;
       }
@@ -78,8 +72,12 @@ Future<EntityGraphNodeDetail?> entityGraphNodeDetail(
     case entityTypeSkill:
     case entityTypeItem:
     case entityTypeCreature:
-      final item = await service.getItemById(entityId);
-      if (item == null) {
+      final item = await ref.watch(
+        itemsProvider((work: work, type: entityType)).selectAsync(
+          (items) => items.where((item) => item.id == entityId).firstOrNull,
+        ),
+      );
+      if (item == null || item.type != entityType) {
         return null;
       }
       return EntityGraphNodeDetail(
@@ -90,7 +88,9 @@ Future<EntityGraphNodeDetail?> entityGraphNodeDetail(
         metaValue: item.status,
       );
     case entityTypeChapter:
-      final chapter = await service.getChapterById(entityId);
+      final chapter = await ref.watch(
+        chapterByIdProvider((work: work, chapterId: entityId)).future,
+      );
       if (chapter == null) {
         return null;
       }
@@ -102,7 +102,9 @@ Future<EntityGraphNodeDetail?> entityGraphNodeDetail(
         metaValue: '${chapter.wordCount}',
       );
     case entityTypeForeshadowing:
-      final foreshadowing = await service.getForeshadowingById(entityId);
+      final foreshadowing = await ref.watch(
+        foreshadowingProvider((work: work, foreshadowingId: entityId)).future,
+      );
       if (foreshadowing == null) {
         return null;
       }

@@ -22,6 +22,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
+import '../../../shared/providers/screenplay_providers.dart';
+import '../../../shared/models/work_ref.dart';
 import '../../../shared/database/novel_content_database.dart';
 import '../../../shared/localization/app_localization.dart';
 import '../../../shared/localization/locale_keys.dart';
@@ -35,7 +37,6 @@ import 'location_tree.dart';
 
 Future<void> openMobileMapPlacesSheet(
   BuildContext context, {
-  required String databasePath,
   required String novelId,
   required MapStudioNav nav,
   required List<Location> locations,
@@ -55,7 +56,6 @@ Future<void> openMobileMapPlacesSheet(
     ),
     builder: (sheetContext) => _PlacesSheet(
       novelId: novelId,
-      databasePath: databasePath,
       nav: nav,
       onSelect: (id) {
         Navigator.of(sheetContext).pop();
@@ -71,14 +71,12 @@ Future<void> openMobileMapPlacesSheet(
 
 class _PlacesSheet extends HookConsumerWidget {
   const _PlacesSheet({
-    required this.databasePath,
     required this.novelId,
     required this.nav,
     required this.onSelect,
     required this.onEnterMap,
   });
 
-  final String databasePath;
   final String novelId;
   final MapStudioNav nav;
   final ValueChanged<String?> onSelect;
@@ -90,7 +88,7 @@ class _PlacesSheet extends HookConsumerWidget {
     final typo = RevericTheme.typographyOf(context);
     // 抽屉开着时增删地点要立刻反映，直接听地点流而不是用打开时的快照。
     final locations =
-        ref.watch(locationsProvider(databasePath)).asData?.value ??
+        ref.watch(locationsProvider(localWorkRef(novelId))).asData?.value ??
         nav.locationById.values.toList();
     // 默认展开到当前地图所在的那一层。
     final expandedIds = useState<Set<String>>({
@@ -102,40 +100,46 @@ class _PlacesSheet extends HookConsumerWidget {
         nav.world;
 
     Future<void> deleteLocation(Location location) async {
-      final service = ref.read(locationsServiceProvider(databasePath));
+      final work = localWorkRef(novelId);
+      final container = ProviderScope.containerOf(context, listen: false);
       final confirmed = await showMobileDeleteConfirm(
         context,
         title: location.name,
         blockedReason: screenplayInUseBlockedReason(
           context,
           introKey: LocaleKeys.screenplayLocationInUse,
-          references: service.getScreenplaySceneReferences(location.id),
+          references: ref
+              .read(screenplaySceneQueriesProvider(work).future)
+              .then(
+                (queries) =>
+                    queries.getLocationSceneReferences(work, location.id),
+              ),
         ),
       );
       if (!confirmed) {
         return;
       }
-      await service.deleteLocation(location.id);
+      final commands = await container.read(mapCommandsProvider(work).future);
+      await commands.deleteLocation((work: work, locationId: location.id));
     }
 
     Future<void> createLocation() async {
-      final id = await ref
-          .read(locationsServiceProvider(databasePath))
-          .createLocationWithDefaultName(
-            defaultName: context.t(LocaleKeys.mobileEditorNewLocation),
-            type: locationTypeRegion,
-            parentId: nav.owner.id,
-          );
+      final work = localWorkRef(novelId);
+      final defaultName = context.t(LocaleKeys.mobileEditorNewLocation);
+      final commands = await ref.read(mapCommandsProvider(work).future);
+      final id = await commands.createLocationWithDefaultName(
+        work,
+        defaultName: defaultName,
+        type: locationTypeRegion,
+        parentId: nav.owner.id,
+      );
       if (!context.mounted) {
         return;
       }
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
-          builder: (_) => MobileLocationEditorPage(
-            novelId: novelId,
-            databasePath: databasePath,
-            locationId: id,
-          ),
+          builder: (_) =>
+              MobileLocationEditorPage(novelId: novelId, locationId: id),
         ),
       );
     }

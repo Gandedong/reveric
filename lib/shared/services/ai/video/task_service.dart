@@ -34,6 +34,8 @@ import '../../../models/ai_provider.dart';
 import '../../../models/provider_asset.dart';
 import '../../../models/video/config.dart';
 import '../../../models/provider_model.dart';
+import '../../../models/comfy_workflow.dart';
+import 'comfy.dart';
 import '../../../models/video/request.dart';
 import '../../../models/video/task_result.dart';
 import '../../../utils/short_entity_id.dart';
@@ -134,6 +136,7 @@ class VideoTaskService {
   bool _online = true;
   bool _foreground = true;
   static const _consentKey = 'video.reference_upload_acknowledged';
+  static const _downloadIdleTimeout = Duration(minutes: 2);
   static const maxResultBytes = 2 * 1024 * 1024 * 1024;
 
   Stream<GenerationTask?> watchTask(String id) =>
@@ -273,7 +276,7 @@ class VideoTaskService {
       throw const VideoException(VideoErrorCode.configuration_required);
     }
     final modelSpec = resolveVideoModel(provider, request.modelId);
-    if (provider.isPluginProvider && modelSpec == null) {
+    if ((provider.isPluginProvider || provider.isComfy) && modelSpec == null) {
       throw const VideoException(
         VideoErrorCode.configuration_required,
         field: 'model',
@@ -320,7 +323,9 @@ class VideoTaskService {
           request,
           inputs: inputs,
           capabilities: modelSpec?.capabilities,
-          requestDefaults: modelSpec?.rawDefaults,
+          requestDefaults: provider.isComfy
+              ? freezeComfyDefaults(modelSpec?.rawDefaults, id)
+              : modelSpec?.rawDefaults,
         ),
       ),
     );
@@ -478,13 +483,19 @@ class VideoTaskService {
       try {
         await beforeSubmit?.call(preparedTask);
       } catch (_) {
-        await database.generationTaskDao.transition(
+        final recorded = await database.generationTaskDao.transition(
           id,
           {GenerationTaskStatus.prepared},
           const GenerationTasksCompanion(
             errorCode: Value('source_state_pending'),
           ),
         );
+        if (recorded) {
+          await onGenerationEvent?.call(
+            preparedTask,
+            MediaGenerationEvent.prepare_failed,
+          );
+        }
         rethrow;
       }
     }
@@ -582,6 +593,7 @@ class VideoTaskService {
           GenerationTaskStatus.reconciliation_required,
           error: 'invalid_response',
           detail: error.detail,
+          issue: MediaGenerationEvent.query_interrupted,
         );
       } else if (!_disposed) {
         await _failure(id, error, submitting: true);
@@ -634,6 +646,12 @@ class VideoTaskService {
       );
       if (recorded) {
         await onGenerationEvent?.call(current, MediaGenerationEvent.accepted);
+        if (current.cancelRequestedAt != null) {
+          await onGenerationEvent?.call(
+            current,
+            MediaGenerationEvent.query_interrupted,
+          );
+        }
       }
     });
   }
@@ -759,40 +777,47 @@ class VideoTaskService {
   Future<void> _start() async {
     _requireActive();
     await references.resume();
+    final skipped = <String>{};
     for (final task in await database.generationTaskDao.recoverable(
       kind: GenerationKind.video,
     )) {
-      if (await _cancelUnsubmitted(task)) {
-        continue;
-      }
-      if (task.status == GenerationTaskStatus.submitting &&
-          task.providerTaskId == null) {
-        await _status(
-          task,
-          GenerationTaskStatus.submission_unknown,
-          error: 'submission_unknown',
-        );
-      } else if ((task.status == GenerationTaskStatus.saving ||
-              task.status == GenerationTaskStatus.action_required) &&
-          await _completeExisting(task)) {
-        continue;
-      } else if (task.status == GenerationTaskStatus.prepared ||
-          task.status == GenerationTaskStatus.uploading) {
-        try {
-          await _status(
-            task,
-            GenerationTaskStatus.prepared,
-            error: task.errorCode == 'source_state_pending'
-                ? 'source_state_pending'
-                : 'awaiting_submission_confirmation',
-          );
-        } catch (error) {
-          await _failure(task.id, error, submitting: false);
-        }
+      try {
+        await _recoverTask(task);
+      } catch (error, stack) {
+        // 保留任务原状态，跳过本轮，避免一个文件或任务异常阻断其他结果恢复。
+        skipped.add(task.id);
+        _logFailure(task.id, 'startup recovery', error, stack);
       }
     }
     _started = true;
-    await refreshDue();
+    await _refreshDue(skipped);
+  }
+
+  Future<void> _recoverTask(GenerationTask task) async {
+    if (await _cancelUnsubmitted(task)) {
+      return;
+    }
+    if (task.status == GenerationTaskStatus.submitting &&
+        task.providerTaskId == null) {
+      await _status(
+        task,
+        GenerationTaskStatus.submission_unknown,
+        error: 'submission_unknown',
+        issue: MediaGenerationEvent.submit_unknown,
+      );
+    } else if (task.status == GenerationTaskStatus.saving ||
+        task.status == GenerationTaskStatus.action_required) {
+      await _recoverExisting(task);
+    } else if (task.status == GenerationTaskStatus.prepared ||
+        task.status == GenerationTaskStatus.uploading) {
+      await _status(
+        task,
+        GenerationTaskStatus.prepared,
+        error: task.errorCode == 'source_state_pending'
+            ? 'source_state_pending'
+            : 'awaiting_submission_confirmation',
+      );
+    }
   }
 
   void setOnline(bool online) {
@@ -805,7 +830,9 @@ class VideoTaskService {
     _schedule(immediate: true);
   }
 
-  Future<void> refreshDue() async {
+  Future<void> refreshDue() => _refreshDue(const {});
+
+  Future<void> _refreshDue(Set<String> skipped) async {
     if (_disposed || _draining) {
       return;
     }
@@ -830,6 +857,7 @@ class VideoTaskService {
                                 GenerationTaskStatus.reconciliation_required &&
                             t.errorCode == 'invalid_response' &&
                             t.cancelRequestedAt == null)) &&
+                    !skipped.contains(t.id) &&
                     t.providerTaskId != null &&
                     (t.nextPollAt == null || !t.nextPollAt!.isAfter(now())),
               )
@@ -838,7 +866,15 @@ class VideoTaskService {
         if (_disposed || !_online) {
           break;
         }
-        await Future.wait(due.skip(offset).take(2).map((t) => refresh(t.id)));
+        await Future.wait(
+          due.skip(offset).take(2).map((task) async {
+            try {
+              await refresh(task.id);
+            } catch (error, stack) {
+              _logFailure(task.id, 'scheduled refresh', error, stack);
+            }
+          }),
+        );
         await recoverSources?.call();
       }
     } finally {
@@ -865,7 +901,7 @@ class VideoTaskService {
           task.providerTaskId == null) {
         return;
       }
-      if (await _completeExisting(task)) {
+      if (await _recoverExisting(task)) {
         return;
       }
       final provider = await _provider(task);
@@ -972,6 +1008,9 @@ class VideoTaskService {
                 : GenerationTaskStatus.reconciliation_required,
             error: expired ? 'result_expired' : 'upstream_unknown',
             detail: result.reason,
+            issue: expired
+                ? MediaGenerationEvent.query_expired
+                : MediaGenerationEvent.query_interrupted,
           );
       }
     } catch (error, stack) {
@@ -979,10 +1018,7 @@ class VideoTaskService {
         if (downloading) {
           final current = await _task(id);
           if (current.status == GenerationTaskStatus.saving) {
-            await onGenerationEvent?.call(
-              current,
-              MediaGenerationEvent.save_failed,
-            );
+            await onGenerationEvent?.call(current, _downloadFailure(error));
             await _status(
               current,
               GenerationTaskStatus.saving,
@@ -1005,6 +1041,21 @@ class VideoTaskService {
     }
   }
 
+  // 匿名上报只使用固定原因，不发送下载地址、文件路径或异常原文。
+  static MediaGenerationEvent _downloadFailure(Object error) => switch (error) {
+    TimeoutException(duration: _downloadIdleTimeout) =>
+      MediaGenerationEvent.download_idle,
+    TimeoutException() => MediaGenerationEvent.save_timeout,
+    VideoException(statusCode: final int _) =>
+      MediaGenerationEvent.download_http,
+    VideoException(code: VideoErrorCode.invalid_response) =>
+      MediaGenerationEvent.download_invalid,
+    FileSystemException() => MediaGenerationEvent.file_write_failed,
+    IOException() ||
+    http.ClientException() => MediaGenerationEvent.download_network,
+    _ => MediaGenerationEvent.save_failed,
+  };
+
   Future<http.StreamedResponse> _download(
     http.Client client,
     Uri url,
@@ -1017,16 +1068,18 @@ class VideoTaskService {
           target.userInfo.isNotEmpty) {
         throw const VideoException(VideoErrorCode.invalid_response);
       }
-      final response = await client.send(
-        http.Request('GET', target)
-          ..followRedirects = false
-          ..headers.addAll(redirect == 0 ? headers : const {}),
-      );
+      final response = await client
+          .send(
+            http.Request('GET', target)
+              ..followRedirects = false
+              ..headers.addAll(redirect == 0 ? headers : const {}),
+          )
+          .timeout(_downloadIdleTimeout);
       if (!{301, 302, 303, 307, 308}.contains(response.statusCode)) {
         return response;
       }
       final location = response.headers['location'];
-      await response.stream.drain<void>();
+      await response.stream.timeout(_downloadIdleTimeout).drain<void>();
       if (location == null) {
         break;
       }
@@ -1067,7 +1120,9 @@ class VideoTaskService {
           throw const VideoException(VideoErrorCode.invalid_response);
         }
         var bytes = 0;
-        await for (final chunk in response.stream) {
+        await for (final chunk in response.stream.timeout(
+          _downloadIdleTimeout,
+        )) {
           _requireActive();
           bytes += chunk.length;
           if (bytes > maxResultBytes) {
@@ -1094,6 +1149,20 @@ class VideoTaskService {
       if (await partial.exists()) {
         await partial.delete();
       }
+    }
+  }
+
+  Future<bool> _recoverExisting(GenerationTask task) async {
+    try {
+      return await _completeExisting(task);
+    } catch (error) {
+      await onGenerationEvent?.call(
+        task,
+        error is FileSystemException
+            ? MediaGenerationEvent.file_read_failed
+            : MediaGenerationEvent.result_state_failed,
+      );
+      rethrow;
     }
   }
 
@@ -1132,14 +1201,17 @@ class VideoTaskService {
     }
     final current = await _task(task.id);
     if (current.resultAssetId == null) {
+      var failure = MediaGenerationEvent.probe_failed;
       try {
         final media = await probeResult(file.path);
         if (!media.hasVideo ||
             media.duration <= Duration.zero ||
             media.width == null ||
             media.height == null) {
+          failure = MediaGenerationEvent.invalid_video;
           throw const MediaException(MediaFailure.invalid_media);
         }
+        failure = MediaGenerationEvent.asset_registration_failed;
         final title = await sourceName?.call(task);
         final asset = AssetsCompanion.insert(
           id: buildRandomId('ast', length: 12),
@@ -1175,12 +1247,15 @@ class VideoTaskService {
           }
         });
       } catch (error, stack) {
+        if (error is FileSystemException) {
+          failure = MediaGenerationEvent.file_read_failed;
+        }
         _log.error(
-          'result asset registration failed id=${task.id}',
+          'result asset registration failed id=${task.id} reason=${failure.outcome}',
           error: error,
           stackTrace: stack,
         );
-        await onGenerationEvent?.call(task, MediaGenerationEvent.save_failed);
+        await onGenerationEvent?.call(task, failure);
         await database.generationTaskDao.transition(
           task.id,
           {GenerationTaskStatus.saving},
@@ -1202,7 +1277,7 @@ class VideoTaskService {
     }
     try {
       final task = await _task(id);
-      if (!await _completeExisting(task)) {
+      if (!await _recoverExisting(task)) {
         throw const VideoException(
           VideoErrorCode.invalid_request,
           field: 'local_result_missing',
@@ -1220,7 +1295,7 @@ class VideoTaskService {
     var refreshAfter = false;
     try {
       final task = await _task(id);
-      if (await _completeExisting(task)) {
+      if (await _recoverExisting(task)) {
         return;
       }
       if (!_online) {
@@ -1276,6 +1351,7 @@ class VideoTaskService {
             task,
             GenerationTaskStatus.submission_unknown,
             error: 'confirm_original_submission',
+            issue: MediaGenerationEvent.submit_unknown,
           );
         } else {
           submitAfter = await _status(task, GenerationTaskStatus.prepared);
@@ -1364,7 +1440,7 @@ class VideoTaskService {
           GenerationTaskStatus.prepared,
           GenerationTaskStatus.uploading,
         }.contains(task.status)) {
-      await _status(task, GenerationTaskStatus.cancelled);
+      await _cancelUnsubmitted(task);
       return;
     }
     if (task.cancelRequestedAt != null &&
@@ -1374,6 +1450,7 @@ class VideoTaskService {
         task,
         GenerationTaskStatus.action_required,
         error: 'local_wait_cancelled',
+        issue: MediaGenerationEvent.query_interrupted,
       );
       return;
     }
@@ -1399,33 +1476,52 @@ class VideoTaskService {
         error: 'draft_expired',
         message: message,
         detail: detail,
+        issue: MediaGenerationEvent.prepare_failed,
       );
       return;
     }
     if (task.status == GenerationTaskStatus.submitting) {
+      final statusCode = error is VideoException ? error.statusCode : null;
       await _status(
         task,
-        error is VideoException &&
-                error.statusCode != null &&
-                error.statusCode! >= 500 &&
-                error.statusCode! < 600
+        (statusCode != null && statusCode >= 500 && statusCode < 600) ||
+                {
+                  VideoErrorCode.authentication,
+                  VideoErrorCode.rejected,
+                  VideoErrorCode.rate_limited,
+                  VideoErrorCode.invalid_request,
+                }.contains(code)
             ? GenerationTaskStatus.failed
-            : {
-                VideoErrorCode.authentication,
-                VideoErrorCode.rejected,
-                VideoErrorCode.rate_limited,
-                VideoErrorCode.invalid_request,
-              }.contains(code)
-            ? GenerationTaskStatus.action_required
             : GenerationTaskStatus.submission_unknown,
         error: code.name,
         message: message,
         detail: detail,
+        issue: switch (code) {
+          _ when statusCode == 408 || (statusCode ?? 0) >= 500 =>
+            MediaGenerationEvent.submit_unknown,
+          VideoErrorCode.rate_limited =>
+            MediaGenerationEvent.submit_rate_limited,
+          VideoErrorCode.authentication ||
+          VideoErrorCode.rejected ||
+          VideoErrorCode.invalid_request =>
+            MediaGenerationEvent.submit_rejected,
+          _ => MediaGenerationEvent.submit_unknown,
+        },
       );
     } else if (submitting ||
         task.status == GenerationTaskStatus.prepared ||
-        task.status == GenerationTaskStatus.uploading ||
-        error is FileSystemException ||
+        task.status == GenerationTaskStatus.uploading) {
+      await _status(
+        task,
+        GenerationTaskStatus.failed,
+        error: code.name,
+        message: message,
+        detail: detail,
+        issue: task.providerTaskId == null
+            ? MediaGenerationEvent.prepare_failed
+            : MediaGenerationEvent.query_interrupted,
+      );
+    } else if (error is FileSystemException ||
         code == VideoErrorCode.authentication ||
         code == VideoErrorCode.configuration_required) {
       await _status(
@@ -1434,18 +1530,25 @@ class VideoTaskService {
         error: code.name,
         message: message,
         detail: detail,
+        issue:
+            task.providerTaskId != null &&
+                task.status != GenerationTaskStatus.saving
+            ? MediaGenerationEvent.query_interrupted
+            : null,
       );
     } else if (code == VideoErrorCode.not_found) {
+      final expired = _outsideQueryWindow(task);
       await _status(
         task,
-        _outsideQueryWindow(task)
+        expired
             ? GenerationTaskStatus.expired
             : GenerationTaskStatus.reconciliation_required,
-        error: _outsideQueryWindow(task)
-            ? 'result_expired'
-            : 'upstream_not_found',
+        error: expired ? 'result_expired' : 'upstream_not_found',
         message: message,
         detail: detail,
+        issue: expired
+            ? MediaGenerationEvent.query_expired
+            : MediaGenerationEvent.query_interrupted,
       );
     } else if (code == VideoErrorCode.invalid_response &&
         task.status == GenerationTaskStatus.saving) {
@@ -1476,6 +1579,11 @@ class VideoTaskService {
         error: code.name,
         message: message,
         detail: detail,
+        issue:
+            task.providerTaskId != null &&
+                task.status != GenerationTaskStatus.saving
+            ? MediaGenerationEvent.query_interrupted
+            : null,
       );
     }
   }
@@ -1531,6 +1639,11 @@ class VideoTaskService {
     final endpoint = Uri.parse(provider.effectiveBaseUrl);
     final apiKey = provider.effectiveApiKey;
     return switch (aiProviderTypeConfigFor(type)?.videoProtocol) {
+      VideoProtocol.comfyui => ComfyVideoClient(
+        provider,
+        taskId,
+        httpClient: transport,
+      ),
       VideoProtocol.bach_video => BachVideoClient(
         httpClient: transport,
         providerType: type,
@@ -1599,7 +1712,11 @@ class VideoTaskService {
         }.contains(task.status)) {
       return false;
     }
-    await _status(task, GenerationTaskStatus.cancelled);
+    await _status(
+      task,
+      GenerationTaskStatus.cancelled,
+      issue: MediaGenerationEvent.cancelled_before_submit,
+    );
     return true;
   }
 
@@ -1611,20 +1728,27 @@ class VideoTaskService {
     String? message,
     String? detail,
     bool clearCancellation = false,
-  }) => database.generationTaskDao.transition(
-    task.id,
-    {task.status},
-    GenerationTasksCompanion(
-      status: Value(status),
-      nextPollAt: Value(next),
-      cancelRequestedAt: clearCancellation
-          ? const Value(null)
-          : const Value.absent(),
-      errorCode: Value(error),
-      errorMessage: Value(message),
-      errorDetail: Value(detail),
-    ),
-  );
+    MediaGenerationEvent? issue,
+  }) async {
+    final changed = await database.generationTaskDao.transition(
+      task.id,
+      {task.status},
+      GenerationTasksCompanion(
+        status: Value(status),
+        nextPollAt: Value(next),
+        cancelRequestedAt: clearCancellation
+            ? const Value(null)
+            : const Value.absent(),
+        errorCode: Value(error),
+        errorMessage: Value(message),
+        errorDetail: Value(detail),
+      ),
+    );
+    if (changed && issue != null) {
+      await onGenerationEvent?.call(task, issue);
+    }
+    return changed;
+  }
 
   File _file(String relative) {
     final normalized = p.normalize(relative);

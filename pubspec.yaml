@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 0.11.2
+version: 0.13.0
 
 environment:
   sdk: ^3.12.0
@@ -65,7 +65,7 @@ dependencies:
   collection: ^1.19.0
   easy_localization: ^3.0.8
   window_manager: ^0.5.1
-  tray_manager: ^0.8.3
+  tray_manager: ^0.9.2
   flutter_local_notifications: ^22.3.0
   shared_preferences: ^2.5.3
   sqlite3: ^3.7.0
@@ -74,7 +74,7 @@ dependencies:
   crypto: ^3.0.6
   html: ^0.15.6
   uuid: ^4.0.0
-  json_annotation: ^4.11.0
+  json_annotation: ^4.12.0
   cross_cache: ^1.1.0
   blurhash_dart: ^1.2.1
   image: ^4.10.1
@@ -132,7 +132,7 @@ dev_dependencies:
   flutter_lints: ^6.0.0
   fake_async: ^1.3.3
   test: ^1.31.1
-  build_runner: ^2.16.1
+  build_runner: ^2.16.2+1
   # 与 Flutter SDK 的 test 工具链共用 analyzer 13–14。
   drift_dev: 2.35.1
   riverpod_generator: ^4.0.10
@@ -144,18 +144,6 @@ dev_dependencies:
   native_toolchain_rust: ^1.0.7
 
 dependency_overrides:
-  # Separate the standalone runner's experimental isolate API from Flutter imports.
-  # https://github.com/libnativeapi/nativeapi/issues/22
-  nativeapi:
-    git:
-      url: https://github.com/libnativeapi/nativeapi.git
-      ref: 1c56c2b691e7535ccc959230a81cf4026b59a0c7
-      path: bindings/dart/nativeapi
-  nativeapi_flutter:
-    git:
-      url: https://github.com/libnativeapi/nativeapi.git
-      ref: 1c56c2b691e7535ccc959230a81cf4026b59a0c7
-      path: bindings/dart/nativeapi_flutter
   mcp_dart:
     path: third/mcp_dart
   irondash_engine_context:
@@ -201,6 +189,7 @@ flutter:
     - assets/director/models/quaternius-standard-male.glb
     - assets/director/models/quaternius-standard-female.glb
     - assets/director/models/props/
+    - assets/director/locations/
     - assets/translations/en/
     - assets/translations/zh-CN/
     - assets/prompts/system/
@@ -252,6 +241,12 @@ flutter:
     - assets/bundled_skills/story-continuity/references/relations.md
     - assets/bundled_skills/story-continuity/references/screenplay.md
     - assets/official_skills/
+    - assets/official_skills/novel-writing/SKILL.md
+    - assets/official_skills/novel-writing/references/
+    - assets/official_skills/novel-design/SKILL.md
+    - assets/official_skills/novel-design/references/
+    - assets/official_skills/story-review/SKILL.md
+    - assets/official_skills/story-review/references/
     - assets/official_skills/map-design/SKILL.md
     - assets/official_skills/map-design/references/
     - assets/official_skills/screenplay-writing/SKILL.md

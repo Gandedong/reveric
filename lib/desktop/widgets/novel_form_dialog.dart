@@ -40,12 +40,12 @@ import '../../shared/models/content_kind.dart';
 import '../../shared/models/novel_form_fields.dart';
 import '../../shared/models/novel_form_prefill.dart';
 import '../../shared/models/novel_type.dart';
+import '../../shared/models/work_ref.dart';
 import '../../shared/providers/dictionary_providers.dart';
 import '../../shared/providers/novel_providers.dart';
 import '../../shared/theme/theme.dart';
 import '../../shared/widgets/novel/adapt_banner.dart';
 import '../../shared/widgets/novel/category_field.dart';
-import '../../shared/widgets/novel/start_banner.dart';
 import '../../shared/logger/app_logger.dart';
 import '../../shared/utils/storage_paths.dart';
 import '../../shared/utils/text_input_composing.dart';
@@ -81,7 +81,6 @@ class NovelFormDialog extends HookConsumerWidget {
     required this.onSubmit,
     this.initialContentKind = contentKindNovel,
     this.prefill,
-    this.onQuickStart,
     this.onCreateDemoNovel,
   }) : novel = null;
 
@@ -91,7 +90,6 @@ class NovelFormDialog extends HookConsumerWidget {
     required this.onSubmit,
   }) : initialContentKind = contentKindNovel,
        prefill = null,
-       onQuickStart = null,
        onCreateDemoNovel = null;
 
   final Novel? novel;
@@ -105,9 +103,6 @@ class NovelFormDialog extends HookConsumerWidget {
   /// 表单提交回调。返回 `true` 表示成功，对话框会自动关闭；返回 `false` 表示保留对话框，
   /// 由调用方负责展示错误提示。
   final NovelFormSubmitter onSubmit;
-
-  /// 快速开书回调。仅创建模式提供，在对话框顶部显示引导横幅：占位建书后进编辑器。
-  final VoidCallback? onQuickStart;
 
   /// 创建演示小说回调。仅创建模式无 demo 时提供，在对话框底部显示快捷按钮。
   final VoidCallback? onCreateDemoNovel;
@@ -164,7 +159,8 @@ class NovelFormDialog extends HookConsumerWidget {
     // 标签建议：loading 中传 null（纯自由文本），加载完成后自动补全。
     final tagSuggestions = ref.watch(novelTagsProvider).value;
     // 草稿可重名；仅书架作品用于标题重名的实时校验。
-    final existingNovels = ref.watch(novelsProvider).value ?? const <Novel>[];
+    final existingNovels =
+        ref.watch(novelsProvider(localSource)).value ?? const <Novel>[];
     final sourceNovels = existingNovels
         .where(
           (item) =>
@@ -173,7 +169,7 @@ class NovelFormDialog extends HookConsumerWidget {
               item.id != novel?.id,
         )
         .toList();
-    final novelActions = ref.read(novelActionsProvider);
+    final novelQueries = ref.read(novelQueriesProvider(localSource));
 
     bool isTitleTaken(String title) {
       final trimmed = title.trim();
@@ -274,8 +270,8 @@ class NovelFormDialog extends HookConsumerWidget {
       // 提前提交中标记：创建成功后 novelsProvider 会先推送新作品，对话框
       // 关闭动画期间若清掉 isBusy，实时重名校验会把刚创建的作品误判为同名。
       isBusy.value = true;
-      // 与 TXT 导入一致：写入前用 findNovelByTitle 提前拦截重名。
-      final existing = await novelActions.findNovelByTitle(title);
+      // 与 TXT 导入一致：写入前用 findWorkByTitle 提前拦截重名。
+      final existing = await novelQueries.findWorkByTitle(localSource, title);
       if (existing != null && existing.id != novel?.id) {
         if (context.mounted) {
           form.setError(
@@ -373,30 +369,15 @@ class NovelFormDialog extends HookConsumerWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // 同一个横幅槽位：小说是快速开书（占位建书只走小说内容库），
-                        // 剧本是从小说改编。切换类型只换内容，高度不变。
-                        // 改编横幅不依赖快速开书，从小说概览发起的改编也要显示已选原著。
-                        if (!_isEditMode &&
-                            (isScreenplay || onQuickStart != null)) ...[
-                          isScreenplay
-                              ? NovelAdaptBanner(
-                                  picker: _AdaptSourcePicker(
-                                    form: form,
-                                    sourceNovels: sourceNovels,
-                                    enabled: !isBusy.value,
-                                    onChanged: pickAdaptationSource,
-                                  ),
-                                )
-                              : NovelStartBanner(
-                                  icon: RevericIcons.auto_awesome,
-                                  title: context.t(
-                                    LocaleKeys.libraryQuickStart,
-                                  ),
-                                  hint: context.t(
-                                    LocaleKeys.libraryQuickStartHint,
-                                  ),
-                                  onTap: isBusy.value ? null : onQuickStart,
-                                ),
+                        if (!_isEditMode && isScreenplay) ...[
+                          NovelAdaptBanner(
+                            picker: _AdaptSourcePicker(
+                              form: form,
+                              sourceNovels: sourceNovels,
+                              enabled: !isBusy.value,
+                              onChanged: pickAdaptationSource,
+                            ),
+                          ),
                           const SizedBox(height: RevericSpacing.x3l),
                         ],
                         LayoutBuilder(

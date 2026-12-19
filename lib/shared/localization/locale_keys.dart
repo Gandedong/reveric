@@ -574,6 +574,7 @@ abstract final class LocaleKeys {
   static const productionUnlink = 'screenplay.production.unlink';
   static const productionUnlinkHint = 'screenplay.production.unlinkHint';
   static const productionReference = 'screenplay.production.reference';
+  static const productionViewPrompt = 'screenplay.production.viewPrompt';
   static const productionMention = 'screenplay.production.mention';
 
   static const productionExportIncomplete =
@@ -581,6 +582,7 @@ abstract final class LocaleKeys {
   static const productionExportMissing = 'screenplay.production.exportMissing';
 
   static const productionTitle = 'screenplay.production.title';
+  static const productionOpenWorkspace = 'screenplay.production.openWorkspace';
   static const productionCanvas = 'screenplay.production.canvas';
   static const productionClips = 'screenplay.production.clips';
   static const productionDeleteNodeConfirm =
@@ -590,6 +592,13 @@ abstract final class LocaleKeys {
   static const productionFreeVideo = 'screenplay.production.freeVideo';
   static const productionAddInput = 'screenplay.production.addInput';
   static const productionGenerateBusy = 'screenplay.production.generateBusy';
+  static const productionStopWaiting = 'screenplay.production.stopWaiting';
+  static const productionStopWaitingTitle =
+      'screenplay.production.stopWaitingTitle';
+  static const productionStopWaitingMessage =
+      'screenplay.production.stopWaitingMessage';
+  static const productionKeepWaiting = 'screenplay.production.keepWaiting';
+  static const productionWaitEnded = 'screenplay.production.waitEnded';
   static const productionGenerateChecking =
       'screenplay.production.generateChecking';
   static const productionGenerateModelRequired =
@@ -763,6 +772,26 @@ abstract final class LocaleKeys {
   static const productionRetryDownload = 'screenplay.production.retryDownload';
   static const productionRetryFetch = 'screenplay.production.retryFetch';
   static const productionRetrySaveHint = 'screenplay.production.retrySaveHint';
+  static const productionRetryFetchHint =
+      'screenplay.production.retryFetchHint';
+  static const productionTaskConfigChanged =
+      'screenplay.production.task.provider_configuration_changed';
+  static const productionTaskProviderUnavailable =
+      'screenplay.production.task.provider_unavailable';
+  static const productionVideoDownloadFailed =
+      'screenplay.production.videoDownloadFailed';
+  static const productionVideoSaveFailed =
+      'screenplay.production.videoSaveFailed';
+  static const productionVideoFetchPaused =
+      'screenplay.production.videoFetchPaused';
+  static const productionVideoConfigChanged =
+      'screenplay.production.videoConfigChanged';
+  static const productionVideoConfigChangedBeforeSubmit =
+      'screenplay.production.videoConfigChangedBeforeSubmit';
+  static const productionVideoProviderPaused =
+      'screenplay.production.videoProviderPaused';
+  static const productionVideoReconciliation =
+      'screenplay.production.videoReconciliation';
   static const productionViewReason = 'screenplay.production.viewReason';
   static const productionDismissFailure =
       'screenplay.production.dismissFailure';
@@ -1233,6 +1262,9 @@ abstract final class LocaleKeys {
       'agent_studio.expert_team_description';
   static const agentStudioExpertTeamEmpty = 'agent_studio.expert_team_empty';
   static const agentStudioEditPrompt = 'agent_studio.edit_prompt';
+  static const agentStudioGeneral = 'agent_studio.general';
+  static const agentStudioGeneralDescription =
+      'agent_studio.general_description';
   static const agentStudioImage = 'agent_studio.image';
   static const agentStudioImageDescription = 'agent_studio.image_description';
   static const agentStudioProductionReview = 'agent_studio.production_review';
@@ -1346,11 +1378,16 @@ abstract final class LocaleKeys {
   static const aiAssistantWelcomeTitle = 'ai.assistant_welcome_title';
   static const aiAddSelectionToChat = 'ai.add_selection_to_chat';
   static const aiImageAttachmentLabel = 'ai.image_attachment_label';
+  static const aiAttachmentInvalidAudio = 'ai.attachment_invalid_audio';
+  static const aiAttachmentAudioTooLong = 'ai.attachment_audio_too_long';
+  static const aiAttachmentTooManyAudio = 'ai.attachment_too_many_audio';
+  static const aiAudioInputUnsupported = 'ai.audio_input_unsupported';
+  static const aiAudioInputTooLarge = 'ai.audio_input_too_large';
   static const aiAttachmentUnsupported = 'ai.attachment_unsupported';
   static const aiAttachmentTooLarge = 'ai.attachment_too_large';
   static const aiAttachmentTooMany = 'ai.attachment_too_many';
   static const aiAttachmentTooManyImages = 'ai.attachment_too_many_images';
-  static const aiAttachmentTextLimit = 'ai.attachment_text_limit';
+  static const aiAttachmentPreviewTruncated = 'ai.attachment_preview_truncated';
   static const aiAttachmentEmpty = 'ai.attachment_empty';
   static const aiAttachmentInvalidImage = 'ai.attachment_invalid_image';
   static const aiAttachmentReadFailed = 'ai.attachment_read_failed';
@@ -1879,6 +1916,9 @@ abstract final class LocaleKeys {
   static const commentStatusLabel = 'comment.status_label';
   static const commentTitle = 'comment.title';
   static const editingTitle = 'screenplay.editing.title';
+  static const editingMobileTrim = 'screenplay.editing.mobileTrim';
+  static const editingMobileEarlier = 'screenplay.editing.mobileEarlier';
+  static const editingMobileLater = 'screenplay.editing.mobileLater';
   static const editingUndo = 'screenplay.editing.undo';
   static const editingRedo = 'screenplay.editing.redo';
   static const editingSplit = 'screenplay.editing.split';
@@ -2295,6 +2335,7 @@ abstract final class LocaleKeys {
   static const commonRole = 'common.role';
   static const commonRootDirectory = 'common.root_directory';
   static const commonSave = 'common.save';
+  static const commonShare = 'common.share';
   static const commonSaveFailed = 'common.save_failed';
   static const commonDone = 'common.done';
   static const commonSaved = 'common.saved';
@@ -2489,6 +2530,12 @@ abstract final class LocaleKeys {
   static const mediaImportFailed = 'assets.media_import_failed';
   static const mediaLoadFailed = 'assets.media_load_failed';
   static const mediaPreviewFailed = 'assets.media_preview_failed';
+  static const mediaCopyCurrentFrame = 'assets.media_copy_current_frame';
+  static const mediaAddFrameToChatFailed =
+      'assets.media_add_frame_to_chat_failed';
+  static const mediaFrameCaption = 'assets.media_frame_caption';
+  static const mediaFrameCaptionWithoutNumber =
+      'assets.media_frame_caption_without_number';
   static const mediaVideoShortcuts = 'assets.media_video_shortcuts';
   static const mediaExportFailed = 'assets.media_export_failed';
   static const mediaDeleteConfirm = 'assets.media_delete_confirm';
@@ -3133,6 +3180,64 @@ abstract final class LocaleKeys {
   static const homeUpdateTimeSuffix = 'home.update_time_suffix';
   static const homeWritingAssistant = 'home.writing_assistant';
   static const homeYesterday = 'home.yesterday';
+  static const homeNavHome = 'home.nav_home';
+  static const homeStartHeadlinePrefix = 'home.start_headline_prefix';
+  static const homeStartHeadlineSuffix = 'home.start_headline_suffix';
+  static const homeModeNovel = 'home.mode_novel';
+  static const homeModeShortDrama = 'home.mode_short_drama';
+  static const homeModeImage = 'home.mode_image';
+  static const homeModeVideo = 'home.mode_video';
+  static const homeStartPlaceholderNovel = 'home.start_placeholder_novel';
+  static const homeStartPlaceholderShortDrama =
+      'home.start_placeholder_short_drama';
+  static const homeStartPlaceholderImage = 'home.start_placeholder_image';
+  static const homeStartPlaceholderVideo = 'home.start_placeholder_video';
+  static const homeUploadText = 'home.upload_text';
+  static const homeUploadImage = 'home.upload_image';
+  static const homeUploadMedia = 'home.upload_media';
+  static const homeUploadTooltipText = 'home.upload_tooltip_text';
+  static const homeUploadTooltipImage = 'home.upload_tooltip_image';
+  static const homeUploadTooltipVideo = 'home.upload_tooltip_video';
+  static const homeStartSendTooltip = 'home.start_send_tooltip';
+  static const homeNoModelConfigured = 'home.no_model_configured';
+  static const homeModelKindChat = 'home.model_kind_chat';
+  static const homeModelKindImage = 'home.model_kind_image';
+  static const homeModelKindVideo = 'home.model_kind_video';
+  static const homeModelKindSeparator = 'home.model_kind_separator';
+  static const homeGoModelConfig = 'home.go_model_config';
+  static const homeRecentWorks = 'home.recent_works';
+  static const homeViewAll = 'home.view_all';
+  static const homeDefaultScreenplayTitle = 'home.default_screenplay_title';
+  static const homeStarterNovel1Label = 'home.starter_novel_1_label';
+  static const homeStarterNovel1Idea = 'home.starter_novel_1_idea';
+  static const homeStarterNovel2Label = 'home.starter_novel_2_label';
+  static const homeStarterNovel2Idea = 'home.starter_novel_2_idea';
+  static const homeStarterNovel3Label = 'home.starter_novel_3_label';
+  static const homeStarterNovel3Idea = 'home.starter_novel_3_idea';
+  static const homeStarterShortDrama1Label = 'home.starter_short_drama_1_label';
+  static const homeStarterShortDrama1Idea = 'home.starter_short_drama_1_idea';
+  static const homeStarterShortDrama2Label = 'home.starter_short_drama_2_label';
+  static const homeStarterShortDrama2Idea = 'home.starter_short_drama_2_idea';
+  static const homeStarterShortDrama3Label = 'home.starter_short_drama_3_label';
+  static const homeStarterShortDrama3Idea = 'home.starter_short_drama_3_idea';
+  static const homeStarterShortDrama4Label = 'home.starter_short_drama_4_label';
+  static const homeStarterShortDrama4Idea = 'home.starter_short_drama_4_idea';
+  static const homeStarterImage1Label = 'home.starter_image_1_label';
+  static const homeStarterImage1Idea = 'home.starter_image_1_idea';
+  static const homeStarterImage2Label = 'home.starter_image_2_label';
+  static const homeStarterImage2Idea = 'home.starter_image_2_idea';
+  static const homeStarterImage3Label = 'home.starter_image_3_label';
+  static const homeStarterImage3Idea = 'home.starter_image_3_idea';
+  static const homeStarterImage4Label = 'home.starter_image_4_label';
+  static const homeStarterImage4Idea = 'home.starter_image_4_idea';
+  static const homeStarterVideo1Label = 'home.starter_video_1_label';
+  static const homeStarterVideo1Idea = 'home.starter_video_1_idea';
+  static const homeStarterVideo2Label = 'home.starter_video_2_label';
+  static const homeStarterVideo2Idea = 'home.starter_video_2_idea';
+  static const homeStarterVideo3Label = 'home.starter_video_3_label';
+  static const homeStarterVideo3Idea = 'home.starter_video_3_idea';
+  static const homeStarterVideo4Label = 'home.starter_video_4_label';
+  static const homeStarterVideo4Idea = 'home.starter_video_4_idea';
   // ── library ────────────────────────────────────────
   static const libraryActionAbandon = 'library.action_abandon';
   static const libraryActionAdapt = 'library.action_adapt';
@@ -3591,6 +3696,7 @@ abstract final class LocaleKeys {
   static const mapEditorZoomIn = 'map_editor.zoom_in';
   static const mapEditorZoomOut = 'map_editor.zoom_out';
   // ── mobile ────────────────────────────────────────
+  static const mobileTabHome = 'mobile.tab_home';
   static const mobileAssistantDesc = 'mobile.assistant_desc';
   static const mobileAssistantTitle = 'mobile.assistant_title';
   static const mobileChatHistorySubtitle = 'mobile.chat_history_subtitle';
@@ -4083,6 +4189,13 @@ abstract final class LocaleKeys {
       'provider.metaso_openai_compatible';
   static const providerMetasoCanvas = 'provider.metaso_canvas';
   static const providerMetasoNoGpu = 'provider.metaso_no_gpu';
+  static const providerMetasoHappywanBadge = 'provider.metaso_happywan_badge';
+  static const providerMetasoHappywanDescription =
+      'provider.metaso_happywan_description';
+  static const providerMetasoHappywanDiscountValue =
+      'provider.metaso_happywan_discount_value';
+  static const providerMetasoHappywanDiscountUnit =
+      'provider.metaso_happywan_discount_unit';
   static const providerMetasoPricingNote = 'provider.metaso_pricing_note';
   static const providerMetasoListTagline = 'provider.metaso_list_tagline';
   static const providerCompshareCategory = 'provider.compshare_category';
@@ -4162,6 +4275,42 @@ abstract final class LocaleKeys {
       'provider.description_doubao_audio';
   static const providerDescriptionMinimax = 'provider.description_minimax';
   static const providerDescriptionMoss = 'provider.description_moss';
+  static const providerComfyGenerateAudio = 'provider.comfy_generate_audio';
+  static const providerComfyExtend = 'provider.comfy_extend';
+  static const providerComfyNoPrompt = 'provider.comfy_no_prompt';
+  static const providerComfyDescription = 'provider.comfy_description';
+  static const providerComfyKey = 'provider.comfy_key';
+  static const providerComfyFailed = 'provider.comfy_failed';
+  static const providerComfyChanged = 'provider.comfy_changed';
+  static const providerComfyInvalid = 'provider.comfy_invalid';
+  static const providerComfyExecutionFailed = 'provider.comfy_execution_failed';
+  static const providerComfyOutputFailed = 'provider.comfy_output_failed';
+  static const providerComfyRead = 'provider.comfy_read';
+  static const providerComfyEmpty = 'provider.comfy_empty';
+  static const providerComfyUnavailable = 'provider.comfy_unavailable';
+  static const providerComfyOriginal = 'provider.comfy_original';
+  static const providerComfyAuto = 'provider.comfy_auto';
+  static const providerComfyOutput = 'provider.comfy_output';
+  static const providerComfyPrompt = 'provider.comfy_prompt';
+  static const providerComfyWidth = 'provider.comfy_width';
+  static const providerComfyHeight = 'provider.comfy_height';
+  static const providerComfyRatio = 'provider.comfy_ratio';
+  static const providerComfyDuration = 'provider.comfy_duration';
+  static const providerComfyFrames = 'provider.comfy_frames';
+  static const providerComfyFps = 'provider.comfy_fps';
+  static const providerComfyFirst = 'provider.comfy_first';
+  static const providerComfyLast = 'provider.comfy_last';
+  static const providerComfyMiddle = 'provider.comfy_middle';
+  static const providerComfyImage = 'provider.comfy_image';
+  static const providerComfyVideo = 'provider.comfy_video';
+  static const providerComfyAudio = 'provider.comfy_audio';
+  static const providerComfySeed = 'provider.comfy_seed';
+  static const providerComfyFixed = 'provider.comfy_fixed';
+  static const providerComfyRandom = 'provider.comfy_random';
+  static const providerComfyHint = 'provider.comfy_hint';
+  static const providerComfyUpdated = 'provider.comfy_updated';
+  static const providerComfyWorkflows = 'provider.comfy_workflows';
+  static const providerComfyReadHint = 'provider.comfy_read_hint';
   static const providerDescriptionMimo = 'provider.description_mimo';
   static const providerDescriptionAgnes = 'provider.description_agnes';
   static const providerDescriptionAtlascloud =
@@ -4417,6 +4566,10 @@ abstract final class LocaleKeys {
   static const settingsMcpServerLan = 'settings.mcp_server_lan';
   static const settingsMcpServerLanDescription =
       'settings.mcp_server_lan_description';
+  static const settingsMcpServerAuthenticatedLanDescription =
+      'settings.mcp_server_authenticated_lan_description';
+  static const settingsMcpServerLanUnauthenticatedWarning =
+      'settings.mcp_server_lan_unauthenticated_warning';
   static const settingsMcpServerLanUnavailable =
       'settings.mcp_server_lan_unavailable';
   static const settingsMcpServerLocalTarget =
@@ -4431,6 +4584,21 @@ abstract final class LocaleKeys {
       'settings.mcp_server_start_failed';
   static const settingsMcpServerConnections = 'settings.mcp_server_connections';
   static const settingsMcpServerCopyUrl = 'settings.mcp_server_copy_url';
+  static const settingsMcpServerRequireApiKey =
+      'settings.mcp_server_require_api_key';
+  static const settingsMcpServerApiKeyDescription =
+      'settings.mcp_server_api_key_description';
+  static const settingsMcpServerCopyApiKey = 'settings.mcp_server_copy_api_key';
+  static const settingsMcpServerResetApiKey =
+      'settings.mcp_server_reset_api_key';
+  static const settingsMcpServerResetApiKeyConfirm =
+      'settings.mcp_server_reset_api_key_confirm';
+  static const settingsMcpServerApiKeyReset =
+      'settings.mcp_server_api_key_reset';
+  static const settingsMcpServerApiKeyPreviewHint =
+      'settings.mcp_server_api_key_preview_hint';
+  static const settingsMcpServerCopyAuthenticatedUrl =
+      'settings.mcp_server_copy_authenticated_url';
   static const settingsMcpServerClientConfiguration =
       'settings.mcp_server_client_configuration';
   static const settingsMcpServerCopyConfiguration =
@@ -5637,6 +5805,9 @@ abstract final class LocaleKeys {
   static const toolRunAssets = 'tool.run_assets';
   static const toolRunAssetsList = 'tool.run_assets_list';
   static const toolRunAssetsRead = 'tool.run_assets_read';
+  static const toolRunAssetsInspectAudio = 'tool.run_assets_inspect_audio';
+  static const toolRunAssetsVisualizeAudio = 'tool.run_assets_visualize_audio';
+  static const toolRunAssetsListenAudio = 'tool.run_assets_listen_audio';
   static const toolRunMcp = 'tool.run_mcp';
   static const toolRunMcpList = 'tool.run_mcp_list';
   static const toolRunMcpSearch = 'tool.run_mcp_search';
@@ -5649,6 +5820,7 @@ abstract final class LocaleKeys {
   static const toolRunDirector = 'tool.run_director';
   static const toolRunDirectorSchema = 'tool.run_director_schema';
   static const toolRunDirectorPresets = 'tool.run_director_presets';
+  static const toolRunDirectorInspect = 'tool.run_director_inspect';
   static const toolRunDirectorSample = 'tool.run_director_sample';
   static const toolRunDirectorList = 'tool.run_director_list';
   static const toolRunDirectorRead = 'tool.run_director_read';
@@ -5664,6 +5836,7 @@ abstract final class LocaleKeys {
   static const toolRunFiles = 'tool.run_files';
   static const toolRunFilesList = 'tool.run_files_list';
   static const toolRunFilesReadText = 'tool.run_files_read_text';
+  static const toolRunFilesGrep = 'tool.run_files_grep';
   static const toolRunViewImage = 'tool.run_view_image';
   static const toolRunFilesReadVideoMetadata =
       'tool.run_files_read_video_metadata';
@@ -5810,6 +5983,7 @@ abstract final class LocaleKeys {
   static const toolRunSearchFmt = 'tool.run_search_fmt';
   static const toolRunWebFmt = 'tool.run_web_fmt';
   static const toolRunAgentSkillsList = 'tool.run_agent_skills_list';
+  static const toolRunAgentSkillsRead = 'tool.run_agent_skills_read';
   static const toolRunAgentSkillsCreate = 'tool.run_agent_skills_create';
   static const toolRunAgentSkillsUpdate = 'tool.run_agent_skills_update';
   static const toolRunAgentSkillsDelete = 'tool.run_agent_skills_delete';
@@ -5841,6 +6015,7 @@ abstract final class LocaleKeys {
   static const toolRunAgentRulesUpdate = 'tool.run_agent_rules_update';
   static const toolRunAgentRulesDelete = 'tool.run_agent_rules_delete';
   static const toolRunSubagentsList = 'tool.run_subagents_list';
+  static const toolRunSubagentsRead = 'tool.run_subagents_read';
   static const toolRunSubagentsCreate = 'tool.run_subagents_create';
   static const toolRunSubagentsUpdate = 'tool.run_subagents_update';
   static const toolRunSubagentsDelete = 'tool.run_subagents_delete';
@@ -5906,6 +6081,9 @@ abstract final class LocaleKeys {
   static const toolRunEditingPreview = 'tool.run_editing_preview';
   static const toolRunEditingFrames = 'tool.run_editing_frames';
   static const toolRunEditingInspectAudio = 'tool.run_editing_inspect_audio';
+  static const toolRunEditingVisualizeAudio =
+      'tool.run_editing_visualize_audio';
+  static const toolRunEditingListenAudio = 'tool.run_editing_listen_audio';
   static const toolRunEditingExport = 'tool.run_editing_export';
   static const toolRunOperations = 'tool.run_operations';
   static const toolRunOperationsList = 'tool.run_operations_list';
@@ -5915,6 +6093,8 @@ abstract final class LocaleKeys {
   static const toolRunFfmpegCapabilities = 'tool.run_ffmpeg_capabilities';
   static const toolRunFfmpegProbe = 'tool.run_ffmpeg_probe';
   static const toolRunFfmpegInspectAudio = 'tool.run_ffmpeg_inspect_audio';
+  static const toolRunFfmpegVisualizeAudio = 'tool.run_ffmpeg_visualize_audio';
+  static const toolRunFfmpegListenAudio = 'tool.run_ffmpeg_listen_audio';
   static const toolRunFfmpegFrames = 'tool.run_ffmpeg_frames';
   static const toolRunFfmpegExecute = 'tool.run_ffmpeg_execute';
 
@@ -5936,6 +6116,8 @@ abstract final class LocaleKeys {
   static const workspaceBrowseSettings = 'workspace.browse_settings';
   static const workspaceCanvas = 'workspace.canvas';
   static const workspaceChangesSummary = 'workspace.changes_summary';
+  static const workspaceChangesSummaryCompact =
+      'workspace.changes_summary_compact';
   static const workspaceChapterAutoFormat = 'workspace.chapter_auto_format';
   static const workspaceChapterFormatAll = 'workspace.chapter_format_all';
   static const workspaceChapterFormatScopeCurrent =
@@ -6479,6 +6661,8 @@ abstract final class LocaleKeys {
   static const workspaceStoryProgressEdit = 'workspace.story_progress_edit';
   static const workspaceStoryProgressEditHint =
       'workspace.story_progress_edit_hint';
+  static const workspaceStoryProgressReviewHint =
+      'workspace.story_progress_review_hint';
   static const workspaceSidebarOutline = 'workspace.sidebar_outline';
   static const workspaceSidebarForeshadowing =
       'workspace.sidebar_foreshadowing';
@@ -6535,6 +6719,406 @@ abstract final class LocaleKeys {
   static const directorUnsavedPrompt = 'director.unsaved_prompt';
   static const directorBlank = 'director.blank';
   static const directorActor = 'director.actor';
+  // BEGIN generated director catalogue
+  static const directorStock = <String, String>{
+    'props_transit': 'director.props_transit',
+    'props_buildings': 'director.props_buildings',
+    'props_interiors': 'director.props_interiors',
+    'props_furnishings': 'director.props_furnishings',
+    'props_urban': 'director.props_urban',
+    'props_heritage': 'director.props_heritage',
+    'props_period': 'director.props_period',
+    'props_nature': 'director.props_nature',
+    'props_daily': 'director.props_daily',
+    'props_venues': 'director.props_venues',
+    'props_fantasy': 'director.props_fantasy',
+    'prop_transit_sedan': 'director.prop_transit_sedan',
+    'prop_transit_roadster': 'director.prop_transit_roadster',
+    'prop_transit_expedition': 'director.prop_transit_expedition',
+    'prop_transit_pickup': 'director.prop_transit_pickup',
+    'prop_transit_microbus': 'director.prop_transit_microbus',
+    'prop_transit_food_van': 'director.prop_transit_food_van',
+    'prop_transit_city_bus': 'director.prop_transit_city_bus',
+    'prop_transit_streetcar': 'director.prop_transit_streetcar',
+    'prop_transit_box_truck': 'director.prop_transit_box_truck',
+    'prop_transit_concrete_mixer': 'director.prop_transit_concrete_mixer',
+    'prop_transit_bicycle': 'director.prop_transit_bicycle',
+    'prop_transit_motorbike': 'director.prop_transit_motorbike',
+    'prop_transit_scooter': 'director.prop_transit_scooter',
+    'prop_transit_carriage': 'director.prop_transit_carriage',
+    'prop_transit_rickshaw': 'director.prop_transit_rickshaw',
+    'prop_transit_rowboat': 'director.prop_transit_rowboat',
+    'prop_transit_sailboat': 'director.prop_transit_sailboat',
+    'prop_transit_ferry': 'director.prop_transit_ferry',
+    'prop_transit_biplane': 'director.prop_transit_biplane',
+    'prop_transit_helicopter': 'director.prop_transit_helicopter',
+    'prop_buildings_bungalow': 'director.prop_buildings_bungalow',
+    'prop_buildings_duplex': 'director.prop_buildings_duplex',
+    'prop_buildings_terrace': 'director.prop_buildings_terrace',
+    'prop_buildings_villa': 'director.prop_buildings_villa',
+    'prop_buildings_chalet': 'director.prop_buildings_chalet',
+    'prop_buildings_walkup': 'director.prop_buildings_walkup',
+    'prop_buildings_highrise': 'director.prop_buildings_highrise',
+    'prop_buildings_hotel': 'director.prop_buildings_hotel',
+    'prop_buildings_office': 'director.prop_buildings_office',
+    'prop_buildings_spire': 'director.prop_buildings_spire',
+    'prop_buildings_skybridge': 'director.prop_buildings_skybridge',
+    'prop_buildings_town_hall': 'director.prop_buildings_town_hall',
+    'prop_buildings_school': 'director.prop_buildings_school',
+    'prop_buildings_hospital': 'director.prop_buildings_hospital',
+    'prop_buildings_museum': 'director.prop_buildings_museum',
+    'prop_buildings_library': 'director.prop_buildings_library',
+    'prop_buildings_cinema': 'director.prop_buildings_cinema',
+    'prop_buildings_market': 'director.prop_buildings_market',
+    'prop_buildings_cafe': 'director.prop_buildings_cafe',
+    'prop_buildings_fuel_stop': 'director.prop_buildings_fuel_stop',
+    'prop_buildings_station': 'director.prop_buildings_station',
+    'prop_buildings_warehouse': 'director.prop_buildings_warehouse',
+    'prop_buildings_factory': 'director.prop_buildings_factory',
+    'prop_buildings_parking_deck': 'director.prop_buildings_parking_deck',
+    'prop_buildings_lighthouse': 'director.prop_buildings_lighthouse',
+    'prop_interiors_wainscot': 'director.prop_interiors_wainscot',
+    'prop_interiors_corner': 'director.prop_interiors_corner',
+    'prop_interiors_passage': 'director.prop_interiors_passage',
+    'prop_interiors_arch': 'director.prop_interiors_arch',
+    'prop_interiors_sash': 'director.prop_interiors_sash',
+    'prop_interiors_bay': 'director.prop_interiors_bay',
+    'prop_interiors_sliding': 'director.prop_interiors_sliding',
+    'prop_interiors_slats': 'director.prop_interiors_slats',
+    'prop_interiors_parquet': 'director.prop_interiors_parquet',
+    'prop_interiors_ceiling': 'director.prop_interiors_ceiling',
+    'prop_interiors_studio': 'director.prop_interiors_studio',
+    'prop_interiors_hallway': 'director.prop_interiors_hallway',
+    'prop_interiors_loft': 'director.prop_interiors_loft',
+    'prop_interiors_balcony': 'director.prop_interiors_balcony',
+    'prop_interiors_flight': 'director.prop_interiors_flight',
+    'prop_interiors_spiral': 'director.prop_interiors_spiral',
+    'prop_interiors_elevator': 'director.prop_interiors_elevator',
+    'prop_interiors_escalator': 'director.prop_interiors_escalator',
+    'prop_interiors_galley': 'director.prop_interiors_galley',
+    'prop_interiors_island': 'director.prop_interiors_island',
+    'prop_interiors_sink': 'director.prop_interiors_sink',
+    'prop_interiors_range': 'director.prop_interiors_range',
+    'prop_interiors_vanity': 'director.prop_interiors_vanity',
+    'prop_interiors_tub': 'director.prop_interiors_tub',
+    'prop_interiors_shower': 'director.prop_interiors_shower',
+    'prop_interiors_toilet': 'director.prop_interiors_toilet',
+    'prop_interiors_laundry': 'director.prop_interiors_laundry',
+    'prop_interiors_hearth': 'director.prop_interiors_hearth',
+    'prop_interiors_radiator': 'director.prop_interiors_radiator',
+    'prop_interiors_stage': 'director.prop_interiors_stage',
+    'prop_furnishings_task_chair': 'director.prop_furnishings_task_chair',
+    'prop_furnishings_wingback': 'director.prop_furnishings_wingback',
+    'prop_furnishings_rocker': 'director.prop_furnishings_rocker',
+    'prop_furnishings_bar_stool': 'director.prop_furnishings_bar_stool',
+    'prop_furnishings_pouf': 'director.prop_furnishings_pouf',
+    'prop_furnishings_folding_chair': 'director.prop_furnishings_folding_chair',
+    'prop_furnishings_chaise': 'director.prop_furnishings_chaise',
+    'prop_furnishings_sectional': 'director.prop_furnishings_sectional',
+    'prop_furnishings_beanbag': 'director.prop_furnishings_beanbag',
+    'prop_furnishings_reading_bench': 'director.prop_furnishings_reading_bench',
+    'prop_furnishings_standing_desk': 'director.prop_furnishings_standing_desk',
+    'prop_furnishings_executive_desk':
+        'director.prop_furnishings_executive_desk',
+    'prop_furnishings_corner_desk': 'director.prop_furnishings_corner_desk',
+    'prop_furnishings_console': 'director.prop_furnishings_console',
+    'prop_furnishings_pedestal_table':
+        'director.prop_furnishings_pedestal_table',
+    'prop_furnishings_nesting_tables':
+        'director.prop_furnishings_nesting_tables',
+    'prop_furnishings_media_unit': 'director.prop_furnishings_media_unit',
+    'prop_furnishings_glass_case': 'director.prop_furnishings_glass_case',
+    'prop_furnishings_record_cabinet':
+        'director.prop_furnishings_record_cabinet',
+    'prop_furnishings_shoe_cabinet': 'director.prop_furnishings_shoe_cabinet',
+    'prop_furnishings_coat_tree': 'director.prop_furnishings_coat_tree',
+    'prop_furnishings_garment_rail': 'director.prop_furnishings_garment_rail',
+    'prop_furnishings_ladder_shelf': 'director.prop_furnishings_ladder_shelf',
+    'prop_furnishings_bookcase': 'director.prop_furnishings_bookcase',
+    'prop_furnishings_bunk_bed': 'director.prop_furnishings_bunk_bed',
+    'prop_furnishings_crib': 'director.prop_furnishings_crib',
+    'prop_furnishings_nightstand': 'director.prop_furnishings_nightstand',
+    'prop_furnishings_vanity': 'director.prop_furnishings_vanity',
+    'prop_furnishings_cheval_mirror': 'director.prop_furnishings_cheval_mirror',
+    'prop_furnishings_dresser': 'director.prop_furnishings_dresser',
+    'prop_furnishings_task_light': 'director.prop_furnishings_task_light',
+    'prop_furnishings_bedside_lamp': 'director.prop_furnishings_bedside_lamp',
+    'prop_furnishings_pendant': 'director.prop_furnishings_pendant',
+    'prop_furnishings_chandelier': 'director.prop_furnishings_chandelier',
+    'prop_furnishings_sconce': 'director.prop_furnishings_sconce',
+    'prop_furnishings_fan': 'director.prop_furnishings_fan',
+    'prop_furnishings_radiogram': 'director.prop_furnishings_radiogram',
+    'prop_furnishings_speaker': 'director.prop_furnishings_speaker',
+    'prop_furnishings_printer': 'director.prop_furnishings_printer',
+    'prop_furnishings_wall_clock': 'director.prop_furnishings_wall_clock',
+    'prop_urban_avenue_lamp': 'director.prop_urban_avenue_lamp',
+    'prop_urban_gas_lamp': 'director.prop_urban_gas_lamp',
+    'prop_urban_signal': 'director.prop_urban_signal',
+    'prop_urban_wayfinder': 'director.prop_urban_wayfinder',
+    'prop_urban_no_entry': 'director.prop_urban_no_entry',
+    'prop_urban_traffic_cone': 'director.prop_urban_traffic_cone',
+    'prop_urban_bollard': 'director.prop_urban_bollard',
+    'prop_urban_guardrail': 'director.prop_urban_guardrail',
+    'prop_urban_bike_stand': 'director.prop_urban_bike_stand',
+    'prop_urban_crossing': 'director.prop_urban_crossing',
+    'prop_urban_charger': 'director.prop_urban_charger',
+    'prop_urban_hydrant': 'director.prop_urban_hydrant',
+    'prop_urban_storm_grate': 'director.prop_urban_storm_grate',
+    'prop_urban_manhole': 'director.prop_urban_manhole',
+    'prop_urban_utility_pole': 'director.prop_urban_utility_pole',
+    'prop_urban_power_box': 'director.prop_urban_power_box',
+    'prop_urban_postbox': 'director.prop_urban_postbox',
+    'prop_urban_park_bench': 'director.prop_urban_park_bench',
+    'prop_urban_bus_stop': 'director.prop_urban_bus_stop',
+    'prop_urban_phone_kiosk': 'director.prop_urban_phone_kiosk',
+    'prop_urban_newsstand': 'director.prop_urban_newsstand',
+    'prop_urban_planter': 'director.prop_urban_planter',
+    'prop_urban_recycle': 'director.prop_urban_recycle',
+    'prop_urban_fountain': 'director.prop_urban_fountain',
+    'prop_urban_street_clock': 'director.prop_urban_street_clock',
+    'prop_heritage_square_pavilion': 'director.prop_heritage_square_pavilion',
+    'prop_heritage_hexagonal': 'director.prop_heritage_hexagonal',
+    'prop_heritage_octagonal': 'director.prop_heritage_octagonal',
+    'prop_heritage_gallery': 'director.prop_heritage_gallery',
+    'prop_heritage_stone_bridge': 'director.prop_heritage_stone_bridge',
+    'prop_heritage_covered_bridge': 'director.prop_heritage_covered_bridge',
+    'prop_heritage_moon_gate': 'director.prop_heritage_moon_gate',
+    'prop_heritage_garden_wall': 'director.prop_heritage_garden_wall',
+    'prop_heritage_spirit_screen': 'director.prop_heritage_spirit_screen',
+    'prop_heritage_paifang': 'director.prop_heritage_paifang',
+    'prop_heritage_gatehouse': 'director.prop_heritage_gatehouse',
+    'prop_heritage_courtyard': 'director.prop_heritage_courtyard',
+    'prop_heritage_residence': 'director.prop_heritage_residence',
+    'prop_heritage_teahouse': 'director.prop_heritage_teahouse',
+    'prop_heritage_inn': 'director.prop_heritage_inn',
+    'prop_heritage_shop': 'director.prop_heritage_shop',
+    'prop_heritage_stilt_house': 'director.prop_heritage_stilt_house',
+    'prop_heritage_manor': 'director.prop_heritage_manor',
+    'prop_heritage_granary': 'director.prop_heritage_granary',
+    'prop_heritage_cottage': 'director.prop_heritage_cottage',
+    'prop_heritage_magistrate': 'director.prop_heritage_magistrate',
+    'prop_heritage_palace': 'director.prop_heritage_palace',
+    'prop_heritage_temple': 'director.prop_heritage_temple',
+    'prop_heritage_pagoda': 'director.prop_heritage_pagoda',
+    'prop_heritage_belfry': 'director.prop_heritage_belfry',
+    'prop_heritage_drum_tower': 'director.prop_heritage_drum_tower',
+    'prop_heritage_city_gate': 'director.prop_heritage_city_gate',
+    'prop_heritage_city_wall': 'director.prop_heritage_city_wall',
+    'prop_heritage_watchtower': 'director.prop_heritage_watchtower',
+    'prop_heritage_well': 'director.prop_heritage_well',
+    'prop_period_official_chair': 'director.prop_period_official_chair',
+    'prop_period_horseshoe': 'director.prop_period_horseshoe',
+    'prop_period_throne': 'director.prop_period_throne',
+    'prop_period_stool': 'director.prop_period_stool',
+    'prop_period_bench': 'director.prop_period_bench',
+    'prop_period_drum_stool': 'director.prop_period_drum_stool',
+    'prop_period_folding_seat': 'director.prop_period_folding_seat',
+    'prop_period_luohan': 'director.prop_period_luohan',
+    'prop_period_canopy': 'director.prop_period_canopy',
+    'prop_period_kang_table': 'director.prop_period_kang_table',
+    'prop_period_writing_desk': 'director.prop_period_writing_desk',
+    'prop_period_qin_table': 'director.prop_period_qin_table',
+    'prop_period_square_table': 'director.prop_period_square_table',
+    'prop_period_altar': 'director.prop_period_altar',
+    'prop_period_tea_table': 'director.prop_period_tea_table',
+    'prop_period_dresser': 'director.prop_period_dresser',
+    'prop_period_bronze_mirror': 'director.prop_period_bronze_mirror',
+    'prop_period_armoire': 'director.prop_period_armoire',
+    'prop_period_apothecary': 'director.prop_period_apothecary',
+    'prop_period_display': 'director.prop_period_display',
+    'prop_period_scroll_rack': 'director.prop_period_scroll_rack',
+    'prop_period_trunk': 'director.prop_period_trunk',
+    'prop_period_basin': 'director.prop_period_basin',
+    'prop_period_robe_rack': 'director.prop_period_robe_rack',
+    'prop_period_standing_lamp': 'director.prop_period_standing_lamp',
+    'prop_period_incense': 'director.prop_period_incense',
+    'prop_period_screen': 'director.prop_period_screen',
+    'prop_period_mat': 'director.prop_period_mat',
+    'prop_period_book_case': 'director.prop_period_book_case',
+    'prop_period_chess': 'director.prop_period_chess',
+    'prop_nature_oak': 'director.prop_nature_oak',
+    'prop_nature_birch': 'director.prop_nature_birch',
+    'prop_nature_cherry': 'director.prop_nature_cherry',
+    'prop_nature_willow': 'director.prop_nature_willow',
+    'prop_nature_maple': 'director.prop_nature_maple',
+    'prop_nature_bare_tree': 'director.prop_nature_bare_tree',
+    'prop_nature_fir': 'director.prop_nature_fir',
+    'prop_nature_pine': 'director.prop_nature_pine',
+    'prop_nature_cypress': 'director.prop_nature_cypress',
+    'prop_nature_palm': 'director.prop_nature_palm',
+    'prop_nature_bamboo': 'director.prop_nature_bamboo',
+    'prop_nature_stump': 'director.prop_nature_stump',
+    'prop_nature_fallen_log': 'director.prop_nature_fallen_log',
+    'prop_nature_hedge': 'director.prop_nature_hedge',
+    'prop_nature_azalea': 'director.prop_nature_azalea',
+    'prop_nature_fern': 'director.prop_nature_fern',
+    'prop_nature_meadow': 'director.prop_nature_meadow',
+    'prop_nature_cattails': 'director.prop_nature_cattails',
+    'prop_nature_aloe': 'director.prop_nature_aloe',
+    'prop_nature_cactus': 'director.prop_nature_cactus',
+    'prop_nature_toadstools': 'director.prop_nature_toadstools',
+    'prop_nature_daisies': 'director.prop_nature_daisies',
+    'prop_nature_sunflower': 'director.prop_nature_sunflower',
+    'prop_nature_lotus': 'director.prop_nature_lotus',
+    'prop_nature_boulder': 'director.prop_nature_boulder',
+    'prop_nature_pebbles': 'director.prop_nature_pebbles',
+    'prop_nature_stepping_stones': 'director.prop_nature_stepping_stones',
+    'prop_nature_basalt': 'director.prop_nature_basalt',
+    'prop_nature_peak': 'director.prop_nature_peak',
+    'prop_nature_dune': 'director.prop_nature_dune',
+    'prop_nature_pond': 'director.prop_nature_pond',
+    'prop_nature_waterfall': 'director.prop_nature_waterfall',
+    'prop_nature_stream': 'director.prop_nature_stream',
+    'prop_nature_snowdrift': 'director.prop_nature_snowdrift',
+    'prop_nature_mangrove': 'director.prop_nature_mangrove',
+    'prop_daily_backpack': 'director.prop_daily_backpack',
+    'prop_daily_satchel': 'director.prop_daily_satchel',
+    'prop_daily_briefcase': 'director.prop_daily_briefcase',
+    'prop_daily_canvas_tote': 'director.prop_daily_canvas_tote',
+    'prop_daily_duffel': 'director.prop_daily_duffel',
+    'prop_daily_handbag': 'director.prop_daily_handbag',
+    'prop_daily_paper_bag': 'director.prop_daily_paper_bag',
+    'prop_daily_wallet': 'director.prop_daily_wallet',
+    'prop_daily_umbrella': 'director.prop_daily_umbrella',
+    'prop_daily_sunglasses': 'director.prop_daily_sunglasses',
+    'prop_daily_laptop': 'director.prop_daily_laptop',
+    'prop_daily_tablet': 'director.prop_daily_tablet',
+    'prop_daily_camera': 'director.prop_daily_camera',
+    'prop_daily_camcorder': 'director.prop_daily_camcorder',
+    'prop_daily_headphones': 'director.prop_daily_headphones',
+    'prop_daily_boombox': 'director.prop_daily_boombox',
+    'prop_daily_landline': 'director.prop_daily_landline',
+    'prop_daily_alarm': 'director.prop_daily_alarm',
+    'prop_daily_gamepad': 'director.prop_daily_gamepad',
+    'prop_daily_mouse': 'director.prop_daily_mouse',
+    'prop_daily_teapot': 'director.prop_daily_teapot',
+    'prop_daily_gaiwan': 'director.prop_daily_gaiwan',
+    'prop_daily_tea_tray': 'director.prop_daily_tea_tray',
+    'prop_daily_flask': 'director.prop_daily_flask',
+    'prop_daily_bubble_tea': 'director.prop_daily_bubble_tea',
+    'prop_daily_wine_bottle': 'director.prop_daily_wine_bottle',
+    'prop_daily_flute': 'director.prop_daily_flute',
+    'prop_daily_soda_can': 'director.prop_daily_soda_can',
+    'prop_daily_water_bottle': 'director.prop_daily_water_bottle',
+    'prop_daily_carton': 'director.prop_daily_carton',
+    'prop_daily_plate': 'director.prop_daily_plate',
+    'prop_daily_ramen': 'director.prop_daily_ramen',
+    'prop_daily_bento': 'director.prop_daily_bento',
+    'prop_daily_chopsticks': 'director.prop_daily_chopsticks',
+    'prop_daily_skillet': 'director.prop_daily_skillet',
+    'prop_daily_moka': 'director.prop_daily_moka',
+    'prop_daily_birthday_cake': 'director.prop_daily_birthday_cake',
+    'prop_daily_pizza': 'director.prop_daily_pizza',
+    'prop_daily_fruit_bowl': 'director.prop_daily_fruit_bowl',
+    'prop_daily_sandwich': 'director.prop_daily_sandwich',
+    'prop_daily_gift': 'director.prop_daily_gift',
+    'prop_daily_ring_case': 'director.prop_daily_ring_case',
+    'prop_daily_bouquet': 'director.prop_daily_bouquet',
+    'prop_daily_teddy': 'director.prop_daily_teddy',
+    'prop_daily_photo_frame': 'director.prop_daily_photo_frame',
+    'prop_daily_scented_candle': 'director.prop_daily_scented_candle',
+    'prop_daily_perfume': 'director.prop_daily_perfume',
+    'prop_daily_envelope': 'director.prop_daily_envelope',
+    'prop_daily_fedora': 'director.prop_daily_fedora',
+    'prop_daily_passport': 'director.prop_daily_passport',
+    'prop_venues_exam_couch': 'director.prop_venues_exam_couch',
+    'prop_venues_privacy_curtain': 'director.prop_venues_privacy_curtain',
+    'prop_venues_ct_scanner': 'director.prop_venues_ct_scanner',
+    'prop_venues_vital_monitor': 'director.prop_venues_vital_monitor',
+    'prop_venues_dental_chair': 'director.prop_venues_dental_chair',
+    'prop_venues_medical_cart': 'director.prop_venues_medical_cart',
+    'prop_venues_waiting_seats': 'director.prop_venues_waiting_seats',
+    'prop_venues_ultrasound': 'director.prop_venues_ultrasound',
+    'prop_venues_walker': 'director.prop_venues_walker',
+    'prop_venues_judge_bench': 'director.prop_venues_judge_bench',
+    'prop_venues_witness_stand': 'director.prop_venues_witness_stand',
+    'prop_venues_court_rail': 'director.prop_venues_court_rail',
+    'prop_venues_scales': 'director.prop_venues_scales',
+    'prop_venues_law_books': 'director.prop_venues_law_books',
+    'prop_venues_jury_box': 'director.prop_venues_jury_box',
+    'prop_venues_chalkboard': 'director.prop_venues_chalkboard',
+    'prop_venues_teachers_desk': 'director.prop_venues_teachers_desk',
+    'prop_venues_lockers': 'director.prop_venues_lockers',
+    'prop_venues_student_chair': 'director.prop_venues_student_chair',
+    'prop_venues_lectern': 'director.prop_venues_lectern',
+    'prop_venues_globe': 'director.prop_venues_globe',
+    'prop_venues_projector': 'director.prop_venues_projector',
+    'prop_venues_microscope': 'director.prop_venues_microscope',
+    'prop_venues_school_bell': 'director.prop_venues_school_bell',
+    'prop_venues_hotel_desk': 'director.prop_venues_hotel_desk',
+    'prop_venues_service_bell': 'director.prop_venues_service_bell',
+    'prop_venues_luggage_cart': 'director.prop_venues_luggage_cart',
+    'prop_venues_linen_cart': 'director.prop_venues_linen_cart',
+    'prop_venues_luggage_rack': 'director.prop_venues_luggage_rack',
+    'prop_venues_door_hanger': 'director.prop_venues_door_hanger',
+    'prop_venues_key_rack': 'director.prop_venues_key_rack',
+    'prop_venues_studio_camera': 'director.prop_venues_studio_camera',
+    'prop_venues_softbox': 'director.prop_venues_softbox',
+    'prop_venues_microphone': 'director.prop_venues_microphone',
+    'prop_venues_clapperboard': 'director.prop_venues_clapperboard',
+    'prop_venues_mixing_desk': 'director.prop_venues_mixing_desk',
+    'prop_venues_news_desk': 'director.prop_venues_news_desk',
+    'prop_venues_spotlight': 'director.prop_venues_spotlight',
+    'prop_venues_green_screen': 'director.prop_venues_green_screen',
+    'prop_venues_director_chair': 'director.prop_venues_director_chair',
+    'prop_venues_teleprompter': 'director.prop_venues_teleprompter',
+    'prop_venues_espresso_machine': 'director.prop_venues_espresso_machine',
+    'prop_venues_coffee_grinder': 'director.prop_venues_coffee_grinder',
+    'prop_venues_register': 'director.prop_venues_register',
+    'prop_venues_pastry_case': 'director.prop_venues_pastry_case',
+    'prop_venues_menu_board': 'director.prop_venues_menu_board',
+    'prop_venues_cake_stand': 'director.prop_venues_cake_stand',
+    'prop_venues_cafe_stool': 'director.prop_venues_cafe_stool',
+    'prop_venues_syrups': 'director.prop_venues_syrups',
+    'prop_venues_cloche': 'director.prop_venues_cloche',
+    'prop_venues_treadmill': 'director.prop_venues_treadmill',
+    'prop_venues_exercise_bike': 'director.prop_venues_exercise_bike',
+    'prop_venues_yoga_mat': 'director.prop_venues_yoga_mat',
+    'prop_venues_stability_ball': 'director.prop_venues_stability_ball',
+    'prop_venues_stepper': 'director.prop_venues_stepper',
+    'prop_venues_basketball_hoop': 'director.prop_venues_basketball_hoop',
+    'prop_venues_badminton_net': 'director.prop_venues_badminton_net',
+    'prop_venues_ping_pong': 'director.prop_venues_ping_pong',
+    'prop_venues_plyo_box': 'director.prop_venues_plyo_box',
+    'prop_venues_rowing_machine': 'director.prop_venues_rowing_machine',
+    'prop_fantasy_archway': 'director.prop_fantasy_archway',
+    'prop_fantasy_column': 'director.prop_fantasy_column',
+    'prop_fantasy_breach': 'director.prop_fantasy_breach',
+    'prop_fantasy_pyramid': 'director.prop_fantasy_pyramid',
+    'prop_fantasy_henge': 'director.prop_fantasy_henge',
+    'prop_fantasy_obelisk': 'director.prop_fantasy_obelisk',
+    'prop_fantasy_well': 'director.prop_fantasy_well',
+    'prop_fantasy_dolmen': 'director.prop_fantasy_dolmen',
+    'prop_fantasy_pavilion': 'director.prop_fantasy_pavilion',
+    'prop_fantasy_sundial': 'director.prop_fantasy_sundial',
+    'prop_fantasy_cavern': 'director.prop_fantasy_cavern',
+    'prop_fantasy_stalagmites': 'director.prop_fantasy_stalagmites',
+    'prop_fantasy_amethyst': 'director.prop_fantasy_amethyst',
+    'prop_fantasy_ice_bridge': 'director.prop_fantasy_ice_bridge',
+    'prop_fantasy_lava': 'director.prop_fantasy_lava',
+    'prop_fantasy_sky_island': 'director.prop_fantasy_sky_island',
+    'prop_fantasy_portal': 'director.prop_fantasy_portal',
+    'prop_fantasy_spirit_tree': 'director.prop_fantasy_spirit_tree',
+    'prop_fantasy_mooncap': 'director.prop_fantasy_mooncap',
+    'prop_fantasy_oracle_pool': 'director.prop_fantasy_oracle_pool',
+    'prop_fantasy_relay': 'director.prop_fantasy_relay',
+    'prop_fantasy_power_core': 'director.prop_fantasy_power_core',
+    'prop_fantasy_airlock': 'director.prop_fantasy_airlock',
+    'prop_fantasy_cryo_pod': 'director.prop_fantasy_cryo_pod',
+    'prop_fantasy_gantry': 'director.prop_fantasy_gantry',
+    'prop_fantasy_orrery': 'director.prop_fantasy_orrery',
+    'prop_fantasy_solar_array': 'director.prop_fantasy_solar_array',
+    'prop_fantasy_beacon': 'director.prop_fantasy_beacon',
+    'prop_fantasy_rover': 'director.prop_fantasy_rover',
+    'prop_fantasy_observatory': 'director.prop_fantasy_observatory',
+    'prop_triangular_prism': 'director.prop_triangular_prism',
+    'prop_trapezoid': 'director.prop_trapezoid',
+    'prop_wedge': 'director.prop_wedge',
+    'prop_sector': 'director.prop_sector',
+    'prop_slanted_box': 'director.prop_slanted_box',
+    'prop_wings': 'director.prop_wings',
+  };
+  // END generated director catalogue
   static const directorPropsBasic = 'director.props_basic';
   static const directorPropsWeapons = 'director.props_weapons';
   static const directorKeys = 'director.keys';
@@ -6618,6 +7202,66 @@ abstract final class LocaleKeys {
   static const directorExportProject = 'director.export_project';
   static const directorPosition = 'director.position';
   static const directorRotation = 'director.rotation';
+  static const directorAttachment = 'director.attachment';
+  static const directorAttachmentPreset = 'director.attachment_preset';
+  static const directorAttachmentPresetRightHand =
+      'director.attachment_preset_right_hand';
+  static const directorAttachmentPresetLeftHand =
+      'director.attachment_preset_left_hand';
+  static const directorAttachmentPresetBack = 'director.attachment_preset_back';
+  static const directorAttachmentPresetLeftShoulder =
+      'director.attachment_preset_left_shoulder';
+  static const directorAttachmentPresetRightShoulder =
+      'director.attachment_preset_right_shoulder';
+  static const directorAttachmentPresetLeftWaist =
+      'director.attachment_preset_left_waist';
+  static const directorAttachmentPresetRightWaist =
+      'director.attachment_preset_right_waist';
+  static const directorAttachmentPresetHeadTop =
+      'director.attachment_preset_head_top';
+  static const directorAttachmentPresetLeftWing =
+      'director.attachment_preset_left_wing';
+  static const directorAttachmentPresetRightWing =
+      'director.attachment_preset_right_wing';
+  static const directorAttachmentPick = 'director.attachment_pick';
+  static const directorAttachmentRelease = 'director.attachment_release';
+  static const directorAttachmentRemove = 'director.attachment_remove';
+  static const directorAttachmentControlled = 'director.attachment_controlled';
+  static const directorAttachmentMissingActor =
+      'director.attachment_missing_actor';
+  static const directorBackdropMissing = 'director.backdrop_missing';
+  static const directorBackdropImportFailed = 'director.backdrop_import_failed';
+  static const directorKeyColor = 'director.lighting.key_color';
+  static const directorKeyShadows = 'director.lighting.key_shadows';
+  static const directorLightPoint = 'director.light_point';
+  static const directorLightSpot = 'director.light_spot';
+  static const directorLightDirection = 'director.light_direction';
+  static const directorLightAngle = 'director.light_angle';
+  static const directorLightRange = 'director.light_range';
+  static const directorLightIntensity = 'director.light_intensity';
+  static const directorEmissiveStrength = 'director.emissive_strength';
+  static const directorWorldGround = 'director.world_ground';
+  static const directorWorldGroundNone = 'director.world_ground_none';
+  static const directorWorldGroundSolid = 'director.world_ground_solid';
+  static const directorWorldGroundTerrain = 'director.world_ground_terrain';
+  static const directorWorldGroundColor = 'director.world_ground_color';
+  static const directorWorldBackground = 'director.world_background';
+  static const directorWorldBackgroundSolid = 'director.world_background_solid';
+  static const directorWorldBackgroundColor = 'director.world_background_color';
+  static const directorWorldBackgroundGradient =
+      'director.world_background_gradient';
+  static const directorWorldBackgroundSky = 'director.world_background_sky';
+  static const directorWorldBackgroundImage = 'director.world_background_image';
+  static const directorWorldChangeImage = 'director.world_change_image';
+  static const directorWorldGradientTop = 'director.world_gradient_top';
+  static const directorWorldGradientBottom = 'director.world_gradient_bottom';
+  static const directorWorldFog = 'director.world_fog';
+  static const directorWorldFogNone = 'director.world_fog_none';
+  static const directorWorldFogAuto = 'director.world_fog_auto';
+  static const directorWorldFogCustom = 'director.world_fog_custom';
+  static const directorWorldFogColor = 'director.world_fog_color';
+  static const directorWorldFogDensity = 'director.world_fog_density';
+  static const directorWorldSunlight = 'director.world_sunlight';
   static const directorScale = 'director.scale';
   static const directorColor = 'director.color';
   static const directorPose = 'director.pose';
@@ -6665,6 +7309,322 @@ abstract final class LocaleKeys {
   static const directorZoomOut = 'director.zoom_out';
   static const directorBack = 'director.back';
   static const directorLoading = 'director.loading';
+  static const directorTabWorld = 'director.tab_world';
+  static const directorWorldTemplates = 'director.world_templates';
+  static const directorWorldAncientStreet = 'director.world_ancient_street';
+  static const directorWorldCanalTown = 'director.world_canal_town';
+  static const directorWorldTemple = 'director.world_temple';
+  static const directorWorldAncientStreetHint =
+      'director.world_ancient_street_hint';
+  static const directorWorldCanalTownHint = 'director.world_canal_town_hint';
+  static const directorWorldTempleHint = 'director.world_temple_hint';
+  static const directorWorldReplaceSceneHint =
+      'director.world_replace_scene_hint';
+  static const directorWorldSearch = 'director.world_search';
+  static const directorWorldAction = 'director.world_action';
+  static const directorWorldDialogue = 'director.world_dialogue';
+  static const directorWorldRomance = 'director.world_romance';
+  static const directorWorldSettingAll = 'director.world_setting_all';
+  static const directorWorldSettingOldTown = 'director.world_setting_old_town';
+  static const directorWorldSettingInns = 'director.world_setting_inns';
+  static const directorWorldSettingPalace = 'director.world_setting_palace';
+  static const directorWorldSettingEstate = 'director.world_setting_estate';
+  static const directorWorldSettingMartial = 'director.world_setting_martial';
+  static const directorWorldSettingFantasy = 'director.world_setting_fantasy';
+  static const directorWorldSettingRepublican =
+      'director.world_setting_republican';
+  static const directorWorldSettingRural = 'director.world_setting_rural';
+  static const directorWorldSettingHome = 'director.world_setting_home';
+  static const directorWorldSettingTransport =
+      'director.world_setting_transport';
+  static const directorWorldSettingOffices = 'director.world_setting_offices';
+  static const directorWorldSettingEducation =
+      'director.world_setting_education';
+  static const directorWorldSettingMedical = 'director.world_setting_medical';
+  static const directorWorldSettingJustice = 'director.world_setting_justice';
+  static const directorWorldSettingHospitality =
+      'director.world_setting_hospitality';
+  static const directorWorldSettingLeisure = 'director.world_setting_leisure';
+  static const directorWorldPrevious = 'director.world_previous';
+  static const directorWorldNext = 'director.world_next';
+  static const directorWorldNoMatches = 'director.world_no_matches';
+  static const directorWorldNightMarket = 'director.world_night_market';
+  static const directorWorldNightMarketHint =
+      'director.world_night_market_hint';
+  static const directorWorldInnHall = 'director.world_inn_hall';
+  static const directorWorldInnHallHint = 'director.world_inn_hall_hint';
+  static const directorWorldCourtyard = 'director.world_courtyard';
+  static const directorWorldCourtyardHint = 'director.world_courtyard_hint';
+  static const directorWorldArmyCamp = 'director.world_army_camp';
+  static const directorWorldArmyCampHint = 'director.world_army_camp_hint';
+  static const directorWorldThroneHall = 'director.world_throne_hall';
+  static const directorWorldThroneHallHint = 'director.world_throne_hall_hint';
+  static const directorWorldMagistrate = 'director.world_magistrate';
+  static const directorWorldMagistrateHint = 'director.world_magistrate_hint';
+  static const directorWorldDungeon = 'director.world_dungeon';
+  static const directorWorldDungeonHint = 'director.world_dungeon_hint';
+  static const directorWorldWeddingHall = 'director.world_wedding_hall';
+  static const directorWorldWeddingHallHint =
+      'director.world_wedding_hall_hint';
+  static const directorWorldMourningHall = 'director.world_mourning_hall';
+  static const directorWorldMourningHallHint =
+      'director.world_mourning_hall_hint';
+  static const directorWorldStudy = 'director.world_study';
+  static const directorWorldStudyHint = 'director.world_study_hint';
+  static const directorWorldBoudoir = 'director.world_boudoir';
+  static const directorWorldBoudoirHint = 'director.world_boudoir_hint';
+  static const directorWorldInnRoom = 'director.world_inn_room';
+  static const directorWorldInnRoomHint = 'director.world_inn_room_hint';
+  static const directorWorldApothecary = 'director.world_apothecary';
+  static const directorWorldApothecaryHint = 'director.world_apothecary_hint';
+  static const directorWorldOperaBackstage = 'director.world_opera_backstage';
+  static const directorWorldOperaBackstageHint =
+      'director.world_opera_backstage_hint';
+  static const directorWorldRoyalStudy = 'director.world_royal_study';
+  static const directorWorldRoyalStudyHint = 'director.world_royal_study_hint';
+  static const directorWorldTeahouse = 'director.world_teahouse';
+  static const directorWorldTeahouseHint = 'director.world_teahouse_hint';
+  static const directorWorldCommandTent = 'director.world_command_tent';
+  static const directorWorldCommandTentHint =
+      'director.world_command_tent_hint';
+  static const directorWorldPleasureHouse = 'director.world_pleasure_house';
+  static const directorWorldPleasureHouseHint =
+      'director.world_pleasure_house_hint';
+  static const directorWorldRoyalBedroom = 'director.world_royal_bedroom';
+  static const directorWorldRoyalBedroomHint =
+      'director.world_royal_bedroom_hint';
+  static const directorWorldTrainingYard = 'director.world_training_yard';
+  static const directorWorldTrainingYardHint =
+      'director.world_training_yard_hint';
+  static const directorWorldTomb = 'director.world_tomb';
+  static const directorWorldTombHint = 'director.world_tomb_hint';
+  static const directorWorldAcademy = 'director.world_academy';
+  static const directorWorldAcademyHint = 'director.world_academy_hint';
+  static const directorWorldBambooDuel = 'director.world_bamboo_duel';
+  static const directorWorldBambooDuelHint = 'director.world_bamboo_duel_hint';
+  static const directorWorldModernStreet = 'director.world_modern_street';
+  static const directorWorldModernStreetHint =
+      'director.world_modern_street_hint';
+  static const directorWorldLivingRoom = 'director.world_living_room';
+  static const directorWorldLivingRoomHint = 'director.world_living_room_hint';
+  static const directorWorldCafe = 'director.world_cafe';
+  static const directorWorldCafeHint = 'director.world_cafe_hint';
+  static const directorWorldClassroom = 'director.world_classroom';
+  static const directorWorldClassroomHint = 'director.world_classroom_hint';
+  static const directorWorldChapel = 'director.world_chapel';
+  static const directorWorldChapelHint = 'director.world_chapel_hint';
+  static const directorWorldConvenienceStore =
+      'director.world_convenience_store';
+  static const directorWorldConvenienceStoreHint =
+      'director.world_convenience_store_hint';
+  static const directorWorldBar = 'director.world_bar';
+  static const directorWorldBarHint = 'director.world_bar_hint';
+  static const directorWorldRepublicanLounge =
+      'director.world_republican_lounge';
+  static const directorWorldRepublicanLoungeHint =
+      'director.world_republican_lounge_hint';
+  static const directorWorldSalon = 'director.world_salon';
+  static const directorWorldSalonHint = 'director.world_salon_hint';
+  static const directorWorldHotelRoom = 'director.world_hotel_room';
+  static const directorWorldHotelRoomHint = 'director.world_hotel_room_hint';
+  static const directorWorldBanquet = 'director.world_banquet';
+  static const directorWorldBanquetHint = 'director.world_banquet_hint';
+  static const directorWorldBedroom = 'director.world_bedroom';
+  static const directorWorldBedroomHint = 'director.world_bedroom_hint';
+  static const directorWorldKaraoke = 'director.world_karaoke';
+  static const directorWorldKaraokeHint = 'director.world_karaoke_hint';
+  static const directorWorldEightiesHome = 'director.world_eighties_home';
+  static const directorWorldEightiesHomeHint =
+      'director.world_eighties_home_hint';
+  static const directorWorldKitchen = 'director.world_kitchen';
+  static const directorWorldKitchenHint = 'director.world_kitchen_hint';
+  static const directorWorldVintageCafe = 'director.world_vintage_cafe';
+  static const directorWorldVintageCafeHint =
+      'director.world_vintage_cafe_hint';
+  static const directorWorldHotelCorridor = 'director.world_hotel_corridor';
+  static const directorWorldHotelCorridorHint =
+      'director.world_hotel_corridor_hint';
+  static const directorWorldMansion = 'director.world_mansion';
+  static const directorWorldMansionHint = 'director.world_mansion_hint';
+  static const directorWorldBallroom = 'director.world_ballroom';
+  static const directorWorldBallroomHint = 'director.world_ballroom_hint';
+  static const directorWorldPhotoStudio = 'director.world_photo_studio';
+  static const directorWorldPhotoStudioHint =
+      'director.world_photo_studio_hint';
+  static const directorWorldTatami = 'director.world_tatami';
+  static const directorWorldTatamiHint = 'director.world_tatami_hint';
+  static const directorWorldVillageFeast = 'director.world_village_feast';
+  static const directorWorldVillageFeastHint =
+      'director.world_village_feast_hint';
+  static const directorWorldOpenOffice = 'director.world_open_office';
+  static const directorWorldOpenOfficeHint = 'director.world_open_office_hint';
+  static const directorWorldAuditorium = 'director.world_auditorium';
+  static const directorWorldAuditoriumHint = 'director.world_auditorium_hint';
+  static const directorWorldInterrogation = 'director.world_interrogation';
+  static const directorWorldInterrogationHint =
+      'director.world_interrogation_hint';
+  static const directorWorldCourtroom = 'director.world_courtroom';
+  static const directorWorldCourtroomHint = 'director.world_courtroom_hint';
+  static const directorWorldWard = 'director.world_ward';
+  static const directorWorldWardHint = 'director.world_ward_hint';
+  static const directorWorldHospitalCorridor =
+      'director.world_hospital_corridor';
+  static const directorWorldHospitalCorridorHint =
+      'director.world_hospital_corridor_hint';
+  static const directorWorldPoliceOffice = 'director.world_police_office';
+  static const directorWorldPoliceOfficeHint =
+      'director.world_police_office_hint';
+  static const directorWorldExecutiveOffice = 'director.world_executive_office';
+  static const directorWorldExecutiveOfficeHint =
+      'director.world_executive_office_hint';
+  static const directorWorldMeetingRoom = 'director.world_meeting_room';
+  static const directorWorldMeetingRoomHint =
+      'director.world_meeting_room_hint';
+  static const directorWorldOperatingRoom = 'director.world_operating_room';
+  static const directorWorldOperatingRoomHint =
+      'director.world_operating_room_hint';
+  static const directorWorldGarage = 'director.world_garage';
+  static const directorWorldGarageHint = 'director.world_garage_hint';
+  static const directorWorldRansackedFlat = 'director.world_ransacked_flat';
+  static const directorWorldRansackedFlatHint =
+      'director.world_ransacked_flat_hint';
+  static const directorWorldStairwell = 'director.world_stairwell';
+  static const directorWorldStairwellHint = 'director.world_stairwell_hint';
+  static const directorWorldNewsroom = 'director.world_newsroom';
+  static const directorWorldNewsroomHint = 'director.world_newsroom_hint';
+  static const directorWorldGym = 'director.world_gym';
+  static const directorWorldGymHint = 'director.world_gym_hint';
+  static const directorWorldControlRoom = 'director.world_control_room';
+  static const directorWorldControlRoomHint =
+      'director.world_control_room_hint';
+  static const directorWorldBank = 'director.world_bank';
+  static const directorWorldBankHint = 'director.world_bank_hint';
+  static const directorWorldPress = 'director.world_press';
+  static const directorWorldPressHint = 'director.world_press_hint';
+  static const directorWorldLift = 'director.world_lift';
+  static const directorWorldLiftHint = 'director.world_lift_hint';
+  static const directorWorldSubway = 'director.world_subway';
+  static const directorWorldSubwayHint = 'director.world_subway_hint';
+  static const directorWorldDockAmbush = 'director.world_dock_ambush';
+  static const directorWorldDockAmbushHint = 'director.world_dock_ambush_hint';
+  static const directorWorldLastBus = 'director.world_last_bus';
+  static const directorWorldLastBusHint = 'director.world_last_bus_hint';
+  static const directorWorldFactoryGate = 'director.world_factory_gate';
+  static const directorWorldFactoryGateHint =
+      'director.world_factory_gate_hint';
+  static const directorWorldSkyAltar = 'director.world_sky_altar';
+  static const directorWorldSkyAltarHint = 'director.world_sky_altar_hint';
+  static const directorWorldEmpty = 'director.world_empty';
+  static const directorWorldEnvironment = 'director.world_environment';
+  static const directorWorldSeed = 'director.world_seed';
+  static const directorWorldCrowd = 'director.world_crowd';
+  static const directorWorldHour = 'director.world_hour';
+  static const directorWorldWeather = 'director.world_weather';
+  static const directorWorldClear = 'director.world_clear';
+  static const directorWorldOvercast = 'director.world_overcast';
+  static const directorWorldRain = 'director.world_rain';
+  static const directorWorldBrush = 'director.world_brush';
+  static const directorBrushTree = 'director.brush_tree';
+  static const directorBrushCherry = 'director.brush_cherry';
+  static const directorBrushLantern = 'director.brush_lantern';
+  static const directorBrushPaving = 'director.brush_paving';
+  static const directorBrushWall = 'director.brush_wall';
+  static const directorBrushHint = 'director.brush_hint';
+  static const directorWorldRemove = 'director.world_remove';
+  static const directorWorldRemoveHint = 'director.world_remove_hint';
+  static const directorPropsBuiltin = 'director.props_builtin';
+  static const directorPropsLocal = 'director.props_local';
+  static const directorPropsAngle = 'director.props_angle';
+  static const directorPropsImport = 'director.props_import';
+  static const directorPropsImportHint = 'director.props_import_hint';
+  static const directorPropsInvalid = 'director.props_invalid';
+  static const directorPropsImportError = 'director.props_import_error';
+  static const directorPropsListError = 'director.props_list_error';
+  static const directorPropsLocalEmpty = 'director.props_local_empty';
+  static const directorLocalPropRestore = 'director.local_prop_restore';
+  static const directorLocalPropMismatch = 'director.local_prop_mismatch';
+  static const directorLocalPropSize = 'director.local_prop_size';
+  static const directorLocalPropReuseFailed =
+      'director.local_prop_reuse_failed';
+  static const directorLocalPropUnavailable = 'director.local_prop_unavailable';
+  static const directorSearchProps = 'director.search_props';
+  static const directorPerformance = 'director.performance';
+  static const directorPerformanceRange = 'director.performance_range';
+  static const directorPerformanceHint = 'director.performance_hint';
+  static const directorPerformanceApply = 'director.performance_apply';
+  static const directorDestinationX = 'director.destination_x';
+  static const directorDestinationZ = 'director.destination_z';
+  static const directorBlockedOrEmptyPath = 'director.blocked_or_empty_path';
+  static const directorGroundPathRequired = 'director.ground_path_required';
+  static const directorOccupiedInterval = 'director.occupied_interval';
+  static const directorInvalidInterval = 'director.invalid_interval';
+  static const directorWorldOverview = 'director.world_overview';
+  static const directorWorldStreetView = 'director.world_street_view';
+  static const directorWorldSetup = 'director.world_setup';
+  static const directorWorldPaint = 'director.world_paint';
+  static const directorWorldManage = 'director.world_manage';
+  static const directorWorldBlank = 'director.world_blank';
+  static const directorWorldBlankHint = 'director.world_blank_hint';
+  static const directorWorldReplace = 'director.world_replace';
+  static const directorWorldReplaceHint = 'director.world_replace_hint';
+  static const directorWorldTerrain = 'director.world_terrain';
+  static const directorWorldSize = 'director.world_size';
+  static const directorWorldRelief = 'director.world_relief';
+  static const directorWorldPoints = 'director.world_points';
+  static const directorWorldPaths = 'director.world_paths';
+  static const directorWorldRows = 'director.world_rows';
+  static const directorWorldSpacing = 'director.world_spacing';
+  static const directorWorldRowHint = 'director.world_row_hint';
+  static const directorWorldLineHint = 'director.world_line_hint';
+  static const directorWorldType = 'director.world_type';
+  static const directorWorldGroup = 'director.world_group';
+  static const directorWorldUngrouped = 'director.world_ungrouped';
+  static const directorWorldItems = 'director.world_items';
+  static const directorWorldNone = 'director.world_none';
+  static const directorWorldGroupMove = 'director.world_group_move';
+  static const directorWorldDx = 'director.world_dx';
+  static const directorWorldDz = 'director.world_dz';
+  static const directorWorldX = 'director.world_x';
+  static const directorWorldZ = 'director.world_z';
+  static const directorWorldYaw = 'director.world_yaw';
+  static const directorWorldPathAngle = 'director.world_path_angle';
+  static const directorWorldPathScale = 'director.world_path_scale';
+  static const directorWorldWidth = 'director.world_width';
+  static const directorWorldCount = 'director.world_count';
+  static const directorWorldColor = 'director.world_color';
+  static const directorWorldRedraw = 'director.world_redraw';
+  static const directorWorldRemoveItem = 'director.world_remove_item';
+  static const directorWorldId = 'director.world_id';
+  static const directorBrushActiveHint = 'director.brush_active_hint';
+  static const directorBrushActiveHintTouch =
+      'director.brush_active_hint_touch';
+  static const directorWorldFocus = 'director.world_focus';
+  static const directorWorldCopyId = 'director.world_copy_id';
+  static const directorWorldRowBadge = 'director.world_row_badge';
+  static const directorGeometryBudgetExceeded =
+      'director.geometry_budget_exceeded';
+  static const directorInvalidPointCount = 'director.invalid_point_count';
+  static const directorPathRequired = 'director.path_required';
+  static const directorZeroLengthSegment = 'director.zero_length_segment';
+  static const directorBrushHouse = 'director.brush_house';
+  static const directorBrushShop = 'director.brush_shop';
+  static const directorBrushStall = 'director.brush_stall';
+  static const directorBrushGate = 'director.brush_gate';
+  static const directorBrushHall = 'director.brush_hall';
+  static const directorBrushPagoda = 'director.brush_pagoda';
+  static const directorBrushBridge = 'director.brush_bridge';
+  static const directorBrushPerson = 'director.brush_person';
+  static const directorBrushBlock = 'director.brush_block';
+  static const directorBrushHill = 'director.brush_hill';
+  static const directorBrushRoad = 'director.brush_road';
+  static const directorBrushWater = 'director.brush_water';
+  static const directorBrushRoute = 'director.brush_route';
+  static const directorZoneWest = 'director.zone_west';
+  static const directorZoneEast = 'director.zone_east';
+  static const directorZoneCenter = 'director.zone_center';
+  static const directorZoneNorth = 'director.zone_north';
+  static const directorZoneSouth = 'director.zone_south';
+  static const directorZoneCrowd = 'director.zone_crowd';
   static const directorTabObjects = 'director.tab_objects';
   static const directorTabActors = 'director.tab_actors';
   static const directorTabProps = 'director.tab_props';
@@ -6857,7 +7817,6 @@ abstract final class LocaleKeys {
   static const productionImportCanvasStyles = 'production.import_canvas_styles';
   static const productionCanvasPackageCanvasOnly =
       'production.canvas_package_canvas_only';
-  static const productionCanvasDesktopOnly = 'production.canvas_desktop_only';
   static const libraryContentKindCanvas = 'library.content_kind_canvas';
   static const libraryCreateCanvas = 'library.create_canvas';
   static const libraryDefaultCanvasTitle = 'library.default_canvas_title';

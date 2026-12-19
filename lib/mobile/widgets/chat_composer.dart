@@ -15,6 +15,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 
+import '../../shared/components/reveric_send_button.dart';
 import '../../shared/hooks/use_chat_composer_hint.dart';
 import '../../shared/localization/app_localization.dart';
 import '../../shared/localization/locale_keys.dart';
@@ -29,6 +30,7 @@ class MobileChatComposer extends HookWidget {
     required this.controller,
     required this.focusNode,
     required this.isBusy,
+    this.compact = false,
     this.sendBlocked = false,
     this.queueOccupied = false,
     this.hasPendingHandoff = false,
@@ -42,6 +44,7 @@ class MobileChatComposer extends HookWidget {
   final TextEditingController controller;
   final FocusNode focusNode;
   final bool isBusy;
+  final bool compact;
 
   /// 当前模型不可用时禁用发送/排队按钮；
   /// 忙碌中的停止（取消）按钮仍可用。
@@ -72,93 +75,105 @@ class MobileChatComposer extends HookWidget {
     final typo = RevericTheme.typographyOf(context);
     final composerHint = useChatComposerHint(context);
 
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          RevericSpacing.lg,
-          RevericSpacing.sm,
-          RevericSpacing.lg,
-          RevericSpacing.sm,
-        ),
-        child: Container(
-          padding: const EdgeInsets.symmetric(
-            horizontal: RevericSpacing.md,
-            vertical: RevericSpacing.sm,
-          ),
-          decoration: BoxDecoration(
-            color: colors.surfaceContainer,
-            borderRadius: BorderRadius.circular(RevericRadius.x2l),
-            border: Border.all(color: colors.borderSubtle),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (modelSelector != null) ...[
-                modelSelector!,
-                const SizedBox(height: RevericSpacing.xs),
-              ],
-              ChatAttachmentInput(
-                controller: controller,
-                focusNode: focusNode,
-                child: TextField(
-                  contextMenuBuilder: chatAttachmentContextMenu,
-                  controller: controller,
-                  focusNode: focusNode,
-                  minLines: 1,
-                  maxLines: 5,
-                  keyboardType: TextInputType.multiline,
-                  textInputAction: TextInputAction.newline,
-                  style: typo.body.copyWith(color: colors.textPrimary),
-                  cursorColor: colors.accent,
-                  decoration: InputDecoration(
-                    isDense: true,
-                    border: InputBorder.none,
-                    hintText: composerHint,
-                    hintStyle: typo.body.copyWith(color: colors.textMuted),
-                  ),
-                ),
-              ),
-              const SizedBox(height: RevericSpacing.xs),
-              Row(
-                children: [
-                  if (onAttach != null)
-                    _CircleButton(
-                      icon: RevericIcons.add_link,
-                      background: colors.surface,
-                      foreground: colors.textSecondary,
-                      border: colors.borderSubtle,
-                      onTap: onAttach!,
-                      tooltip: context.t(LocaleKeys.mobileChatReferenceTitle),
-                    ),
-                  if (onAttach != null && onAttachFile != null)
-                    const SizedBox(width: RevericSpacing.sm),
-                  if (onAttachFile != null)
-                    _CircleButton(
-                      icon: RevericIcons.attachment,
-                      background: colors.surface,
-                      foreground: colors.textSecondary,
-                      border: colors.borderSubtle,
-                      onTap: onAttachFile!,
-                      tooltip: context.t(LocaleKeys.aiAttachFile),
-                    ),
-                  const Spacer(),
-                  _SendControls(
-                    controller: controller,
-                    isBusy: isBusy,
-                    sendBlocked: sendBlocked,
-                    queueOccupied: queueOccupied,
-                    hasPendingHandoff: hasPendingHandoff,
-                    onSend: onSend,
-                    onStop: onStop,
-                  ),
-                ],
-              ),
-            ],
-          ),
+    final input = ChatAttachmentInput(
+      controller: controller,
+      focusNode: focusNode,
+      child: TextField(
+        contextMenuBuilder: chatAttachmentContextMenu,
+        controller: controller,
+        focusNode: focusNode,
+        minLines: 1,
+        maxLines: compact ? 3 : 5,
+        keyboardType: TextInputType.multiline,
+        textInputAction: TextInputAction.newline,
+        style: typo.body.copyWith(color: colors.textPrimary),
+        cursorColor: colors.accent,
+        decoration: InputDecoration(
+          isDense: true,
+          border: InputBorder.none,
+          hintText: composerHint,
+          hintStyle: typo.body.copyWith(color: colors.textMuted),
         ),
       ),
     );
+    final attachments = <Widget>[
+      if (onAttach != null)
+        _CircleButton(
+          icon: RevericIcons.add_link,
+          background: colors.surface,
+          foreground: colors.textSecondary,
+          border: colors.borderSubtle,
+          onTap: onAttach!,
+          tooltip: context.t(LocaleKeys.mobileChatReferenceTitle),
+        ),
+      if (onAttach != null && onAttachFile != null)
+        const SizedBox(width: RevericSpacing.sm),
+      if (onAttachFile != null)
+        _CircleButton(
+          icon: RevericIcons.attachment,
+          background: colors.surface,
+          foreground: colors.textSecondary,
+          border: colors.borderSubtle,
+          onTap: onAttachFile!,
+          tooltip: context.t(LocaleKeys.aiAttachFile),
+        ),
+    ];
+    final sendControls = _SendControls(
+      controller: controller,
+      isBusy: isBusy,
+      sendBlocked: sendBlocked,
+      queueOccupied: queueOccupied,
+      hasPendingHandoff: hasPendingHandoff,
+      onSend: onSend,
+      onStop: onStop,
+    );
+
+    final surface = Padding(
+      padding: compact
+          ? const EdgeInsets.all(RevericSpacing.xs)
+          : const EdgeInsets.fromLTRB(
+              RevericSpacing.lg,
+              RevericSpacing.sm,
+              RevericSpacing.lg,
+              RevericSpacing.sm,
+            ),
+      child: Container(
+        padding: compact
+            ? const EdgeInsets.all(RevericSpacing.xs)
+            : const EdgeInsets.symmetric(
+                horizontal: RevericSpacing.md,
+                vertical: RevericSpacing.sm,
+              ),
+        decoration: BoxDecoration(
+          color: colors.surfaceContainer,
+          borderRadius: BorderRadius.circular(RevericRadius.x2l),
+          border: Border.all(color: colors.borderSubtle),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (modelSelector != null) ...[
+              modelSelector!,
+              const SizedBox(height: RevericSpacing.xs),
+            ],
+            if (!compact) ...[input, const SizedBox(height: RevericSpacing.xs)],
+            Row(
+              children: [
+                ...attachments,
+                if (compact) ...[
+                  const SizedBox(width: RevericSpacing.xs),
+                  Expanded(child: input),
+                  const SizedBox(width: RevericSpacing.xs),
+                ] else
+                  const Spacer(),
+                sendControls,
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    return compact ? surface : SafeArea(top: false, child: surface);
   }
 }
 
@@ -305,13 +320,12 @@ class _SendControlsState extends State<_SendControls> {
     final hasSendableContent = _hasText || widget.hasPendingHandoff;
     // 模型不可用时禁用发送/排队；停止（取消进行中的请求）不受影响。
     if (!widget.isBusy) {
-      return _CircleButton(
-        icon: RevericIcons.send_rounded,
-        background: colors.accent,
-        foreground: colors.onAccent,
-        onTap: widget.onSend,
+      return RevericSendButton(
+        size: 40,
         tooltip: context.t(LocaleKeys.mobileChatSend),
-        enabled: !widget.sendBlocked && hasSendableContent,
+        onPressed: !widget.sendBlocked && hasSendableContent
+            ? widget.onSend
+            : null,
       );
     }
     return Row(
@@ -327,13 +341,10 @@ class _SendControlsState extends State<_SendControls> {
         ),
         if (hasSendableContent && !widget.queueOccupied) ...[
           const SizedBox(width: RevericSpacing.sm),
-          _CircleButton(
-            icon: RevericIcons.send_rounded,
-            background: colors.accent,
-            foreground: colors.onAccent,
-            onTap: widget.onSend,
+          RevericSendButton(
+            size: 40,
             tooltip: context.t(LocaleKeys.mobileChatSend),
-            enabled: !widget.sendBlocked,
+            onPressed: !widget.sendBlocked ? widget.onSend : null,
           ),
         ],
       ],
@@ -349,7 +360,6 @@ class _CircleButton extends StatelessWidget {
     required this.onTap,
     required this.tooltip,
     this.border,
-    this.enabled = true,
   });
 
   final String icon;
@@ -358,35 +368,26 @@ class _CircleButton extends StatelessWidget {
   final Color? border;
   final VoidCallback onTap;
   final String tooltip;
-  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
-    final colors = RevericTheme.colorsOf(context);
     return Tooltip(
       message: tooltip,
       child: Semantics(
         button: true,
-        enabled: enabled,
         label: tooltip,
         child: GestureDetector(
-          onTap: enabled ? onTap : null,
+          onTap: onTap,
           child: Container(
             width: 40,
             height: 40,
             decoration: BoxDecoration(
-              color: enabled ? background : colors.surfaceContainer,
+              color: background,
               borderRadius: BorderRadius.circular(RevericRadius.full),
-              border: enabled
-                  ? (border == null ? null : Border.all(color: border!))
-                  : Border.all(color: colors.borderSubtle),
+              border: border == null ? null : Border.all(color: border!),
             ),
             alignment: Alignment.center,
-            child: RevericIcon(
-              icon,
-              size: 20,
-              color: enabled ? foreground : colors.textSubtle,
-            ),
+            child: RevericIcon(icon, size: 20, color: foreground),
           ),
         ),
       ),

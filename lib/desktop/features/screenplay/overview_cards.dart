@@ -1,7 +1,7 @@
 // 职责: 桌面剧本概览的三块区域 — 继续写作、故事简介与规模统计、分集看板。
 // 关联文件:
 //   lib/desktop/features/screenplay/overview.dart
-//   lib/desktop/features/screenplay/chrome.dart
+//   lib/shared/widgets/screenplay/chrome.dart
 //   lib/shared/providers/screenplay_providers.dart
 //   lib/shared/providers/storyboard.dart
 //   lib/shared/providers/screenplay_workspace_state_provider.dart
@@ -26,6 +26,7 @@ import '../../../shared/localization/app_localization.dart';
 import '../../../shared/localization/locale_keys.dart';
 import '../../../shared/models/novel_workspace.dart';
 import '../../../shared/models/screenplay.dart';
+import '../../../shared/models/work_ref.dart';
 import '../../../shared/providers/screenplay_providers.dart';
 import '../../../shared/providers/screenplay_workspace_state_provider.dart';
 import '../../../shared/providers/storyboard.dart';
@@ -35,18 +36,19 @@ import '../../../shared/widgets/collections/cover.dart';
 import '../../../shared/widgets/screenplay/inline_stat.dart';
 import '../../../shared/widgets/screenplay/scene_stage_cells.dart';
 import 'chips.dart';
-import 'chrome.dart';
+import '../../../shared/widgets/screenplay/chrome.dart';
 import 'support.dart';
 
 /// 选中某集（可选某场）后切到剧本。概览没有正文编辑器，不需要先 flush。
 void _openScript(
   WidgetRef ref, {
   required String novelId,
-  required String path,
   required String episodeId,
   String? sceneId,
 }) {
-  final provider = screenplayWorkspaceStateControllerProvider(novelId, path);
+  final provider = screenplayWorkspaceStateControllerProvider(
+    localWorkRef(novelId),
+  );
   final workspace = ref.read(provider);
   ref
       .read(provider.notifier)
@@ -76,12 +78,10 @@ class ScreenplayContinueCard extends ConsumerWidget {
   const ScreenplayContinueCard({
     super.key,
     required this.novelId,
-    required this.path,
     required this.episode,
   });
 
   final String novelId;
-  final String path;
   final ScreenplayEpisodeRow episode;
 
   @override
@@ -89,11 +89,18 @@ class ScreenplayContinueCard extends ConsumerWidget {
     final colors = RevericTheme.colorsOf(context);
     final typo = RevericTheme.typographyOf(context);
     final selectedSceneId = ref
-        .watch(screenplayWorkspaceStateControllerProvider(novelId, path))
+        .watch(
+          screenplayWorkspaceStateControllerProvider(localWorkRef(novelId)),
+        )
         .sceneId;
     final previews =
         ref
-            .watch(screenplayEpisodeScriptPreviewProvider(path, episode.id))
+            .watch(
+              screenplayEpisodeScriptPreviewProvider(
+                localWorkRef(novelId),
+                episode.id,
+              ),
+            )
             .value ??
         const <EpisodeScriptScenePreview>[];
     final (:preview, :quote) = screenplayContinuePoint(
@@ -181,7 +188,6 @@ class ScreenplayContinueCard extends ConsumerWidget {
                 onPressed: () => _openScript(
                   ref,
                   novelId: novelId,
-                  path: path,
                   episodeId: episode.id,
                   sceneId: scene?.id,
                 ),
@@ -389,7 +395,9 @@ class _EpisodeBoardRow extends ConsumerWidget {
     final colors = RevericTheme.colorsOf(context);
     final typo = RevericTheme.typographyOf(context);
     final scenes =
-        ref.watch(screenplayScenesProvider(path, episode.id)).value ??
+        ref
+            .watch(screenplayScenesProvider(localWorkRef(novelId), episode.id))
+            .value ??
         const <ScreenplaySceneSummary>[];
     final clips =
         ref.watch(storyboardShotsProvider(path, episode.id)).value ??
@@ -408,12 +416,7 @@ class _EpisodeBoardRow extends ConsumerWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(RevericRadius.medium),
         hoverColor: colors.hover,
-        onTap: () => _openScript(
-          ref,
-          novelId: novelId,
-          path: path,
-          episodeId: episode.id,
-        ),
+        onTap: () => _openScript(ref, novelId: novelId, episodeId: episode.id),
         child: _EpisodeRowLayout(
           number: Text(
             screenplayEpisodeNumberLabel(context, episode),

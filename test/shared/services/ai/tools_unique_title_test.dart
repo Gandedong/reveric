@@ -12,9 +12,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:reveric/shared/database/app_database.dart';
 import 'package:reveric/shared/database/novel_content_database.dart';
 import 'package:reveric/shared/services/ai/tools.dart';
-import 'package:reveric/shared/services/novel_actions.dart';
 import 'package:reveric/shared/services/novel_content.dart';
 import 'package:reveric/shared/services/working_overlay.dart';
+import '../../../helpers/novel_write_fixture.dart';
 
 void main() {
   group('AI tools unique title validation', () {
@@ -26,11 +26,12 @@ void main() {
     setUp(() async {
       db = NovelContentDatabase.forTest(NativeDatabase.memory());
       appDb = AppDatabase.forTest(NativeDatabase.memory());
-      contentService = NovelContentService(db);
+      contentService = NovelContentService(db, novelId: 'current');
       final overlay = WorkingOverlayService(
         db,
         contentService,
-        novelActionsService: NovelActionsService(appDb),
+        novelWriteService: buildNovelWriteService(appDb),
+        readNovel: appDb.novelDao.get,
       );
       toolManager = AiToolManager(
         contentService,
@@ -144,8 +145,7 @@ void main() {
         );
 
         expect(created['created'], isTrue);
-        final documents = await contentService.documentsService
-            .getDocumentsInPath(type: 'lore', namePath: const []);
+        final documents = await db.documentDao.getByType('lore');
         expect(documents.map((document) => document.title), {'', '魔法系统'});
       },
     );

@@ -33,6 +33,7 @@ import 'package:reveric/shared/agent/tool_result.dart';
 import 'package:reveric/shared/agent/message.dart';
 import 'package:reveric/shared/agent/tool_approval.dart';
 import 'package:reveric/shared/logger/log_manager.dart';
+import 'package:reveric/shared/services/ai/files/attachments.dart';
 import 'package:reveric/shared/services/ai/files/text_reader.dart';
 import 'package:reveric/shared/services/ai/media/production.dart';
 import 'package:reveric/shared/services/ai/tool_operations.dart';
@@ -49,9 +50,9 @@ import 'package:reveric/shared/services/ai/image.dart';
 import 'package:reveric/shared/services/ai/tools.dart';
 import 'package:reveric/shared/services/ai/ffmpeg/filters.dart';
 import 'package:reveric/shared/services/bundled_control_skills.dart';
-import 'package:reveric/shared/services/novel_actions.dart';
 import 'package:reveric/shared/services/novel_content.dart';
 import 'package:reveric/shared/services/working_overlay.dart';
+import '../../../helpers/novel_write_fixture.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -536,6 +537,8 @@ bash -c 'printf "%s\n" "$$" > timed-out.pid; exec sleep 20' | cat
           workingOverlayService: toolManager.workingOverlayService,
           workId: 'work',
           sessionId: 'owner',
+          supportsImageInput: true,
+          supportsAudioInput: true,
           operationHost: ToolOperationHost(manager),
         )..registerAllTools();
         final context = ToolExecutionContext(
@@ -571,21 +574,28 @@ bash -c 'printf "%s\n" "$$" > timed-out.pid; exec sleep 20' | cat
         final denied = await frames(options);
         expect(denied['error_code'], 'permission_denied', reason: '$denied');
         expect(denied['kind'], 'ffmpeg.frames');
-        final deniedAudio = await toolManager.executeTool(
-          name: 'Run',
-          context: context,
-          callId: 'inspect_audio',
-          input: {
-            'command': 'ffmpeg',
-            'subcommand': 'inspect_audio',
-            'options': {'path': source.path, 'start_ms': 0, 'end_ms': 100},
-          },
-        );
-        expect(
-          deniedAudio['error_code'],
-          'permission_denied',
-          reason: '$deniedAudio',
-        );
+        for (final action in [
+          'inspect_audio',
+          'visualize_audio',
+          'listen_audio',
+        ]) {
+          final deniedAudio = await toolManager.executeTool(
+            name: 'Run',
+            context: context,
+            callId: action,
+            input: {
+              'command': 'ffmpeg',
+              'subcommand': action,
+              'options': {'path': source.path, 'start_ms': 0, 'end_ms': 100},
+            },
+          );
+          expect(
+            deniedAudio['error_code'],
+            'permission_denied',
+            reason: '$deniedAudio',
+          );
+          expect(deniedAudio['kind'], 'ffmpeg.$action');
+        }
         final subtitle = File('${root.path}/caption.srt');
         await subtitle.writeAsString(
           '1\n00:00:00,000 --> 00:00:01,000\nCaption\n',
@@ -918,6 +928,62 @@ bash -c 'printf "%s\n" "$$" > timed-out.pid; exec sleep 20' | cat
         finish.complete({'ok': false, 'cancelled': true});
         expect((await run('wait', {'run_id': id}))['status'], 'cancelled');
         expect((await run('cancel', {'run_id': id}))['accepted'], false);
+
+        final script = ToolExecutionContext(
+          sessionId: 'owner',
+          sourceTurnId: 'turn',
+          parentToolCallId: 'script',
+        );
+        for (final (command, type, filename) in [
+          ('listen_audio', 'audio', 'sample.wav'),
+          ('visualize_audio', 'image', 'chart.jpg'),
+        ]) {
+          final completed = await operations.start(
+            context: context,
+            callId: command,
+            workId: 'work',
+            kind: 'editing.$command',
+            targetPath: '/editings/one',
+            toolName: 'Run',
+            background: false,
+            execute: (_) async => {
+              'ok': true,
+              'content_format': 'session_files_v1',
+              'content': [
+                {
+                  'type': type,
+                  'file_path': 'sessions/owner/$filename',
+                  'snapshot_path':
+                      'file_workspaces/work/sessions/owner/$filename',
+                  'mime_type': type == 'audio' ? 'audio/wav' : 'image/jpeg',
+                  'duration_ms': 1000,
+                },
+              ],
+            },
+            verifyTarget: () async {},
+          );
+          final options = {'run_id': completed['run_id']};
+          for (final caller in [context, script]) {
+            final receipt = await run('cancel', options, caller: caller);
+            expect(receipt, {...completed, 'accepted': false});
+            expect(receipt, isNot(isA<StructuredToolResult>()));
+            final replay = await assembleToolResultContent(
+              jsonDecode(jsonEncode(receipt)),
+            );
+            expect(replay.single, isA<TextBlock>());
+          }
+          for (final action in ['read', 'wait']) {
+            final replay = await run(action, options);
+            expect(replay['error_code'], 'unsupported', reason: '$replay');
+            expect(replay['hint'], contains('inspect_audio'));
+            final nested = await run(action, options, caller: script);
+            expect(
+              nested['error_code'],
+              'permission_denied',
+              reason: '$nested',
+            );
+          }
+        }
         operations.dispose();
         broker.dispose();
       },
@@ -962,7 +1028,8 @@ bash -c 'printf "%s\n" "$$" > timed-out.pid; exec sleep 20' | cat
               workingOverlayService: WorkingOverlayService(
                 db,
                 contentService,
-                novelActionsService: NovelActionsService(appDb),
+                novelWriteService: buildNovelWriteService(appDb),
+                readNovel: appDb.novelDao.get,
               ),
               imageGenerationCallback:
                   (prompt, {model, size, quality, complexity, options}) async {
@@ -1218,12 +1285,44 @@ bash -c 'printf "%s\n" "$$" > timed-out.pid; exec sleep 20' | cat
           expect(broker.pending, isEmpty);
           await File(
             '${root.path}/file_workspaces/work/media/note.txt',
-          ).writeAsString('local read');
+          ).writeAsString('local read\nsecond line');
           final localRead = await run('read-text', path: 'media/note.txt');
           expect(localRead['status'], 'completed');
-          expect(localRead['result']['text'], 'local read');
+          expect(localRead['result']['text'], 'local read\nsecond line');
+          final localGrep = await manager.executeTool(
+            name: 'Run',
+            callId: 'files-grep-local',
+            context: ToolExecutionContext(
+              sessionId: 'owner',
+              sourceSessionId: 'owner',
+              sourceTurnId: 'turn',
+            ),
+            input: {
+              'command': 'files',
+              'subcommand': 'grep',
+              'options': {'path': 'media/note.txt', 'pattern': 'second'},
+            },
+          );
+          expect(localGrep['status'], 'completed');
+          expect(localGrep['result']['matched_count'], 1);
+          expect(localGrep['result']['matches'][0]['offset'], 1);
           final absoluteRead = await run('read-text', path: kept.path);
           expect(absoluteRead['error_code'], 'permission_denied');
+          final absoluteGrep = await manager.executeTool(
+            name: 'Run',
+            callId: 'files-grep-abs',
+            context: ToolExecutionContext(
+              sessionId: 'owner',
+              sourceSessionId: 'owner',
+              sourceTurnId: 'turn',
+            ),
+            input: {
+              'command': 'files',
+              'subcommand': 'grep',
+              'options': {'path': kept.path, 'pattern': 'keep'},
+            },
+          );
+          expect(absoluteGrep['error_code'], 'permission_denied');
           final absoluteList = await run('list', path: kept.parent.path);
           expect(absoluteList['error_code'], 'permission_denied');
           expect(broker.pending, isEmpty);
@@ -2281,6 +2380,35 @@ bash -c 'printf "%s\n" "$$" > timed-out.pid; exec sleep 20' | cat
             expect(directed['output'], contains('unknown command: $command'));
           }
         }
+        toolManager.operationHost = ToolOperationHost(
+          operations,
+          media: false,
+          audioOnlyProduction: () => throw StateError('No access expected'),
+        );
+        for (final command in ['assets', 'ffmpeg', 'editing']) {
+          final help = await run({'command': 'help', 'subcommand': command});
+          expect(help['output'], contains('listen_audio'));
+          for (final action in ['visualize_audio', 'listen_audio']) {
+            final blocked = await run({
+              'command': command,
+              'subcommand': action,
+            });
+            expect(blocked['error_code'], 'unsupported', reason: '$blocked');
+            expect(blocked['hint'], contains('inspect_audio'));
+          }
+          final hidden = await run({'command': command, 'subcommand': 'list'});
+          expect(hidden['error'], 'unknown command: $command');
+        }
+        final outside = await run({
+          'command': 'ffmpeg',
+          'subcommand': 'inspect_audio',
+          'options': {
+            'path': '/external/input.wav',
+            'start_ms': 0,
+            'end_ms': 10,
+          },
+        });
+        expect(outside['error_code'], 'permission_denied', reason: '$outside');
         toolManager.operationHost = ToolOperationHost(operations);
         final listed = await run({'command': 'help'});
         for (final command in commands) {
@@ -2556,6 +2684,23 @@ bash -c 'printf "%s\n" "$$" > timed-out.pid; exec sleep 20' | cat
         'name': '正文写作',
         'prompt': '按本书规则写正文',
       });
+    });
+
+    test('routes installed skill and subagent reads by ID', () async {
+      for (final group in ['agent-skills', 'subagents']) {
+        final result = await toolManager.executeTool(
+          name: 'Run',
+          input: {
+            'command': group,
+            'subcommand': 'read',
+            'options': {'id': 'example'},
+          },
+          callId: 'read_$group',
+        );
+        expect(result['ok'], isTrue, reason: '$result');
+      }
+      expect(agentSkillCommands.single, {'action': 'read', 'id': 'example'});
+      expect(subagentCommands.single, {'action': 'read', 'id': 'example'});
     });
 
     test('routes agent skill Reference CRUD through Run subcommands', () async {
@@ -3159,7 +3304,8 @@ bash -c 'printf "%s\n" "$$" > timed-out.pid; exec sleep 20' | cat
         workingOverlayService: WorkingOverlayService(
           db,
           service,
-          novelActionsService: NovelActionsService(appDb),
+          novelWriteService: buildNovelWriteService(appDb),
+          readNovel: appDb.novelDao.get,
         ),
         sessionId: 'parent',
         sourceSessionId: 'old-source',

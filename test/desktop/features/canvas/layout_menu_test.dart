@@ -15,7 +15,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reveric/desktop/features/canvas/layout_menu.dart';
 import 'package:reveric/desktop/features/canvas/edit_session.dart';
-import 'package:reveric/desktop/features/canvas/widgets/floating_cluster.dart';
+import 'package:reveric/shared/widgets/canvas/floating_cluster.dart';
 import 'package:reveric/shared/database/novel_content_database.dart';
 import 'package:reveric/shared/localization/merging_asset_loader.dart';
 import 'package:reveric/shared/models/canvas_layout.dart';
@@ -132,6 +132,7 @@ CanvasEdge _edge(String id, String a, String b, String type) => CanvasEdge(
   type: type,
   createdAt: DateTime(2026),
   updatedAt: DateTime(2026),
+  deletedAt: notDeletedSentinel,
 );
 Widget _wrap(
   List<CanvasNode> nodes,

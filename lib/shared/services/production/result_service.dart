@@ -8,16 +8,25 @@
 import 'package:reveric/shared/models/generation/task.dart';
 import 'package:drift/drift.dart';
 import '../../database/app_database.dart' as app;
+import '../../database/daos/generation_task_dao.dart';
 import '../../database/novel_content_database.dart';
 import '../../logger/app_logger.dart';
+import '../ai/trace_reporter_service.dart'
+    show MediaGenerationEvent, MediaGenerationReporter;
 import '../storyboard/service.dart';
 import 'canvas_service.dart';
 
 final _log = AppLogger.forModule('Production');
 
 class ProductionResultService {
-  ProductionResultService(this.database, this.resolve, {this.release});
+  ProductionResultService(
+    this.database,
+    this.resolve, {
+    this.release,
+    this.onGenerationEvent,
+  });
   final Future<void> Function(ProductionCanvasService service)? release;
+  final MediaGenerationReporter? onGenerationEvent;
   final _applied = <String>{};
   final app.AppDatabase database;
   final Future<ProductionCanvasService?> Function(String novelId) resolve;
@@ -114,6 +123,45 @@ class ProductionResultService {
     } finally {
       await release?.call(service);
     }
+  }
+
+  static bool canStopVideoWait(app.GenerationTask task) =>
+      handles(task.sourceType) &&
+      task.kind == GenerationKind.video &&
+      task.status == GenerationTaskStatus.running &&
+      task.providerTaskId != null &&
+      GenerationTaskDao.canRequestCancellation(task);
+
+  /// 断网时可能没有下一次轮询。立即释放节点，并通知正在查询的客户端停止。
+  Future<bool> stopVideoWait(String taskId) async {
+    final stopped = await database.transaction(() async {
+      final tasks = database.generationTaskDao;
+      final task = await tasks.getById(taskId);
+      if (task == null || !canStopVideoWait(task)) {
+        return null;
+      }
+      final changed = await tasks.transition(
+        taskId,
+        {GenerationTaskStatus.running},
+        app.GenerationTasksCompanion(
+          status: const Value(GenerationTaskStatus.action_required),
+          cancelRequestedAt: Value(DateTime.now()),
+          nextPollAt: const Value(null),
+          errorCode: const Value('local_wait_cancelled'),
+          errorMessage: const Value(null),
+          errorDetail: const Value(null),
+        ),
+      );
+      return changed ? task : null;
+    });
+    if (stopped == null) {
+      return false;
+    }
+    await onGenerationEvent?.call(
+      stopped,
+      MediaGenerationEvent.query_interrupted,
+    );
+    return true;
   }
 
   /// Uses the same source transaction as automatic adoption, so a completed

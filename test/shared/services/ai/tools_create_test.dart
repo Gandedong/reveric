@@ -11,16 +11,17 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reveric/shared/database/app_database.dart';
 import 'package:reveric/shared/database/novel_content_database.dart';
+import 'package:reveric/shared/models/content_kind.dart';
 import 'package:reveric/shared/models/content_status.dart';
 import 'package:reveric/shared/services/ai/prompts/prompt_fragments.dart';
 import 'package:reveric/shared/services/ai/tools.dart';
 import 'package:reveric/shared/services/maps_service.dart';
-import 'package:reveric/shared/services/novel_actions.dart';
 import 'package:reveric/shared/services/novel_content.dart';
 import 'package:reveric/shared/services/working_overlay.dart';
 import '../../../helpers/working_change_test_helper.dart';
 
 import '../../../helpers/resource_contract.dart';
+import '../../../helpers/novel_write_fixture.dart';
 
 void main() {
   group('AiToolManager.stripChapterTitlePrefix', () {
@@ -102,11 +103,12 @@ void main() {
     setUp(() async {
       db = NovelContentDatabase.forTest(NativeDatabase.memory());
       appDb = AppDatabase.forTest(NativeDatabase.memory());
-      contentService = NovelContentService(db);
+      contentService = NovelContentService(db, novelId: 'current');
       final overlay = WorkingOverlayService(
         db,
         contentService,
-        novelActionsService: NovelActionsService(appDb),
+        novelWriteService: buildNovelWriteService(appDb),
+        readNovel: appDb.novelDao.get,
       );
       toolManager = AiToolManager(
         contentService,
@@ -421,17 +423,19 @@ void main() {
     });
 
     test('pathSchema field notes expose only story_state content', () {
-      final notes = pathSchemaFieldNotes();
-      final storyStateFields = notes
-          .split('\n')
-          .skipWhile((line) => line != '- story_state（故事状态）')
-          .skip(1)
-          .takeWhile((line) => line.startsWith('  '));
+      for (final kind in [contentKindNovel, contentKindScreenplay]) {
+        final notes = pathSchemaFieldNotes(kind: kind);
+        final storyStateFields = notes
+            .split('\n')
+            .skipWhile((line) => line != '- story_state（故事状态）')
+            .skip(1)
+            .takeWhile((line) => line.startsWith('  '));
 
-      expect(storyStateFields, [
-        '  path: story_state',
-        '  - content：累积叙事状态 Markdown；在正文中记录覆盖到的章节或季、集、场次',
-      ]);
+        expect(storyStateFields, [
+          '  path: story_state',
+          '  - content：当前故事状态 Markdown，标题注明覆盖到的章（小说）或季、集（剧本）',
+        ], reason: kind);
+      }
     });
 
     test('pathSchema prompt explains the readonly marker', () {
@@ -763,12 +767,13 @@ void main() {
     setUp(() async {
       db = NovelContentDatabase.forTest(NativeDatabase.memory());
       appDb = AppDatabase.forTest(NativeDatabase.memory());
-      contentService = NovelContentService(db);
+      contentService = NovelContentService(db, novelId: 'current');
       locationsService = LocationsService(db);
       overlay = WorkingOverlayService(
         db,
         contentService,
-        novelActionsService: NovelActionsService(appDb),
+        novelWriteService: buildNovelWriteService(appDb),
+        readNovel: appDb.novelDao.get,
       );
       toolManager = AiToolManager(
         contentService,
@@ -1344,11 +1349,12 @@ void main() {
     setUp(() async {
       db = NovelContentDatabase.forTest(NativeDatabase.memory());
       appDb = AppDatabase.forTest(NativeDatabase.memory());
-      contentService = NovelContentService(db);
+      contentService = NovelContentService(db, novelId: 'current');
       final overlay = WorkingOverlayService(
         db,
         contentService,
-        novelActionsService: NovelActionsService(appDb),
+        novelWriteService: buildNovelWriteService(appDb),
+        readNovel: appDb.novelDao.get,
       );
       toolManager = AiToolManager(
         contentService,
@@ -1487,11 +1493,12 @@ void main() {
     setUp(() async {
       db = NovelContentDatabase.forTest(NativeDatabase.memory());
       appDb = AppDatabase.forTest(NativeDatabase.memory());
-      contentService = NovelContentService(db);
+      contentService = NovelContentService(db, novelId: 'current');
       final overlay = WorkingOverlayService(
         db,
         contentService,
-        novelActionsService: NovelActionsService(appDb),
+        novelWriteService: buildNovelWriteService(appDb),
+        readNovel: appDb.novelDao.get,
       );
       toolManager = AiToolManager(
         contentService,
@@ -1520,11 +1527,10 @@ void main() {
       expect(result.containsKey('working_change_id'), isFalse);
       expect(result['ignored_fields'], isNull);
 
-      final document = await contentService.documentsService
-          .getDocumentByNamePath(
-            type: documentTypeLore,
-            namePath: const ['魔法系统'],
-          );
+      final document = await db.documentDao.getDocumentByNamePath(
+        type: documentTypeLore,
+        namePath: const ['魔法系统'],
+      );
       expect(document, isNotNull);
       expect(document!.isFolder, isFalse);
       expect(document.content, '元素规则');
@@ -1574,21 +1580,18 @@ void main() {
           'materials/设定资料/地理',
         ]);
 
-        final rootFolder = await contentService.documentsService
-            .getDocumentByNamePath(
-              type: documentTypeMaterial,
-              namePath: const ['设定资料'],
-            );
-        final childFolder = await contentService.documentsService
-            .getDocumentByNamePath(
-              type: documentTypeMaterial,
-              namePath: const ['设定资料', '地理'],
-            );
-        final document = await contentService.documentsService
-            .getDocumentByNamePath(
-              type: documentTypeMaterial,
-              namePath: const ['设定资料', '地理', '群岛'],
-            );
+        final rootFolder = await db.documentDao.getDocumentByNamePath(
+          type: documentTypeMaterial,
+          namePath: const ['设定资料'],
+        );
+        final childFolder = await db.documentDao.getDocumentByNamePath(
+          type: documentTypeMaterial,
+          namePath: const ['设定资料', '地理'],
+        );
+        final document = await db.documentDao.getDocumentByNamePath(
+          type: documentTypeMaterial,
+          namePath: const ['设定资料', '地理', '群岛'],
+        );
         expect(rootFolder!.isFolder, isTrue);
         expect(childFolder!.isFolder, isTrue);
         expect(document!.isFolder, isFalse);
@@ -1612,11 +1615,10 @@ void main() {
         expect(result.containsKey('working_change_id'), isFalse);
         expect(result['path'], 'materials/资料库/地理');
 
-        final folder = await contentService.documentsService
-            .getDocumentByNamePath(
-              type: documentTypeMaterial,
-              namePath: const ['资料库', '地理'],
-            );
+        final folder = await db.documentDao.getDocumentByNamePath(
+          type: documentTypeMaterial,
+          namePath: const ['资料库', '地理'],
+        );
         expect(folder, isNotNull);
         expect(folder!.isFolder, isTrue);
 

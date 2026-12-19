@@ -14,7 +14,7 @@
 //   lib/shared/providers/novel_providers.dart
 //   lib/shared/providers/anonymous_reporting_providers.dart
 //   lib/shared/services/ai/chat_session_controller.dart
-//   lib/shared/services/novel_actions.dart
+//   lib/shared/services/novel_write.dart
 //   lib/shared/providers/ai_shortcut_action_providers.dart
 //   lib/shared/localization/locale_keys.dart
 //   assets/translations/en/ai.json
@@ -132,6 +132,7 @@
 //      e) AgentEditingBlockedDialog — 智能体编辑中离开确认
 //      f) FilePicker — 封面/头像文件选择
 // =============================================================================
+import '../../shared/models/character_patch.dart';
 import '../../shared/services/storyboard/service.dart';
 import 'package:reveric/shared/models/asset_purpose.dart';
 import 'dart:async';
@@ -154,13 +155,14 @@ import '../../shared/models/ai_session_mode.dart';
 import '../../shared/models/feature_id.dart';
 import '../../shared/models/ai_shortcut_action.dart';
 import '../../shared/providers/map_studio_controller.dart'
-    show mapGenerationActivityCounter;
+    show mapGenerationActivityProvider;
 import '../../shared/models/agent_profile.dart';
 import '../../shared/models/agent_rule.dart';
 import '../../shared/models/novel_workspace.dart';
 import '../../shared/models/novel_workspace_state.dart';
 import '../../shared/models/subagent.dart';
 import '../../shared/models/outline.dart';
+import '../../shared/services/outline_commands.dart';
 import '../../shared/providers/ai_providers.dart'
     show
         AiChatCancelSource,
@@ -174,10 +176,15 @@ import '../../shared/providers/map_agent_providers.dart';
 import '../../shared/models/map_agent.dart';
 import '../../shared/providers/maps_providers.dart'
     show mapsProvider, locationsProvider;
+import '../../shared/models/novel_cover_input.dart';
+import '../../shared/models/optional.dart';
+import '../../shared/models/work_ref.dart';
+import '../../shared/models/foreshadowing_edit.dart';
 import '../../shared/providers/novel_providers.dart';
 import '../../shared/providers/novel_workspace_state_provider.dart';
 import '../../shared/providers/settings_providers.dart';
 import '../../shared/providers/workspace_navigation_provider.dart';
+import '../../shared/models/screenplay.dart' show ScreenplayServiceException;
 import '../../shared/models/screenplay_workspace_state.dart';
 import '../../shared/providers/screenplay_providers.dart';
 import '../../shared/providers/screenplay_workspace_state_provider.dart';
@@ -186,9 +193,8 @@ import '../../shared/services/ai/session_persistence.dart'
 import '../../shared/services/ai/chat_session_controller.dart';
 import '../../shared/services/app_initialization.dart'
     show appStateKeyChatOnboardingShown;
-import '../../shared/services/novel_actions.dart';
-import '../../shared/services/novel_content.dart' show NovelContentService;
-import '../../shared/services/chapter_save.dart';
+import '../../shared/services/novel_write.dart';
+import '../../shared/utils/text_input_composing.dart';
 import '../../shared/services/working_overlay.dart';
 import '../../shared/theme/theme.dart';
 import '../../shared/logger/app_logger.dart';
@@ -201,7 +207,7 @@ import '../widgets/agent_management/agent_rule_edit_panel.dart';
 import '../widgets/agent_management/agent_rules_grid_page.dart';
 import '../widgets/ai/chat/panel.dart';
 import '../widgets/ai/chat/expanded_chat_area.dart';
-import '../widgets/ai/chat/floating.dart';
+import '../../shared/widgets/ai/chat/floating.dart';
 import '../../shared/providers/production_chat.dart';
 import '../../shared/providers/production_view.dart';
 import '../features/cover_studio/studio_page.dart';
@@ -299,7 +305,7 @@ class NovelEditorPage extends HookConsumerWidget {
         ref.watch(novelEditorPaneLayoutProvider).asData?.value ??
         NovelEditorPaneLayout.defaults;
     final draggingPaneLayout = useState<NovelEditorPaneLayout?>(null);
-    final novelAsync = ref.watch(novelProvider(novelId));
+    final novelAsync = ref.watch(novelProvider(localWorkRef(novelId)));
     final workspaceStateProvider = novelWorkspaceStateControllerProvider(
       novelId,
     );
@@ -347,6 +353,10 @@ class NovelEditorPage extends HookConsumerWidget {
     final characterEditorController = useMemoized(
       CharacterProfileEditorRegionController.new,
     );
+    final entryBaseline =
+        useRef<({String id, String title, String content, String category})?>(
+          null,
+        );
     final itemPhotos = useState<List<String>>(const <String>[]);
     final isAddingItemPhoto = useState(false);
     final foreshadowSetupController = useTextEditingController();
@@ -363,9 +373,12 @@ class NovelEditorPage extends HookConsumerWidget {
     final foreshadowPayoffFocusNode = useFocusNode();
 
     final selectedStatus = useState(foreshadowingStatusPending);
+    final savedForeshadowing = useRef<ForeshadowingDraft?>(null);
     final foreshadowPositions = useState(emptyForeshadowingPositionIds);
     final outlineDraft = useState<OutlineDraft?>(null);
     final pendingOutlineDraft = useRef<OutlineDraft?>(null);
+    final outlineSession = useRef<OutlineEditSession?>(null);
+    final outlineWork = localWorkRef(novelId);
     // 挂载时读取一次待处理的工作区导航请求。
     // 初始 selection 直接落到请求的 section。
     final pendingNavRequest = useMemoized(
@@ -402,23 +415,6 @@ class NovelEditorPage extends HookConsumerWidget {
     useEffect(() => chapterContentUndoController.dispose, [
       chapterContentUndoController,
     ]);
-    useEffect(() {
-      if (pendingNavRequest != null) {
-        // 延后到构建阶段之外写入；控制器会让显式导航覆盖仍在进行的数据库恢复。
-        Future<void>(() {
-          if (!context.mounted) {
-            return;
-          }
-          selection.value = WorkspaceSelection(
-            section: pendingNavRequest.section,
-            itemId: pendingNavRequest.itemId,
-          );
-          ref.read(workspaceNavigationProvider.notifier).clear();
-        });
-      }
-      return null;
-    }, [pendingNavRequest, selection]);
-
     // 剧本正文区挂载时交回它的落盘函数；小说作品下始终为 null。
     final screenplaySceneFlush = useRef<Future<void> Function()?>(null);
     final createDraft = useState<_WorkspaceCreateDraft?>(null);
@@ -434,12 +430,9 @@ class NovelEditorPage extends HookConsumerWidget {
     final autoSaveTimer = useRef<Timer?>(null);
     final chapterAutoSaveFeedback = useValueNotifier(0);
     final isSyncingControllerText = useRef(false);
-    // 编辑器与正文列的同步基线：编辑器自己加载、保存或接受过的正文。同步 effect
-    // 用它区分本地脏输入、保存回声与外部写入，避免 DB 回流覆盖正在编辑的内容。
-    final lastSyncedChapterContent = useRef<String?>(null);
-    final pendingLocalChapterId = useRef<String?>(null);
-    final pendingLocalChapterContent = useRef<String?>(null);
-    final pendingLocalChapterSaveToken = useRef<Object?>(null);
+    // 只保存用户改过的字段。流回传的其他字段独立更新，不能吞掉正在输入的草稿。
+    final syncedChapter = useRef<_ChapterSnapshot?>(null);
+    final pendingChapter = useRef<_ChapterSnapshot?>(null);
     final chapterSaveInFlight = useRef<Future<void>?>(null);
     final chapterSaveRequested = useRef(false);
     final chapterSaveAllowEmpty = useRef(false);
@@ -461,10 +454,7 @@ class NovelEditorPage extends HookConsumerWidget {
     );
 
     ref.listen(mapAgentHandoffProvider, (previous, next) {
-      final activePath = contentDatabasePath.value;
-      if (next == null ||
-          activePath == null ||
-          next.databasePath != activePath) {
+      if (next == null || next.work != localWorkRef(novelId)) {
         return;
       }
       final label = context.t(LocaleKeys.mapEditorAgentHandoffLabel);
@@ -492,12 +482,11 @@ class NovelEditorPage extends HookConsumerWidget {
       );
     });
 
-    // 地图生成期间拦截工作区页面/world 切换：生成挂在 autoDispose 的
-    // MapStudioController 上，主区一旦离开 maps，它就失去唯一 watcher 被销毁，
-    // 正在进行的生成随之中断（已发出的图片调用仍会计费）。
+    // 只拦截当前作品正在生成的地图，避免误阻塞其他作品。
     bool isMapGenerationBlockingSwitch() {
       return selection.value.section == NovelWorkspaceSection.maps &&
-          mapGenerationActivityCounter.value > 0;
+          ref.read(mapGenerationActivityProvider(localWorkRef(novelId))).value >
+              0;
     }
 
     void notifyMapGenerationBlocksSwitch() {
@@ -512,9 +501,8 @@ class NovelEditorPage extends HookConsumerWidget {
       }
     }
 
-    // 「最近改动」点击条目 → 跳转到工作区对应资源（切 selection + 主内容区回工作区）。
-    ref.listen(workspaceNavigationProvider, (previous, next) async {
-      if (next == null) {
+    Future<void> navigateWorkspace(WorkspaceNavigationRequest? next) async {
+      if (next == null || !next.appliesTo(localWorkRef(novelId))) {
         return;
       }
       ref.read(workspaceNavigationProvider.notifier).clear();
@@ -523,83 +511,112 @@ class NovelEditorPage extends HookConsumerWidget {
         notifyMapGenerationBlocksSwitch();
         return;
       }
-      if (next.section == NovelWorkspaceSection.storyboard &&
-          next.itemId != null) {
-        try {
+      // 关系证据可能在图谱渲染后失效或移到其他集，按原作品和 ID 重新定位。
+      final work = localWorkRef(novelId);
+      final id = next.itemId;
+      final section = next.section;
+      final sceneEvidence =
+          next.work != null &&
+          section == NovelWorkspaceSection.screenplay_script;
+      try {
+        if (id != null &&
+            next.work != null &&
+            section == NovelWorkspaceSection.chapters) {
+          final queries = await ref.read(chapterQueriesProvider(work).future);
+          final chapter = await queries.getChapterById((
+            work: work,
+            chapterId: id,
+          ));
+          if (!context.mounted) return;
+          if (chapter?.isChapter != true) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(context.t(LocaleKeys.relationEvidenceDeleted)),
+              ),
+            );
+            return;
+          }
+        } else if (id != null &&
+            (sceneEvidence ||
+                section == NovelWorkspaceSection.storyboard ||
+                section == NovelWorkspaceSection.screenplay_outline)) {
           await screenplaySceneFlush.value?.call();
-          if (!context.mounted) {
-            return;
+          if (!context.mounted) return;
+          final screenplay = screenplayWorkspaceStateControllerProvider(work);
+          if (sceneEvidence) {
+            await ref.read(screenplay.notifier).openSceneScript(id);
+          } else {
+            var episodeId = id;
+            if (section == NovelWorkspaceSection.storyboard) {
+              final path = contentDatabasePath.value!;
+              final shot = await StoryboardService(
+                ref.read(novelContentDatabaseProvider(path)),
+              ).getShot(id);
+              if (shot == null || !context.mounted) return;
+              episodeId = shot.episodeId;
+            }
+            await ref.read(screenplay.notifier).openEpisodeOutline(episodeId);
           }
-          final path = contentDatabasePath.value!;
-          final shot = await StoryboardService(
-            ref.read(novelContentDatabaseProvider(path)),
-          ).getShot(next.itemId!);
-          if (shot == null || !context.mounted) {
-            return;
-          }
-          await ref
-              .read(
-                screenplayWorkspaceStateControllerProvider(
-                  novelId,
-                  path,
-                ).notifier,
-              )
-              .openEpisodeOutline(shot.episodeId);
-        } catch (error, stackTrace) {
+        }
+      } catch (error, stackTrace) {
+        final missing =
+            sceneEvidence &&
+            error is ScreenplayServiceException &&
+            error.errorCode == 'scene_not_found';
+        if (!missing) {
           _log.error(
-            'storyboard navigation failed',
+            'workspace navigation failed work=$novelId section=$section id=$id',
             error: error,
             stackTrace: stackTrace,
           );
-          if (context.mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(context.t(LocaleKeys.commonLoadFailed))),
-            );
-          }
-          return;
         }
-        if (!context.mounted) {
-          return;
+        if (context.mounted) {
+          final message = missing
+              ? LocaleKeys.relationEvidenceDeleted
+              : LocaleKeys.commonLoadFailed;
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(context.t(message))));
         }
+        return;
       }
-      if (next.section == NovelWorkspaceSection.screenplay_outline &&
-          next.itemId != null) {
-        try {
-          await screenplaySceneFlush.value?.call();
-          if (!context.mounted) {
-            return;
-          }
-          await ref
-              .read(
-                screenplayWorkspaceStateControllerProvider(
-                  novelId,
-                  contentDatabasePath.value!,
-                ).notifier,
-              )
-              .openEpisodeOutline(next.itemId!);
-        } catch (error, stackTrace) {
-          _log.error(
-            'episode outline navigation failed',
-            error: error,
-            stackTrace: stackTrace,
-          );
-          if (context.mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(context.t(LocaleKeys.commonLoadFailed))),
-            );
-          }
-          return;
-        }
-        if (!context.mounted) {
-          return;
-        }
-      }
+      if (!context.mounted) return;
       selection.value = WorkspaceSelection(
         section: next.section,
         itemId: next.itemId,
       );
       contentSelection.value = const _EditorWorkspaceContentSelection();
-    });
+    }
+
+    ref.listen(
+      workspaceNavigationProvider,
+      (_, next) => navigateWorkspace(next),
+    );
+    useEffect(() {
+      if (pendingNavRequest != null &&
+          pendingNavRequest.appliesTo(localWorkRef(novelId))) {
+        // 延后到构建阶段之外写入；控制器会让显式导航覆盖仍在进行的数据库恢复。
+        Future<void>(() async {
+          if (!context.mounted ||
+              !identical(
+                ref.read(workspaceNavigationProvider),
+                pendingNavRequest,
+              )) {
+            return;
+          }
+          if (pendingNavRequest.work != null) {
+            await navigateWorkspace(pendingNavRequest);
+            return;
+          }
+          selection.value = WorkspaceSelection(
+            section: pendingNavRequest.section,
+            itemId: pendingNavRequest.itemId,
+          );
+          ref.read(workspaceNavigationProvider.notifier).clear();
+        });
+      }
+      return null;
+    }, [pendingNavRequest, selection, novelId]);
 
     final subAgentHasChanges = useState(false);
     final agentRuleHasChanges = useState(false);
@@ -642,7 +659,7 @@ class NovelEditorPage extends HookConsumerWidget {
         }
         Future<void>(() async {
           final databasePath = await ref
-              .read(novelActionsProvider)
+              .read(novelWriteServiceProvider)
               .ensureNovelContentDatabasePath(currentNovel);
           if (!context.mounted) {
             return;
@@ -669,7 +686,7 @@ class NovelEditorPage extends HookConsumerWidget {
         databasePath.isNotEmpty;
     final screenplayWorkspace = isScreenplayWork
         ? ref.watch(
-            screenplayWorkspaceStateControllerProvider(novelId, databasePath),
+            screenplayWorkspaceStateControllerProvider(localWorkRef(novelId)),
           )
         : null;
     if (isScreenplayWork) {
@@ -679,7 +696,7 @@ class NovelEditorPage extends HookConsumerWidget {
       ) {
         // 剧本监听会在下一帧 build 前同步写回 selection，必须读取最新状态。
         final current = ref.read(
-          screenplayWorkspaceStateControllerProvider(novelId, databasePath),
+          screenplayWorkspaceStateControllerProvider(localWorkRef(novelId)),
         );
         final reconciled = reconcileScreenplayWorkspaceSelection(
           selection: next,
@@ -692,7 +709,7 @@ class NovelEditorPage extends HookConsumerWidget {
         }
       });
       ref.listen(
-        screenplayWorkspaceStateControllerProvider(novelId, databasePath),
+        screenplayWorkspaceStateControllerProvider(localWorkRef(novelId)),
         (previous, next) {
           final reconciled = reconcileScreenplayWorkspaceSelection(
             selection: selection.value,
@@ -708,10 +725,13 @@ class NovelEditorPage extends HookConsumerWidget {
     }
     final hasMultipleScreenplaySeasons = () {
       if (!isScreenplayWork) return false;
-      final rootId = ref.watch(screenplayRootProvider(databasePath)).value?.id;
+      final rootId = ref
+          .watch(screenplayRootProvider(localWorkRef(novelId)))
+          .value
+          ?.id;
       if (rootId == null) return false;
       final seasons = ref
-          .watch(screenplaySeasonsProvider(databasePath, rootId))
+          .watch(screenplaySeasonsProvider(localWorkRef(novelId), rootId))
           .value;
       return (seasons?.length ?? 0) > 1;
     }();
@@ -742,63 +762,76 @@ class NovelEditorPage extends HookConsumerWidget {
 
     // 首屏关键 provider（默认 overview/chapters 视图渲染所需）。
     // 章节树只订阅元数据；正文按当前选中章节或搜索页按需读取。
+    final chapterWork = localWorkRef(novelId);
     final chaptersAsync = databasePath == null
         ? const AsyncValue<List<Chapter>>.loading()
-        : ref.watch(chapterTreeProvider(databasePath));
+        : ref.watch(chapterTreeProvider(chapterWork));
     final selectedChapterAsync =
         databasePath == null ||
             selection.value.section != NovelWorkspaceSection.chapters ||
             selection.value.itemId == null
         ? const AsyncValue<Chapter?>.data(null)
         : ref.watch(
-            chapterContentByIdProvider(
-              path: databasePath,
+            chapterContentByIdProvider((
+              work: chapterWork,
               chapterId: selection.value.itemId!,
-            ),
+            )),
           );
     final lastWrittenChapterAsync = databasePath == null
         ? const AsyncValue<Chapter?>.data(null)
-        : ref.watch(lastWrittenChapterProvider(databasePath));
+        : ref.watch(lastWrittenChapterProvider(chapterWork));
     // 次要 provider：等首帧渲染完后再订阅，避免一次性触发 12 个 Drift watch
     // 阻塞导航转场动画。
     final secondaryReady = databasePath != null && hydrated.value;
     final worldbuildingAsync = !secondaryReady
         ? const AsyncValue<List<Document>>.loading()
         : ref.watch(
-            documentsProvider(path: databasePath, type: documentTypeLore),
+            documentsProvider((
+              work: localWorkRef(novelId),
+              type: documentTypeLore,
+            )),
           );
     final outlinesAsync = !secondaryReady
         ? const AsyncValue<List<OutlineDraft>>.loading()
-        : ref.watch(outlinesProvider(databasePath));
+        : ref.watch(outlinesProvider(outlineWork));
     final materialsAsync = !secondaryReady
         ? const AsyncValue<List<Document>>.loading()
         : ref.watch(
-            documentsProvider(path: databasePath, type: documentTypeMaterial),
+            documentsProvider((
+              work: localWorkRef(novelId),
+              type: documentTypeMaterial,
+            )),
           );
     final charactersAsync = !secondaryReady
         ? const AsyncValue<List<CharacterProfile>>.loading()
-        : ref.watch(characterProfilesProvider(databasePath));
+        : ref.watch(characterProfilesProvider(localWorkRef(novelId)));
     final skillsAsync = !secondaryReady
         ? const AsyncValue<List<Item>>.loading()
-        : ref.watch(itemsProvider(path: databasePath, type: 'skill'));
+        : ref.watch(
+            itemsProvider((work: localWorkRef(novelId), type: 'skill')),
+          );
     final itemsAsync = !secondaryReady
         ? const AsyncValue<List<Item>>.loading()
-        : ref.watch(itemsProvider(path: databasePath, type: 'item'));
+        : ref.watch(itemsProvider((work: localWorkRef(novelId), type: 'item')));
     final factionsAsync = !secondaryReady
         ? const AsyncValue<List<Item>>.loading()
-        : ref.watch(itemsProvider(path: databasePath, type: 'faction'));
+        : ref.watch(
+            itemsProvider((work: localWorkRef(novelId), type: 'faction')),
+          );
     final creaturesAsync = !secondaryReady
         ? const AsyncValue<List<Item>>.loading()
-        : ref.watch(itemsProvider(path: databasePath, type: 'creature'));
+        : ref.watch(
+            itemsProvider((work: localWorkRef(novelId), type: 'creature')),
+          );
     final foreshadowingsAsync = !secondaryReady
         ? const AsyncValue<List<Foreshadowing>>.loading()
-        : ref.watch(foreshadowingsProvider(databasePath));
+        : ref.watch(foreshadowingsProvider(localWorkRef(novelId)));
     final mapsAsync = !secondaryReady
         ? const AsyncValue<List<NovelMap>>.loading()
-        : ref.watch(mapsProvider(databasePath));
+        : ref.watch(mapsProvider(localWorkRef(novelId)));
     final locationsAsync = !secondaryReady
         ? const AsyncValue<List<Location>>.loading()
-        : ref.watch(locationsProvider(databasePath));
+        : ref.watch(locationsProvider(localWorkRef(novelId)));
     final chapterSortDescending = ref.watch(chapterSortDescendingProvider);
     useEffect(
       () {
@@ -974,18 +1007,21 @@ class NovelEditorPage extends HookConsumerWidget {
     }
 
     Future<void> onPublishChapter(String chapterId, bool useChronicler) async {
-      final path = databasePath;
-      if (path == null) return;
+      final target = (work: chapterWork, chapterId: chapterId);
+      final commands = await ref.read(
+        chapterCommandsProvider(chapterWork).future,
+      );
+      await commands.updateChapterStat(target, stat: chapterStatPublished);
 
-      await ref
-          .read(workContentServiceProvider((path: path, novelId: novelId)))
-          .updateChapterStat(chapterId: chapterId, stat: chapterStatPublished);
-
-      if (!useChronicler) return;
+      if (!useChronicler || !context.mounted) {
+        return;
+      }
 
       try {
-        final db = ref.read(novelContentDatabaseProvider(path));
-        final chapter = await db.chapterDao.getById(chapterId);
+        final queries = await ref.read(
+          chapterQueriesProvider(chapterWork).future,
+        );
+        final chapter = await queries.getChapterById(target);
         if (chapter == null || chapter.content.trim().isEmpty) return;
 
         if (!context.mounted) return;
@@ -1393,19 +1429,21 @@ class NovelEditorPage extends HookConsumerWidget {
     }) async {
       try {
         await ref
-            .read(novelActionsProvider)
+            .read(novelCommandsProvider(localSource))
             .updateNovel(
-              novel: novel,
-              title: title,
-              authorName: authorName,
-              description: description,
-              category: category,
-              type: type,
-              updateSourceNovel: true,
-              sourceNovelId: sourceNovelId,
-              coverSourcePath: coverSourcePath,
-              removeCover: removeCover,
-              tags: tags,
+              work: localWorkRef(novel.id),
+              title: Optional.present(title),
+              authorName: Optional.present(authorName),
+              description: Optional.present(description),
+              category: Optional.present(category),
+              type: Optional.present(type),
+              sourceNovelId: Optional.present(sourceNovelId),
+              cover: removeCover
+                  ? const Optional.present(null)
+                  : coverSourcePath == null
+                  ? const Optional.absent()
+                  : Optional.present(NovelCoverFile(coverSourcePath)),
+              tags: Optional.present(tags),
             );
         return true;
       } on NovelTitleConflictException catch (error) {
@@ -1482,38 +1520,20 @@ class NovelEditorPage extends HookConsumerWidget {
     }
 
     Future<String?> createChapter(Novel novel) async {
-      final path = databasePath;
-      if (path == null) {
-        return null;
-      }
-      final service = ref.read(
-        workContentServiceProvider((path: path, novelId: novelId)),
+      final commands = await ref.read(
+        chapterCommandsProvider(chapterWork).future,
       );
-      final nextOrder = await service.getNextSiblingOrderAtRoot();
-      return service.createChapter(siblingOrder: nextOrder, title: '');
+      return commands.createChapter(chapterWork, title: '');
     }
 
     Future<String?> createChapterInVolume(Novel novel, String volumeId) async {
-      final path = databasePath;
-      if (path == null) {
-        return null;
-      }
-      final service = ref.read(
-        workContentServiceProvider((path: path, novelId: novelId)),
+      final commands = await ref.read(
+        chapterCommandsProvider(chapterWork).future,
       );
-      final nextOrder = await service.getNextSiblingOrderInVolume(volumeId);
-      return service.createChapter(
-        siblingOrder: nextOrder,
-        parentId: volumeId,
-        title: '',
-      );
+      return commands.createChapter(chapterWork, parentId: volumeId, title: '');
     }
 
     Future<String?> createVolume(Novel novel) async {
-      final path = databasePath;
-      if (path == null) {
-        return null;
-      }
       final colors = RevericTheme.colorsOf(context);
       final typo = RevericTheme.typographyOf(context);
       final controller = TextEditingController();
@@ -1560,10 +1580,13 @@ class NovelEditorPage extends HookConsumerWidget {
         return null;
       }
 
-      final service = ref.read(
-        workContentServiceProvider((path: path, novelId: novelId)),
+      if (!context.mounted) {
+        return null;
+      }
+      final commands = await ref.read(
+        chapterCommandsProvider(chapterWork).future,
       );
-      return service.createVolume(title: title);
+      return commands.createVolume(chapterWork, title: title);
     }
 
     void showSaveSuccess() {
@@ -1575,50 +1598,64 @@ class NovelEditorPage extends HookConsumerWidget {
       );
     }
 
-    Future<bool> saveChapterSnapshot({required bool skipEmptyContent}) async {
-      final path = databasePath;
-      final chapterId = selection.value.itemId;
-      final overlay = workingOverlayService;
-      if (path == null || chapterId == null || overlay == null) {
-        return false;
-      }
-      // Autosave / Save 也可能发生在独立窗口 debounce 完成前。
-      chapterOutlineWindowSession.flushDetachedOutlineSync();
-      final selectedChapter = selectedChapterAsync.asData?.value;
-      if (selectedChapter == null || selectedChapter.id != chapterId) {
-        return false;
-      }
-      final title = chapterTitleController.text.trim();
-      final outline = chapterOutlineController.text;
-      final content = chapterContentController.text;
-      if (skipEmptyContent && content.trim().isEmpty) {
-        return false;
-      }
+    bool chapterIsComposing() =>
+        isTextInputComposing(chapterTitleController) ||
+        isTextInputComposing(chapterOutlineController) ||
+        isTextInputComposing(chapterContentController);
 
-      // 在 await 写库之前登记本地快照。Drift 的 watch stream 可能先于保存 Future
-      // 完成而回流；同步 effect 可据此识别本地回声，避免重写正在输入的 controller。
-      final saveToken = Object();
-      pendingLocalChapterId.value = chapterId;
-      pendingLocalChapterContent.value = content;
-      pendingLocalChapterSaveToken.value = saveToken;
+    Future<bool> saveChapterSnapshot({required bool skipEmptyContent}) async {
+      final chapterId = selection.value.itemId;
+      final baseline = syncedChapter.value;
+      if (chapterId == null ||
+          baseline == null ||
+          baseline.target != (work: chapterWork, chapterId: chapterId)) {
+        return false;
+      }
+      chapterOutlineWindowSession.flushDetachedOutlineSync();
+      if (chapterIsComposing()) {
+        return false;
+      }
+      final draft = (
+        target: baseline.target,
+        title: chapterTitleController.text.trim(),
+        outline: chapterOutlineController.text,
+        content: chapterContentController.text,
+      );
+      if (skipEmptyContent && draft.content.trim().isEmpty) {
+        return false;
+      }
+      Optional<String> changed(String before, String after) =>
+          before == after ? const Optional.absent() : Optional.present(after);
+      final title = changed(baseline.title.trim(), draft.title);
+      final outline = changed(baseline.outline, draft.outline);
+      final content = changed(baseline.content, draft.content);
+      if (!title.isPresent && !outline.isPresent && !content.isPresent) {
+        return true;
+      }
+      // 订阅可能先于保存完成，记录本次快照用来识别本地回声。
+      pendingChapter.value = draft;
       try {
-        await commitChapterManualSave(
-          overlay,
-          ref.read(workContentServiceProvider((path: path, novelId: novelId))),
-          chapterId: chapterId,
-          newTitle: title,
-          newOutline: outline,
-          newContent: content,
+        final commands = await ref.read(
+          chapterCommandsProvider(chapterWork).future,
         );
-        // 即使 stream 晚于 Future 回流，也能通过同步基线识别为本地保存回声。
-        lastSyncedChapterContent.value = content;
+        await commands.saveChapterChanges(
+          draft.target,
+          title: title,
+          outline: outline,
+          content: content,
+        );
+        final latest = syncedChapter.value;
+        if (latest != null && latest.target == draft.target) {
+          syncedChapter.value = (
+            target: draft.target,
+            title: title.orElse(latest.title),
+            outline: outline.orElse(latest.outline),
+            content: content.orElse(latest.content),
+          );
+        }
         return true;
       } finally {
-        if (identical(pendingLocalChapterSaveToken.value, saveToken)) {
-          pendingLocalChapterId.value = null;
-          pendingLocalChapterContent.value = null;
-          pendingLocalChapterSaveToken.value = null;
-        }
+        pendingChapter.value = null;
       }
     }
 
@@ -1663,6 +1700,33 @@ class NovelEditorPage extends HookConsumerWidget {
       final operation = runSaveQueue();
       chapterSaveInFlight.value = operation;
       return operation;
+    }
+
+    Future<bool> flushChapter() async {
+      if (chapterIsComposing()) {
+        return false;
+      }
+      autoSaveTimer.value?.cancel();
+      autoSaveTimer.value = null;
+      final target = syncedChapter.value?.target;
+      try {
+        await saveChapter();
+        return context.mounted &&
+            !chapterIsComposing() &&
+            target == syncedChapter.value?.target;
+      } catch (error, stackTrace) {
+        _log.error(
+          'Chapter save failed id=${target?.chapterId}',
+          error: error,
+          stackTrace: stackTrace,
+        );
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(context.t(LocaleKeys.commonSaveFailed))),
+          );
+        }
+        return false;
+      }
     }
 
     Future<void> saveNovelDescription({bool showSuccess = false}) async {
@@ -1746,14 +1810,17 @@ class NovelEditorPage extends HookConsumerWidget {
       }
 
       final untitledName = context.t(LocaleKeys.commonUntitled);
-      final service = ref.read(
-        workContentServiceProvider((path: path, novelId: novelId)),
-      );
+      final work = localWorkRef(novelId);
       String? parentId;
-      if (selection.value.itemId != null && targetSectionOverride == null) {
-        final currentDoc = await service.documentsService.getDocumentById(
-          selection.value.itemId!,
-        );
+      final selectedId = selection.value.itemId;
+      if (selectedId != null &&
+          targetSectionOverride == null &&
+          _documentTypeForDuplicateTitleSection(targetSection) != null) {
+        final queries = await ref.read(documentQueriesProvider(work).future);
+        final currentDoc = await queries.getDocument((
+          work: work,
+          documentId: selectedId,
+        ));
         if (currentDoc != null && currentDoc.isFolder) {
           parentId = currentDoc.id;
         }
@@ -1798,7 +1865,11 @@ class NovelEditorPage extends HookConsumerWidget {
           // 地图工作台负责创建 world，并在生成或导入时延迟创建 Map。
           return;
         case NovelWorkspaceSection.outlines:
-          createdId = await service.outlineService.createOutline(
+          final commands = await ref.read(
+            outlineCommandsProvider(outlineWork).future,
+          );
+          createdId = await commands.create(
+            outlineWork,
             defaultTitle: untitledName,
           );
           createdSection = NovelWorkspaceSection.outlines;
@@ -1874,17 +1945,20 @@ class NovelEditorPage extends HookConsumerWidget {
         return;
       }
 
-      final service = ref.read(
-        workContentServiceProvider((path: path, novelId: novelId)),
-      );
+      final work = localWorkRef(novelId);
       String? createdId;
       NovelWorkspaceSection? createdSection;
 
       String? parentId;
-      if (selection.value.itemId != null && targetSectionOverride == null) {
-        final currentDoc = await service.documentsService.getDocumentById(
-          selection.value.itemId!,
-        );
+      final selectedId = selection.value.itemId;
+      if (selectedId != null &&
+          targetSectionOverride == null &&
+          _documentTypeForDuplicateTitleSection(targetSection) != null) {
+        final queries = await ref.read(documentQueriesProvider(work).future);
+        final currentDoc = await queries.getDocument((
+          work: work,
+          documentId: selectedId,
+        ));
         if (currentDoc != null && currentDoc.isFolder) {
           parentId = currentDoc.id;
         }
@@ -1894,7 +1968,11 @@ class NovelEditorPage extends HookConsumerWidget {
         case NovelWorkspaceSection.novel_description:
           return;
         case NovelWorkspaceSection.lore:
-          createdId = await service.documentsService.createFolder(
+          final commands = await ref.read(
+            documentCommandsProvider(work).future,
+          );
+          createdId = await commands.createFolder(
+            work,
             type: documentTypeLore,
             parentId: parentId,
             title: folderName,
@@ -1903,7 +1981,11 @@ class NovelEditorPage extends HookConsumerWidget {
         case NovelWorkspaceSection.outlines:
           return;
         case NovelWorkspaceSection.materials:
-          createdId = await service.documentsService.createFolder(
+          final commands = await ref.read(
+            documentCommandsProvider(work).future,
+          );
+          createdId = await commands.createFolder(
+            work,
             type: documentTypeMaterial,
             parentId: parentId,
             title: folderName,
@@ -2034,35 +2116,27 @@ class NovelEditorPage extends HookConsumerWidget {
       );
 
       try {
-        final service = ref.read(
-          workContentServiceProvider((path: path, novelId: novelId)),
+        final importer = await ref.read(
+          localDocumentImportProvider(localWorkRef(novelId)).future,
         );
         final importResult = switch (source) {
-          _DocumentImportSource.file =>
-            await service.documentsService.importFiles(
-              type: type,
-              filePaths: filePaths,
-              parentId: parentId,
-            ),
+          _DocumentImportSource.file => await importer.importFiles(
+            type: type,
+            filePaths: filePaths,
+            parentId: parentId,
+          ),
           _DocumentImportSource.directory => await (() async {
             final importDirectoryPath = directoryPath!;
             final dirName = _pathBaseName(importDirectoryPath);
             if (dirName.isEmpty) {
               return (imported: 0, skipped: 0);
             }
-            final existing = await service.documentsService.getDocumentByTitle(
+            final rootFolderId = await importer.ensureImportFolder(
               type: type,
               title: dirName,
               parentId: parentId,
             );
-            final rootFolderId = existing != null && existing.isFolder
-                ? existing.id
-                : await service.documentsService.createFolder(
-                    type: type,
-                    parentId: parentId,
-                    title: dirName,
-                  );
-            return service.documentsService.importDirectory(
+            return importer.importDirectory(
               type: type,
               directoryPath: importDirectoryPath,
               parentId: rootFolderId,
@@ -2071,7 +2145,6 @@ class NovelEditorPage extends HookConsumerWidget {
         };
 
         if (!context.mounted) return;
-        ref.invalidate(documentsProvider(path: path, type: type));
 
         final message = importResult.skipped > 0
             ? context.t(
@@ -2117,18 +2190,19 @@ class NovelEditorPage extends HookConsumerWidget {
       );
 
       try {
-        final service = ref.read(
-          workContentServiceProvider((path: path, novelId: novelId)),
-        );
         // 多文件导入完成后打开第一个大纲，其余按顺序保留在列表中。
         final fallbackTitle = context.t(LocaleKeys.workspaceNewOutline);
+        final commands = await ref.read(
+          outlineCommandsProvider(outlineWork).future,
+        );
         String? firstOutlineId;
         for (final file in files) {
           final title = _textFileTitle(file.name);
           final outlineTitle = title.isEmpty ? fallbackTitle : title;
           final content = decodeImportedTextBytes(await file.readAsBytes());
-          final outlineId = await service.outlineService.importOutline(
-            title: outlineTitle,
+          final outlineId = await commands.create(
+            outlineWork,
+            defaultTitle: outlineTitle,
             content: content,
           );
           firstOutlineId ??= outlineId;
@@ -2136,7 +2210,6 @@ class NovelEditorPage extends HookConsumerWidget {
         if (!context.mounted || firstOutlineId == null) {
           return;
         }
-        ref.invalidate(outlinesProvider(path));
         if (contentSelection.value is _EditorAiChatExpandedSelection) {
           aiPanelCollapsed.value = false;
         }
@@ -2175,7 +2248,6 @@ class NovelEditorPage extends HookConsumerWidget {
     }
 
     Future<String?> duplicateTitleFieldError({
-      required NovelContentService service,
       required NovelWorkspaceSection section,
       required String title,
       String? parentId,
@@ -2183,7 +2255,8 @@ class NovelEditorPage extends HookConsumerWidget {
     }) async {
       return _duplicateTitleFieldError(
         context: context,
-        service: service,
+        ref: ref,
+        work: localWorkRef(novelId),
         section: section,
         title: title,
         parentId: parentId,
@@ -2197,7 +2270,7 @@ class NovelEditorPage extends HookConsumerWidget {
       );
     }
 
-    Future<bool> saveNewEntry(NovelContentService service) async {
+    Future<bool> saveNewEntry() async {
       final section = selection.value.section;
       late final String newId;
       switch (section) {
@@ -2215,7 +2288,6 @@ class NovelEditorPage extends HookConsumerWidget {
             return false;
           }
           final duplicateError = await duplicateTitleFieldError(
-            service: service,
             section: section,
             title: title,
           );
@@ -2225,7 +2297,12 @@ class NovelEditorPage extends HookConsumerWidget {
             return false;
           }
           final positions = foreshadowPositions.value;
-          newId = await service.createForeshadowing(
+          final work = localWorkRef(novelId);
+          final commands = await ref.read(
+            foreshadowingCommandsProvider(work).future,
+          );
+          newId = await commands.create(
+            work,
             title: title,
             setup: foreshadowSetupController.text,
             payoff: foreshadowPayoffController.text,
@@ -2248,7 +2325,6 @@ class NovelEditorPage extends HookConsumerWidget {
               : documentTypeMaterial;
           final parentId = createDraft.value?.parentId;
           final duplicateError = await duplicateTitleFieldError(
-            service: service,
             section: section,
             title: title,
             parentId: parentId,
@@ -2258,12 +2334,19 @@ class NovelEditorPage extends HookConsumerWidget {
             entryTitleFocusNode.requestFocus();
             return false;
           }
-          newId = await service.documentsService.createDocument(
+          final work = localWorkRef(novelId);
+          final content = entryContentController.text;
+          final category = entryCategoryController.text;
+          final commands = await ref.read(
+            documentCommandsProvider(work).future,
+          );
+          newId = await commands.createDocument(
+            work,
             type: docType,
             parentId: parentId,
             title: title,
-            content: entryContentController.text,
-            category: entryCategoryController.text,
+            content: content,
+            category: category,
           );
         case NovelWorkspaceSection.skills:
         case NovelWorkspaceSection.items:
@@ -2283,7 +2366,6 @@ class NovelEditorPage extends HookConsumerWidget {
             _ => '',
           };
           final duplicateError = await duplicateTitleFieldError(
-            service: service,
             section: section,
             title: title,
           );
@@ -2292,18 +2374,19 @@ class NovelEditorPage extends HookConsumerWidget {
             entryTitleFocusNode.requestFocus();
             return false;
           }
-          newId = await service.createItem(
+          final work = localWorkRef(novelId);
+          final content = entryContentController.text;
+          final category = entryCategoryController.text;
+          final photoIds = itemPhotos.value;
+          final commands = await ref.read(itemCommandsProvider(work).future);
+          newId = await commands.createItem(
+            work,
             type: itemType,
             title: title,
-            content: entryContentController.text,
-            category: entryCategoryController.text,
+            content: content,
+            category: category,
+            photoIds: photoIds,
           );
-          if (itemPhotos.value.isNotEmpty) {
-            await service.updateItemPhotos(
-              entryId: newId,
-              assetIds: itemPhotos.value,
-            );
-          }
         default:
           return false;
       }
@@ -2331,9 +2414,11 @@ class NovelEditorPage extends HookConsumerWidget {
         return Future<bool>.value(false);
       }
       entryTitleFieldError.value = null;
-      final service = ref.read(
-        workContentServiceProvider((path: path, novelId: novelId)),
-      );
+      final session = outlineSession.value;
+      if (session == null || session.target.work != outlineWork) {
+        return Future<bool>.value(false);
+      }
+      final commands = ref.read(outlineCommandsProvider(outlineWork).future);
       final previousSave = outlineSaveChain.value.catchError((
         Object error,
         StackTrace stackTrace,
@@ -2347,19 +2432,14 @@ class NovelEditorPage extends HookConsumerWidget {
       });
       final nextSave = previousSave.then((_) async {
         try {
-          await service.outlineService.saveOutline(draft);
-          // The service may canonicalize a duplicate title. Acknowledge this
-          // saved snapshot by identity, never by comparing the input text.
-          if (context.mounted && identical(pendingOutlineDraft.value, draft)) {
-            final stored = await service.outlineService.getByDocumentId(
-              draft.documentId,
-            );
-            if (context.mounted &&
-                identical(pendingOutlineDraft.value, draft) &&
-                identical(outlineDraft.value, draft)) {
-              pendingOutlineDraft.value = null;
-              outlineDraft.value = stored;
-            }
+          final stored = await session.save(await commands, draft);
+          if (context.mounted &&
+              identical(outlineSession.value, session) &&
+              identical(pendingOutlineDraft.value, draft) &&
+              identical(outlineDraft.value, draft)) {
+            pendingOutlineDraft.value = null;
+            outlineDraft.value = stored;
+            outlineSession.value = OutlineEditSession(outlineWork, stored);
           }
         } catch (error, stackTrace) {
           _log.error(
@@ -2385,14 +2465,10 @@ class NovelEditorPage extends HookConsumerWidget {
         return;
       }
 
-      final service = ref.read(
-        workContentServiceProvider((path: path, novelId: novelId)),
-      );
-
       if (selection.value.isCreating) {
         isSavingEntry.value = true;
         try {
-          final saved = await saveNewEntry(service);
+          final saved = await saveNewEntry();
           if (saved && showSuccess) {
             showSaveSuccess();
           }
@@ -2438,107 +2514,43 @@ class NovelEditorPage extends HookConsumerWidget {
             return;
           case NovelWorkspaceSection.lore:
           case NovelWorkspaceSection.materials:
-            final existing = await service.documentsService.getDocumentById(
-              entryId,
-            );
-            if (existing == null) return;
-            final changeIds = <String>[];
-            final nextTitle = entryTitleController.text.trim();
-            final nextContent = entryContentController.text;
-            final nextCategory = entryCategoryController.text;
-            final resourcePathBase = switch (selection.value.section) {
-              NovelWorkspaceSection.lore => '/lore/$entryId',
-              NovelWorkspaceSection.outlines => '/outlines/$entryId',
-              NovelWorkspaceSection.materials => '/materials/$entryId',
-              _ => '',
-            };
-            if (existing.title != nextTitle) {
-              final duplicateError = await duplicateTitleFieldError(
-                service: service,
-                section: selection.value.section,
-                title: nextTitle,
-                parentId: existing.parentId,
-                excludeId: entryId,
-              );
-              if (duplicateError != null) {
-                entryTitleFieldError.value = duplicateError;
-                entryTitleFocusNode.requestFocus();
-                return;
-              }
-              final change = await overlay.stageTextChange(
-                resourcePath: '$resourcePathBase/title',
-                resourceType: selection.value.section.aiResourceType,
-                resourceId: entryId,
-                field: 'title',
-                oldText: existing.title,
-                newText: nextTitle,
-                source: workingChangeSourceManual,
-                summary: 'Update entry title',
-              );
-              changeIds.add(change.id);
-            }
-            if (existing.content != nextContent) {
-              final change = await overlay.stageTextChange(
-                resourcePath: '$resourcePathBase/content',
-                resourceType: selection.value.section.aiResourceType,
-                resourceId: entryId,
-                field: 'content',
-                oldText: existing.content,
-                newText: nextContent,
-                source: workingChangeSourceManual,
-                summary: 'Update entry content',
-              );
-              changeIds.add(change.id);
-            }
-            if (existing.category != nextCategory) {
-              final change = await overlay.stageTextChange(
-                resourcePath: '$resourcePathBase/category',
-                resourceType: selection.value.section.aiResourceType,
-                resourceId: entryId,
-                field: 'category',
-                oldText: existing.category,
-                newText: nextCategory,
-                source: workingChangeSourceManual,
-                summary: 'Update entry category',
-              );
-              changeIds.add(change.id);
-            }
-            if (changeIds.isNotEmpty) {
-              await overlay.commitManualSave(
-                manualChangeIds: changeIds,
-                resourceScopes: [resourcePathBase],
-                manualMessage: 'history.commit_message.manual_entry_save',
-              );
-            }
-            if (showSuccess) {
-              showSaveSuccess();
-            }
-            return;
           case NovelWorkspaceSection.skills:
           case NovelWorkspaceSection.items:
           case NovelWorkspaceSection.factions:
           case NovelWorkspaceSection.creatures:
-            final existing = await service.getItemById(entryId);
-            if (existing == null) return;
-            final changeIds = <String>[];
-            final nextTitle = entryTitleController.text.trim();
-            final nextContent = entryContentController.text;
-            final nextCategory = entryCategoryController.text;
-            final resourcePathBase = switch (selection.value.section) {
-              NovelWorkspaceSection.lore => '/lore/$entryId',
-              NovelWorkspaceSection.outlines => '/outlines/$entryId',
-              NovelWorkspaceSection.materials => '/materials/$entryId',
-              NovelWorkspaceSection.skills => '/skills/$entryId',
-              NovelWorkspaceSection.items => '/items/$entryId',
-              NovelWorkspaceSection.factions => '/factions/$entryId',
-              NovelWorkspaceSection.creatures => '/creatures/$entryId',
-              _ => '',
-            };
-            if (existing.title != nextTitle) {
+            final section = selection.value.section;
+            final isDocument =
+                _documentTypeForDuplicateTitleSection(section) != null;
+            final baseline = entryBaseline.value;
+            if (baseline == null || baseline.id != entryId) {
+              return;
+            }
+            final work = localWorkRef(novelId);
+            final draft = (
+              id: entryId,
+              title: entryTitleController.text.trim(),
+              content: entryContentController.text,
+              category: entryCategoryController.text,
+            );
+            if (baseline.title != draft.title) {
+              String? parentId;
+              if (isDocument) {
+                final queries = await ref.read(
+                  documentQueriesProvider(work).future,
+                );
+                final current = await queries.getDocument((
+                  work: work,
+                  documentId: entryId,
+                ));
+                if (current == null) {
+                  throw StateError('document.unavailable');
+                }
+                parentId = current.parentId;
+              }
               final duplicateError = await duplicateTitleFieldError(
-                service: service,
-                section: selection.value.section,
-                title: nextTitle,
+                section: section,
+                parentId: parentId,
+                title: draft.title,
                 excludeId: entryId,
               );
               if (duplicateError != null) {
@@ -2546,50 +2558,38 @@ class NovelEditorPage extends HookConsumerWidget {
                 entryTitleFocusNode.requestFocus();
                 return;
               }
-              final change = await overlay.stageTextChange(
-                resourcePath: '$resourcePathBase/title',
-                resourceType: selection.value.section.aiResourceType,
-                resourceId: entryId,
-                field: 'title',
-                oldText: existing.title,
-                newText: nextTitle,
-                source: workingChangeSourceManual,
-                summary: 'Update entry title',
-              );
-              changeIds.add(change.id);
             }
-            if (existing.content != nextContent) {
-              final change = await overlay.stageTextChange(
-                resourcePath: '$resourcePathBase/content',
-                resourceType: selection.value.section.aiResourceType,
-                resourceId: entryId,
-                field: 'content',
-                oldText: existing.content,
-                newText: nextContent,
-                source: workingChangeSourceManual,
-                summary: 'Update entry content',
-              );
-              changeIds.add(change.id);
-            }
-            if (existing.category != nextCategory) {
-              final change = await overlay.stageTextChange(
-                resourcePath: '$resourcePathBase/category',
-                resourceType: selection.value.section.aiResourceType,
-                resourceId: entryId,
-                field: 'category',
-                oldText: existing.category,
-                newText: nextCategory,
-                source: workingChangeSourceManual,
-                summary: 'Update entry category',
-              );
-              changeIds.add(change.id);
-            }
-            if (changeIds.isNotEmpty) {
-              await overlay.commitManualSave(
-                manualChangeIds: changeIds,
-                resourceScopes: [resourcePathBase],
-                manualMessage: 'history.commit_message.manual_entry_save',
-              );
+            if (baseline != draft) {
+              Optional<String> changed(String old, String next) => old == next
+                  ? const Optional.absent()
+                  : Optional.present(next);
+              final title = changed(baseline.title, draft.title);
+              final content = changed(baseline.content, draft.content);
+              final category = changed(baseline.category, draft.category);
+              if (isDocument) {
+                final commands = await ref.read(
+                  documentCommandsProvider(work).future,
+                );
+                await commands.saveDocumentChanges(
+                  (work: work, documentId: entryId),
+                  title: title,
+                  content: content,
+                  category: category,
+                );
+              } else {
+                final commands = await ref.read(
+                  itemCommandsProvider(work).future,
+                );
+                await commands.saveItemChanges(
+                  (work: work, itemId: entryId),
+                  title: title,
+                  content: content,
+                  category: category,
+                );
+              }
+              if (context.mounted && entryBaseline.value == baseline) {
+                entryBaseline.value = draft;
+              }
             }
             if (showSuccess) {
               showSaveSuccess();
@@ -2598,68 +2598,43 @@ class NovelEditorPage extends HookConsumerWidget {
           case NovelWorkspaceSection.characters:
             return;
           case NovelWorkspaceSection.foreshadowings:
-            final existing = await service.getForeshadowingById(entryId);
-            if (existing == null) return;
-            final changeIds = <String>[];
-            final title = entryTitleController.text.trim();
-            final setup = foreshadowSetupController.text;
-            final payoff = foreshadowPayoffController.text;
-            final status = selectedStatus.value;
-            final existingPositions = foreshadowingPositionFields(
-              foreshadowingPositionIdsOf(existing),
-            );
-            final nextPositions = foreshadowingPositionFields(
-              foreshadowPositions.value,
-            );
-            final specs = [
-              ('title', existing.title, title),
-              ('setup', existing.setup, setup),
-              ('payoff', existing.payoff, payoff),
-              ('status', existing.status, status),
-              // overlay 逐字段回放位置；先清后设，避免章节 / 场次短暂同时存在。
-              for (final clearing in [true, false])
-                for (final field in nextPositions.keys)
-                  if ((nextPositions[field] == null) == clearing)
-                    (
-                      field,
-                      existingPositions[field] ?? '',
-                      nextPositions[field] ?? '',
-                    ),
-            ];
-            for (final spec in specs) {
-              if (spec.$2 == spec.$3) continue;
-              if (spec.$1 == 'title') {
-                final duplicateError = await duplicateTitleFieldError(
-                  service: service,
-                  section: selection.value.section,
-                  title: title,
-                  excludeId: entryId,
-                );
-                if (duplicateError != null) {
-                  entryTitleFieldError.value = duplicateError;
-                  foreshadowTitleFocusNode.requestFocus();
-                  return;
-                }
-              }
-              final change = await overlay.stageTextChange(
-                resourcePath: '/foreshadowing/$entryId/${spec.$1}',
-                resourceType: 'foreshadowing',
-                resourceId: entryId,
-                field: spec.$1,
-                oldText: spec.$2,
-                newText: spec.$3,
-                source: workingChangeSourceManual,
-                summary: 'Update foreshadowing ${spec.$1}',
-              );
-              changeIds.add(change.id);
+            final before = savedForeshadowing.value;
+            if (before == null || loadedWorkspaceItemId.value != entryId) {
+              return;
             }
-            if (changeIds.isNotEmpty) {
-              await overlay.commitManualSave(
-                manualChangeIds: changeIds,
-                resourceScopes: ['/foreshadowing/$entryId'],
-                manualMessage:
-                    'history.commit_message.manual_foreshadowing_save',
+            final positions = foreshadowPositions.value;
+            final next = (
+              title: entryTitleController.text.trim(),
+              setup: foreshadowSetupController.text,
+              payoff: foreshadowPayoffController.text,
+              status: selectedStatus.value,
+              setupChapterId: positions.setupChapterId,
+              payoffChapterId: positions.payoffChapterId,
+              setupSceneId: positions.setupSceneId,
+              payoffSceneId: positions.payoffSceneId,
+            );
+            if (before.title != next.title) {
+              final error = await duplicateTitleFieldError(
+                section: NovelWorkspaceSection.foreshadowings,
+                title: next.title,
+                excludeId: entryId,
               );
+              if (error != null) {
+                entryTitleFieldError.value = error;
+                foreshadowTitleFocusNode.requestFocus();
+                return;
+              }
+            }
+            final work = localWorkRef(novelId);
+            final commands = await ref.read(
+              foreshadowingCommandsProvider(work).future,
+            );
+            await commands.saveChanges((
+              work: work,
+              foreshadowingId: entryId,
+            ), ForeshadowingEdit.between(before, next));
+            if (loadedWorkspaceItemId.value == entryId) {
+              savedForeshadowing.value = next;
             }
             if (showSuccess) {
               showSaveSuccess();
@@ -2685,15 +2660,14 @@ class NovelEditorPage extends HookConsumerWidget {
       isApplyingCover.value = true;
       try {
         await ref
-            .read(novelActionsProvider)
+            .read(novelCommandsProvider(localSource))
             .updateNovel(
-              novel: novel,
-              title: novel.title,
-              description: novel.description,
-              coverSourcePath: sourcePath,
-              coverAssetId: assetId,
-              removeCover: false,
-              tags: novel.tags,
+              work: localWorkRef(novel.id),
+              cover: assetId != null
+                  ? Optional.present(NovelCoverAsset(assetId))
+                  : sourcePath != null
+                  ? Optional.present(NovelCoverFile(sourcePath))
+                  : const Optional.absent(),
             );
         if (!context.mounted) {
           return;
@@ -2752,38 +2726,26 @@ class NovelEditorPage extends HookConsumerWidget {
       String characterId,
       String avatarAssetId,
     ) async {
-      final dbPath =
-          contentDatabasePath.value ??
-          novelAsync.asData?.value?.contentDatabasePath;
-      if (dbPath == null) return;
       try {
-        await ref
-            .read(workContentServiceProvider((path: dbPath, novelId: novelId)))
-            .updateCharacterAvatarAndPhotos(
-              entryId: characterId,
-              avatarAssetId: avatarAssetId,
-            );
+        final commands = await ref.read(
+          characterCommandsProvider(localWorkRef(novelId)).future,
+        );
+        await commands.updateCharacterProfile(
+          entryId: characterId,
+          patch: CharacterPatch(
+            avatarAssetId: Optional.present(
+              avatarAssetId.isEmpty ? null : avatarAssetId,
+            ),
+          ),
+        );
       } catch (e, s) {
         _log.error('saveCharacterAvatar FAILED: $e', error: e, stackTrace: s);
       }
     }
 
-    Future<void> saveItemPhotos(String itemId, List<String> photos) async {
-      final dbPath =
-          contentDatabasePath.value ??
-          novelAsync.asData?.value?.contentDatabasePath;
-      if (dbPath == null) return;
-      try {
-        await ref
-            .read(workContentServiceProvider((path: dbPath, novelId: novelId)))
-            .updateItemPhotos(entryId: itemId, assetIds: photos);
-      } catch (e, s) {
-        _log.error('saveItemPhotos FAILED: $e', error: e, stackTrace: s);
-      }
-    }
-
     Future<void> addItemPhoto() async {
       final itemId = selection.value.itemId;
+      final originalDraft = createDraft.value;
       if (itemId == null && !selection.value.isCreating) {
         return;
       }
@@ -2799,17 +2761,26 @@ class NovelEditorPage extends HookConsumerWidget {
 
       isAddingItemPhoto.value = true;
       try {
+        final added = <String>[];
+        final work = localWorkRef(novelId);
+        final commands = itemId == null
+            ? null
+            : await ref.read(itemCommandsProvider(work).future);
         for (final file in files) {
           final savedPath = await saveImageToNovelDir(
             file.path,
             kind: 'item_photo',
           );
           if (savedPath != null) {
-            itemPhotos.value = [...itemPhotos.value, savedPath];
+            added.add(savedPath);
           }
         }
-        if (itemId != null) {
-          await saveItemPhotos(itemId, itemPhotos.value);
+        if (itemId != null && commands != null) {
+          await commands.addPhotos((work: work, itemId: itemId), added);
+        } else if (context.mounted &&
+            selection.value.isCreating &&
+            identical(createDraft.value, originalDraft)) {
+          itemPhotos.value = [...itemPhotos.value, ...added];
         }
       } finally {
         if (context.mounted) {
@@ -2820,30 +2791,20 @@ class NovelEditorPage extends HookConsumerWidget {
 
     Future<void> removeItemPhoto(String path) async {
       final itemId = selection.value.itemId;
-      itemPhotos.value = itemPhotos.value.where((p) => p != path).toList();
-      // 只移除作品引用，图片资产保留在图片库中；物理清理由单独的清理任务处理。
-      if (itemId != null) {
-        await saveItemPhotos(itemId, itemPhotos.value);
+      if (itemId == null) {
+        itemPhotos.value = itemPhotos.value.where((p) => p != path).toList();
+        return;
       }
+      // 只移除条目引用，图片资产保留在图片库中。
+      final work = localWorkRef(novelId);
+      final commands = await ref.read(itemCommandsProvider(work).future);
+      await commands.removePhoto((work: work, itemId: itemId), path);
     }
 
     Future<void> addItemPhotoFromAsset(String assetId, String itemId) async {
-      final dbPath =
-          contentDatabasePath.value ??
-          novelAsync.asData?.value?.contentDatabasePath;
-      if (dbPath == null) {
-        throw StateError('Novel content database is unavailable');
-      }
-      final service = ref.read(
-        workContentServiceProvider((path: dbPath, novelId: novelId)),
-      );
-      await service.addItemPhotos(itemId, [assetId]);
-      if (selection.value.section == NovelWorkspaceSection.items &&
-          selection.value.itemId == itemId) {
-        itemPhotos.value = (await service.getItemById(
-          itemId,
-        ))!.photos!.map((photo) => photo.assetId).toList();
-      }
+      final work = localWorkRef(novelId);
+      final commands = await ref.read(itemCommandsProvider(work).future);
+      await commands.addPhotos((work: work, itemId: itemId), [assetId]);
     }
 
     Future<void> generateItemPhoto(String prompt, String itemId) async {
@@ -2977,17 +2938,10 @@ class NovelEditorPage extends HookConsumerWidget {
     }) async {
       try {
         if (characterId != null && characterId.isNotEmpty) {
-          final dbPath =
-              contentDatabasePath.value ??
-              novelAsync.asData?.value?.contentDatabasePath;
-          if (dbPath == null) {
-            throw StateError('Novel content database is unavailable');
-          }
-          await ref
-              .read(
-                workContentServiceProvider((path: dbPath, novelId: novelId)),
-              )
-              .addCharacterPhotos(characterId, [assetId]);
+          final commands = await ref.read(
+            characterCommandsProvider(localWorkRef(novelId)).future,
+          );
+          await commands.addCharacterPhotos(characterId, [assetId]);
         } else if (itemId != null && itemId.isNotEmpty) {
           await addItemPhotoFromAsset(assetId, itemId);
         }
@@ -3555,6 +3509,9 @@ class NovelEditorPage extends HookConsumerWidget {
           }
           return flushed;
         }
+        if (selection.value.section == NovelWorkspaceSection.chapters) {
+          return flushChapter();
+        }
         await saveCurrentSelection();
         return true;
       }
@@ -3576,9 +3533,7 @@ class NovelEditorPage extends HookConsumerWidget {
       }
       isSavingEntry.value = true;
       try {
-        return await saveNewEntry(
-          ref.read(workContentServiceProvider((path: path, novelId: novelId))),
-        );
+        return await saveNewEntry();
       } finally {
         isSavingEntry.value = false;
       }
@@ -3860,47 +3815,62 @@ class NovelEditorPage extends HookConsumerWidget {
               selectedChapter.id != selectedChapterMeta.id) {
             return null;
           }
-          final nextTitle = selectedChapter.title ?? '';
-          final nextOutline = selectedChapter.outline;
-          final nextContent = selectedChapter.content;
-          syncControllerText(
-            chapterTitleController,
-            nextTitle,
-            focusNode: chapterTitleFocusNode,
-            force: targetChanged,
-          );
-          syncControllerText(
-            chapterOutlineController,
-            nextOutline,
-            focusNode: chapterOutlineFocusNode,
-            force: targetChanged,
-          );
-          final pendingSaveContent =
-              pendingLocalChapterId.value == current.itemId
-              ? pendingLocalChapterContent.value
-              : null;
-          final shouldApplyContent = shouldApplyChapterContentStreamValue(
-            incomingContent: nextContent,
-            controllerContent: chapterContentController.text,
-            lastSyncedContent: lastSyncedChapterContent.value,
-            pendingLocalSaveContent: pendingSaveContent,
-            targetChanged: targetChanged,
-          );
-          if (shouldApplyContent) {
-            syncControllerText(
+          final target = (work: chapterWork, chapterId: selectedChapter.id);
+          final previous = syncedChapter.value;
+          final pending = pendingChapter.value;
+          final changed = targetChanged || previous?.target != target;
+          String mergeField(
+            TextEditingController controller,
+            FocusNode focus,
+            String incoming,
+            String? baseline,
+            String? saving,
+          ) {
+            final echo = pending?.target == target ? saving : null;
+            if (shouldApplyChapterContentStreamValue(
+              incomingContent: incoming,
+              controllerContent: controller.text,
+              lastSyncedContent: baseline,
+              pendingLocalSaveContent: echo,
+              targetChanged: changed,
+            )) {
+              syncControllerText(
+                controller,
+                incoming,
+                focusNode: focus,
+                force: changed,
+                acceptWhileFocused: true,
+              );
+            }
+            return controller.text == incoming || incoming == echo
+                ? incoming
+                : baseline ?? incoming;
+          }
+
+          syncedChapter.value = (
+            target: target,
+            title: mergeField(
+              chapterTitleController,
+              chapterTitleFocusNode,
+              selectedChapter.title ?? '',
+              previous?.title,
+              pending?.title,
+            ),
+            outline: mergeField(
+              chapterOutlineController,
+              chapterOutlineFocusNode,
+              selectedChapter.outline,
+              previous?.outline,
+              pending?.outline,
+            ),
+            content: mergeField(
               chapterContentController,
-              nextContent,
-              focusNode: chapterContentFocusNode,
-              force: targetChanged,
-              acceptWhileFocused: true,
-            );
-          }
-          // 只把实际接收的外部正文或本地保存回声推进为同步基线。编辑器有未保存
-          // 输入时，外部写入不覆盖 controller，也不能冒充它已经接受过的内容。
-          if (chapterContentController.text == nextContent ||
-              nextContent == pendingSaveContent) {
-            lastSyncedChapterContent.value = nextContent;
-          }
+              chapterContentFocusNode,
+              selectedChapter.content,
+              previous?.content,
+              pending?.content,
+            ),
+          );
           chapterNumber.value =
               selectedChapterMeta.chapterNum ?? selectedChapter.chapterNum;
           loadedWorkspaceSection.value = current.section;
@@ -3937,41 +3907,73 @@ class NovelEditorPage extends HookConsumerWidget {
         }
         var didLoadWorkspaceTarget = false;
 
-        void syncEntryTextFields({
-          required String title,
-          required String content,
-          String category = '',
-        }) {
+        String syncField(
+          TextEditingController controller,
+          FocusNode focus,
+          String? saved,
+          String next,
+        ) {
+          if (!targetChanged &&
+              saved != null &&
+              controller.text != saved &&
+              controller.text != next) {
+            return saved;
+          }
           syncControllerText(
-            entryTitleController,
-            title,
-            focusNode: entryTitleFocusNode,
+            controller,
+            next,
+            focusNode: focus,
             force: targetChanged,
           );
-          syncControllerText(
-            entryContentController,
-            content,
-            focusNode: entryContentFocusNode,
-            force: targetChanged,
-          );
-          syncControllerText(
-            entryCategoryController,
-            category,
-            focusNode: entryCategoryFocusNode,
-            force: targetChanged,
+          return controller.text;
+        }
+
+        void syncEntryTextFields(
+          String id,
+          String title,
+          String content,
+          String category,
+        ) {
+          // 外部快照只刷新未修改的字段，保留仍待保存的本地草稿。
+          final previous = entryBaseline.value;
+          entryBaseline.value = (
+            id: id,
+            title: syncField(
+              entryTitleController,
+              entryTitleFocusNode,
+              previous?.title,
+              title,
+            ),
+            content: syncField(
+              entryContentController,
+              entryContentFocusNode,
+              previous?.content,
+              content,
+            ),
+            category: syncField(
+              entryCategoryController,
+              entryCategoryFocusNode,
+              previous?.category,
+              category,
+            ),
           );
           didLoadWorkspaceTarget = true;
         }
 
-        if (section == NovelWorkspaceSection.lore) {
-          final item = worldbuildingAsync.asData?.value
+        if (section == NovelWorkspaceSection.lore ||
+            section == NovelWorkspaceSection.materials) {
+          final docs = section == NovelWorkspaceSection.lore
+              ? worldbuildingAsync
+              : materialsAsync;
+          final item = docs.asData?.value
               .where((entry) => entry.id == itemId)
               .firstOrNull;
           if (item != null) {
             syncEntryTextFields(
-              title: item.title,
-              content: item.content,
-              category: item.category,
+              item.id,
+              item.title,
+              item.content,
+              item.category,
             );
           }
         } else if (section == NovelWorkspaceSection.outlines) {
@@ -3981,20 +3983,10 @@ class NovelEditorPage extends HookConsumerWidget {
           if (item != null) {
             if (targetChanged || pendingOutlineDraft.value == null) {
               outlineDraft.value = item;
+              outlineSession.value = OutlineEditSession(outlineWork, item);
               pendingOutlineDraft.value = null;
             }
             didLoadWorkspaceTarget = true;
-          }
-        } else if (section == NovelWorkspaceSection.materials) {
-          final item = materialsAsync.asData?.value
-              .where((entry) => entry.id == itemId)
-              .firstOrNull;
-          if (item != null) {
-            syncEntryTextFields(
-              title: item.title,
-              content: item.content,
-              category: item.category,
-            );
           }
         } else if (isCompendiumSection(section)) {
           final entries = switch (section) {
@@ -4008,9 +4000,10 @@ class NovelEditorPage extends HookConsumerWidget {
               .firstOrNull;
           if (item != null) {
             syncEntryTextFields(
-              title: item.title,
-              content: item.content,
-              category: item.category,
+              item.id,
+              item.title,
+              item.content,
+              item.category,
             );
             itemPhotos.value =
                 item.photos?.map((photo) => photo.assetId).toList() ??
@@ -4021,26 +4014,55 @@ class NovelEditorPage extends HookConsumerWidget {
               .where((entry) => entry.id == itemId)
               .firstOrNull;
           if (item != null) {
-            syncControllerText(
-              entryTitleController,
-              item.title,
-              focusNode: foreshadowTitleFocusNode,
-              force: targetChanged,
+            final previous = savedForeshadowing.value;
+            final latest = foreshadowingPositionIdsOf(item);
+            final original = previous == null
+                ? null
+                : (
+                    setupChapterId: previous.setupChapterId,
+                    payoffChapterId: previous.payoffChapterId,
+                    setupSceneId: previous.setupSceneId,
+                    payoffSceneId: previous.payoffSceneId,
+                  );
+            if (targetChanged ||
+                previous == null ||
+                selectedStatus.value == previous.status) {
+              selectedStatus.value = item.status;
+            }
+            final baselinePositions =
+                targetChanged ||
+                    original == null ||
+                    foreshadowPositions.value == original
+                ? latest
+                : original;
+            if (baselinePositions == latest) {
+              foreshadowPositions.value = latest;
+            }
+            savedForeshadowing.value = (
+              title: syncField(
+                entryTitleController,
+                foreshadowTitleFocusNode,
+                previous?.title,
+                item.title,
+              ),
+              setup: syncField(
+                foreshadowSetupController,
+                foreshadowSetupFocusNode,
+                previous?.setup,
+                item.setup,
+              ),
+              payoff: syncField(
+                foreshadowPayoffController,
+                foreshadowPayoffFocusNode,
+                previous?.payoff,
+                item.payoff,
+              ),
+              status: item.status,
+              setupChapterId: baselinePositions.setupChapterId,
+              payoffChapterId: baselinePositions.payoffChapterId,
+              setupSceneId: baselinePositions.setupSceneId,
+              payoffSceneId: baselinePositions.payoffSceneId,
             );
-            syncControllerText(
-              foreshadowSetupController,
-              item.setup,
-              focusNode: foreshadowSetupFocusNode,
-              force: targetChanged,
-            );
-            syncControllerText(
-              foreshadowPayoffController,
-              item.payoff,
-              focusNode: foreshadowPayoffFocusNode,
-              force: targetChanged,
-            );
-            selectedStatus.value = item.status;
-            foreshadowPositions.value = foreshadowingPositionIdsOf(item);
             didLoadWorkspaceTarget = true;
           }
         }
@@ -4080,24 +4102,22 @@ class NovelEditorPage extends HookConsumerWidget {
     useOnListenableChange(foreshadowPayoffController, scheduleAutoSave);
 
     // 清理自动保存定时器
-    final outlineServiceForExit = databasePath == null
-        ? null
-        : ref
-              .watch(
-                workContentServiceProvider((
-                  path: databasePath,
-                  novelId: novelId,
-                )),
-              )
-              .outlineService;
+    final outlineContainer = ProviderScope.containerOf(context, listen: false);
     useEffect(
       () => () {
         autoSaveTimer.value?.cancel();
         final draft = pendingOutlineDraft.value;
-        if (draft != null && outlineServiceForExit != null) {
+        final session = outlineSession.value;
+        if (draft != null &&
+            session != null &&
+            session.target.work == outlineWork) {
+          final commands = outlineContainer.read(
+            outlineCommandsProvider(outlineWork).future,
+          );
           unawaited(
             outlineSaveChain.value
-                .then((_) => outlineServiceForExit.saveOutline(draft))
+                .then((_) async => session.save(await commands, draft))
+                .then<void>((_) {})
                 .catchError((Object error, StackTrace stackTrace) {
                   _log.error(
                     'Outline exit save failed id=${draft.documentId}',
@@ -4108,7 +4128,7 @@ class NovelEditorPage extends HookConsumerWidget {
           );
         }
       },
-      [outlineServiceForExit],
+      [outlineContainer, outlineWork],
     );
 
     useEffect(() {
@@ -4472,6 +4492,14 @@ class NovelEditorPage extends HookConsumerWidget {
                   },
                 );
 
+                void openProductionChat() {
+                  if (isChatFloating) {
+                    productionChatNotifier.setOpen(true);
+                  } else {
+                    aiPanelCollapsed.value = false;
+                  }
+                }
+
                 final workspaceContent = NovelWorkspacePanel(
                   productionChat: isChatFloating
                       ? FloatingAiChat(
@@ -4494,6 +4522,16 @@ class NovelEditorPage extends HookConsumerWidget {
                   },
                   novel: novel,
                   selection: selection.value,
+                  onAddProductionFrame: (reference, caption, image) {
+                    openProductionChat();
+                    return AiChatFrameDraft.append(
+                      context,
+                      pendingShortcutDraft,
+                      reference,
+                      caption,
+                      image,
+                    );
+                  },
                   onProductionPrompt:
                       (
                         prompt, {
@@ -4503,11 +4541,7 @@ class NovelEditorPage extends HookConsumerWidget {
                         effort,
                         references = const [],
                       }) {
-                        if (isChatFloating) {
-                          productionChatNotifier.setOpen(true);
-                        } else {
-                          aiPanelCollapsed.value = false;
-                        }
+                        openProductionChat();
                         // 文本节点输入框选了模型：用它新开对话并直接发送。
                         if (model != null) {
                           pendingHandoffDraft.value = AiChatHandoffDraft(
@@ -4638,12 +4672,7 @@ class NovelEditorPage extends HookConsumerWidget {
                     scheduleAutoSave();
                   },
                   onSaveChapter: () => saveChapter(showSuccess: true),
-                  onFlushChapterForHighlight: () async {
-                    autoSaveTimer.value?.cancel();
-                    autoSaveTimer.value = null;
-                    await saveChapter();
-                    return true;
-                  },
+                  onFlushChapter: flushChapter,
                   onSaveEntry: () => saveEntry(showSuccess: true),
                   onDiscardCreateDraft: discardCreateDraft,
                   onStatusChanged: (value) {
@@ -5321,24 +5350,27 @@ class NovelEditorPage extends HookConsumerWidget {
                                     await createEntry(novel);
                                   },
                                   onDeleteDocument: (documentId) async {
-                                    final path = databasePath;
-
-                                    final service = ref.read(
-                                      workContentServiceProvider((
-                                        path: path,
-                                        novelId: novelId,
-                                      )),
+                                    final work = localWorkRef(novelId);
+                                    final target = (
+                                      work: work,
+                                      documentId: documentId,
                                     );
-                                    final doc = await service.documentsService
-                                        .getDocumentById(documentId);
-
-                                    if (doc != null && doc.isFolder) {
-                                      await service.documentsService
-                                          .deleteDocumentRecursive(documentId);
-                                    } else {
-                                      await service.documentsService
-                                          .deleteDocument(documentId);
+                                    final queries = await ref.read(
+                                      documentQueriesProvider(work).future,
+                                    );
+                                    final doc = await queries.getDocument(
+                                      target,
+                                    );
+                                    if (doc == null || !context.mounted) {
+                                      return;
                                     }
+                                    final commands = await ref.read(
+                                      documentCommandsProvider(work).future,
+                                    );
+                                    await commands.deleteDocument(
+                                      target,
+                                      recursive: doc.isFolder,
+                                    );
 
                                     if (!context.mounted) {
                                       return;
@@ -5351,29 +5383,25 @@ class NovelEditorPage extends HookConsumerWidget {
                                   },
                                   onRenameDocument:
                                       (documentId, newTitle, {category}) async {
-                                        final path = databasePath;
-
-                                        final service = ref.read(
-                                          workContentServiceProvider((
-                                            path: path,
-                                            novelId: novelId,
-                                          )),
-                                        );
-                                        final doc = await service
-                                            .documentsService
-                                            .getDocumentById(documentId);
-
-                                        if (doc == null) {
-                                          return;
-                                        }
+                                        final work = localWorkRef(novelId);
                                         try {
-                                          await service.documentsService
-                                              .updateDocument(
-                                                id: documentId,
-                                                title: newTitle,
-                                                content: doc.content,
-                                                category: category,
-                                              );
+                                          final commands = await ref.read(
+                                            documentCommandsProvider(
+                                              work,
+                                            ).future,
+                                          );
+                                          await commands.updateDocument(
+                                            (
+                                              work: work,
+                                              documentId: documentId,
+                                            ),
+                                            title: Optional.ofNullable(
+                                              newTitle,
+                                            ),
+                                            category: Optional.ofNullable(
+                                              category,
+                                            ),
+                                          );
                                         } on ArgumentError {
                                           rethrow;
                                         } catch (error, stackTrace) {
@@ -5385,50 +5413,40 @@ class NovelEditorPage extends HookConsumerWidget {
                                           );
                                           rethrow;
                                         }
-                                        if (!context.mounted) {
-                                          return;
-                                        }
-                                        if (selection.value.itemId !=
-                                            documentId) {
-                                          return;
-                                        }
-                                        isSyncingControllerText.value = true;
-                                        try {
-                                          entryTitleController.text = newTitle;
-                                          if (category != null) {
-                                            entryCategoryController.text =
-                                                category;
-                                          }
-                                        } finally {
-                                          isSyncingControllerText.value = false;
-                                        }
                                       },
                                   onDeleteItem: (section, itemId) async {
-                                    final path = databasePath;
-                                    final service = ref.read(
-                                      workContentServiceProvider((
-                                        path: path,
-                                        novelId: novelId,
-                                      )),
-                                    );
                                     // 侧边栏中通过 onDeleteItem 删除的 section 必须在这里显式分派。
                                     // 新增 workspace 页面若复用 onDeleteItem，必须补充对应 case；
                                     // 文档、章节、地图地点分别走 onDeleteDocument/onDeleteChapter/地图删除回调。
                                     switch (section) {
                                       case NovelWorkspaceSection.outlines:
-                                        await service.outlineService
-                                            .deleteOutline(itemId);
+                                        final commands = await ref.read(
+                                          outlineCommandsProvider(
+                                            outlineWork,
+                                          ).future,
+                                        );
+                                        await commands.delete((
+                                          work: outlineWork,
+                                          documentId: itemId,
+                                        ));
                                         if (!context.mounted) {
                                           return;
                                         }
                                         if (selection.value.itemId == itemId) {
                                           outlineDraft.value = null;
+                                          pendingOutlineDraft.value = null;
+                                          outlineSession.value = null;
                                           selection.value = WorkspaceSelection(
                                             section: section,
                                           );
                                         }
                                       case NovelWorkspaceSection.characters:
-                                        await service.deleteCharacterProfile(
+                                        final commands = await ref.read(
+                                          characterCommandsProvider(
+                                            localWorkRef(novelId),
+                                          ).future,
+                                        );
+                                        await commands.deleteCharacterProfile(
                                           itemId,
                                         );
                                         if (!context.mounted) {
@@ -5440,9 +5458,16 @@ class NovelEditorPage extends HookConsumerWidget {
                                           );
                                         }
                                       case NovelWorkspaceSection.foreshadowings:
-                                        await service.deleteForeshadowing(
-                                          itemId,
+                                        final work = localWorkRef(novelId);
+                                        final commands = await ref.read(
+                                          foreshadowingCommandsProvider(
+                                            work,
+                                          ).future,
                                         );
+                                        await commands.delete((
+                                          work: work,
+                                          foreshadowingId: itemId,
+                                        ));
                                         if (!context.mounted) {
                                           return;
                                         }
@@ -5455,7 +5480,14 @@ class NovelEditorPage extends HookConsumerWidget {
                                       case NovelWorkspaceSection.items:
                                       case NovelWorkspaceSection.factions:
                                       case NovelWorkspaceSection.creatures:
-                                        await service.deleteItem(itemId);
+                                        final work = localWorkRef(novelId);
+                                        final commands = await ref.read(
+                                          itemCommandsProvider(work).future,
+                                        );
+                                        await commands.deleteItem((
+                                          work: work,
+                                          itemId: itemId,
+                                        ));
                                         if (!context.mounted) {
                                           return;
                                         }
@@ -5468,12 +5500,10 @@ class NovelEditorPage extends HookConsumerWidget {
                                     }
                                   },
                                   onDeleteChapter: (chapterId) async {
-                                    final path = databasePath;
-                                    final service = ref.read(
-                                      workContentServiceProvider((
-                                        path: path,
-                                        novelId: novelId,
-                                      )),
+                                    final commands = await ref.read(
+                                      chapterCommandsProvider(
+                                        chapterWork,
+                                      ).future,
                                     );
                                     final deletingIds = {
                                       chapterId,
@@ -5481,7 +5511,10 @@ class NovelEditorPage extends HookConsumerWidget {
                                         if (chapter.parentId == chapterId)
                                           chapter.id,
                                     };
-                                    await service.deleteChapter(chapterId);
+                                    await commands.deleteChapter((
+                                      work: chapterWork,
+                                      chapterId: chapterId,
+                                    ));
                                     if (!context.mounted) {
                                       return;
                                     }
@@ -5539,29 +5572,26 @@ class NovelEditorPage extends HookConsumerWidget {
                                     }
                                   },
                                   onMoveToVolume: (chapterId, volumeId) async {
-                                    final path = databasePath;
-                                    await ref
-                                        .read(
-                                          workContentServiceProvider((
-                                            path: path,
-                                            novelId: novelId,
-                                          )),
-                                        )
-                                        .moveToVolume(chapterId, volumeId);
+                                    final commands = await ref.read(
+                                      chapterCommandsProvider(
+                                        chapterWork,
+                                      ).future,
+                                    );
+                                    await commands.moveToVolume((
+                                      work: chapterWork,
+                                      chapterId: chapterId,
+                                    ), volumeId);
                                   },
                                   onUpdateChapterStat: (chapterId, stat) async {
-                                    final path = databasePath;
-                                    await ref
-                                        .read(
-                                          workContentServiceProvider((
-                                            path: path,
-                                            novelId: novelId,
-                                          )),
-                                        )
-                                        .updateChapterStat(
-                                          chapterId: chapterId,
-                                          stat: stat,
-                                        );
+                                    final commands = await ref.read(
+                                      chapterCommandsProvider(
+                                        chapterWork,
+                                      ).future,
+                                    );
+                                    await commands.updateChapterStat((
+                                      work: chapterWork,
+                                      chapterId: chapterId,
+                                    ), stat: stat);
                                   },
                                   onPublishChapter: onPublishChapter,
                                   aiChatSessions: aiChatSessions,
@@ -5859,8 +5889,8 @@ class NovelEditorPage extends HookConsumerWidget {
                                 final chatSessionId = activeAiSessionId.value;
                                 try {
                                   await ref
-                                      .read(novelActionsProvider)
-                                      .clearNovelDraft(novel.id);
+                                      .read(novelCommandsProvider(localSource))
+                                      .clearNovelDraft(localWorkRef(novel.id));
                                 } on NovelTitleConflictException catch (error) {
                                   if (!context.mounted) {
                                     return;

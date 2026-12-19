@@ -49,7 +49,7 @@
 {"command":"production","subcommand":"canvas-preview","options":{"episode_id":"{episode_id}"}}
 ```
 
-按类型移除使用 `remove_types`，取值为 `video`、`image`、`audio`、`staging`、`media`、`text`。只有用户明确要清理相应范围时才执行，比如：
+按类型移除使用 `remove_types`，取值为 `video`、`image`、`audio`、`staging`、`media`、`text`、`editing`。只有用户明确要清理相应范围时才执行，比如：
 
 ```json
 {"path":"/episodes/{episode_id}/production/canvas","fields":{"remove_types":["staging"]}}
@@ -61,6 +61,10 @@
 
 素材输入、生成、任务记录与结果采用按分镜与媒体节点附件执行，不把保存布局说成已生成视频。
 
+
+## 剪辑节点
+
+剪辑归本集制作画布。在节点集合中 Create `type=editing` 创建空时间线，或用 `Run editing create` 并传当前集的 `episode_id` 和所需画幅。读取已有节点后，用其 `ref_id` 作为 `editing_id` 继续编辑。`Run editing export` 在同一画布创建关联的成片节点。具体命令见「媒体处理与剪辑」。
 
 ## 文本节点
 
@@ -91,7 +95,7 @@
 | 静音 `mute-video` | `node_id`；必须有音轨，生成无声视频副本 |
 | 裁剪 `trim-video` | `node_id`、整数 `start_ms` 和 `end_ms`；`0 ≤ start_ms < end_ms ≤ 实测时长`，左闭右开，不改剪辑时间线 |
 
-除此表外不接收其他参数。Windows/macOS 支持视频处理，Android 返回 unsupported。这些命令只处理当前作品内的节点素材，无需 files.read 审批。执行时解析当前采用的视频并检查素材有效性；处理开始后的节点编辑不触发快照冲突或二次确认。
+除此表外不接收其他参数。这些命令只处理当前作品内的节点素材，无需 files.read 审批。执行时解析当前采用的视频并检查素材有效性；处理开始后的节点编辑不触发快照冲突或二次确认。
 
 ```json
 {"command":"production","subcommand":"capture-frame","options":{"node_id":"{node_id}","position":"last"}}
@@ -99,7 +103,7 @@
 
 后台返回 run_id 后，使用 `Run operations read/wait/cancel` 跟踪同一次操作，不重复提交来查询。最终 result 含 source_node_id、source_asset_id、outputs；每项含 node_id、node_path、type、asset_id、file_path 及可用的 width/height/duration_ms，node_path 与画布读取结果中的节点路径一致。以最终 ok 和状态判断成功；取消等待媒体执行退出，已完成输出仍保留并返回。若资产登记后节点挂接失败，registered_assets 保留已登记的资产身份，不能把它当作已完成节点或盲目重试。
 
-只检查少量画面时优先 `Run ffmpeg frames`，检查拼图不是正式首尾帧。需要让实际尾帧继续作为下一段输入时：读取并确认源视频的实际采用结果 → capture-frame position=last → 等待最终图片节点与资产 → 将所得节点作为下一段的生成输入写入 `inputs`。派生来源边本身不等于下一段的生成输入。首尾帧读取与输入绑定不会自动提交生成。
+只检查少量画面时优先 `Run ffmpeg frames`，检查拼图不是正式首尾帧。需要从前段视频取衔接帧时：确认源视频实际采用结果 → 挑选动作完整、画面清晰的出点时刻（末帧干净用 `capture-frame position=last`，末帧糊、切黑或多余收势时先抽帧定位再用 `position=at` + `at_ms`）→ 等待最终图片节点与资产。若下段同机位续拍，直接将该节点作为 `first_frame` 写入 `inputs` 并对齐起始提示词；若下段需换机位、换景别或切画风，先以该帧配合布局参考经图片生成或 `derive-view` 产出并验收目标首帧，再将新关键帧绑为下段 `first_frame`。派生来源边本身不等于下一段的生成输入；取帧与绑定不会自动提交生成。
 
 
 ## 图片派生、预设与宫格

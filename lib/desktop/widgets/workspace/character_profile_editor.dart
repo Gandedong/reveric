@@ -20,6 +20,9 @@
 //   .agents/rules/state-management.md
 //   .agents/rules/design-system.md
 //   .agents/rules/hooks.md
+import '../../../shared/models/optional.dart';
+import '../../../shared/models/character_patch.dart';
+import '../../../shared/models/work_ref.dart';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -521,8 +524,8 @@ class CharacterProfileEditor extends HookConsumerWidget {
     final isScreenplay = novel?.contentKind == contentKindScreenplay;
 
     // Watch chapters for the chapter selector
-    final chaptersAsync = currentDatabasePath != null && !isScreenplay
-        ? ref.watch(chaptersProvider(currentDatabasePath))
+    final chaptersAsync = novel != null && !isScreenplay
+        ? ref.watch(chapterTreeProvider(localWorkRef(novel!.id)))
         : null;
     final chapters = chaptersAsync?.value ?? const [];
 
@@ -532,12 +535,11 @@ class CharacterProfileEditor extends HookConsumerWidget {
         .firstOrNull;
 
     // 关系条数只用于锚点栏角标；新建态还没有实体 id，直接记 0。
-    final relationCount =
-        (selectedItemId != null && currentDatabasePath != null)
+    final relationCount = (selectedItemId != null && novel != null)
         ? (ref
                   .watch(
                     entityRelationsProvider(
-                      path: currentDatabasePath,
+                      work: localWorkRef(novel!.id),
                       entityType: entityTypeCharacter,
                       entityId: selectedItemId,
                     ),
@@ -660,9 +662,10 @@ class CharacterProfileEditor extends HookConsumerWidget {
                           chapterLink:
                               !isScreenplay &&
                                   selectedItemId != null &&
-                                  currentDatabasePath != null
+                                  currentDatabasePath != null &&
+                                  novel != null
                               ? _CharacterChapterLink(
-                                  databasePath: currentDatabasePath,
+                                  novelId: novel!.id,
                                   characterId: selectedItemId,
                                   firstAppearChapterId:
                                       selectedCharacter?.firstAppearChapterId,
@@ -677,11 +680,9 @@ class CharacterProfileEditor extends HookConsumerWidget {
                           CharacterProfileSectionId.relations,
                         ),
                         section: characterProfileSections[6],
-                        child:
-                            selectedItemId != null &&
-                                currentDatabasePath != null
+                        child: selectedItemId != null && novel != null
                             ? CharacterRelationsOverview(
-                                databasePath: currentDatabasePath,
+                                work: localWorkRef(novel!.id),
                                 characterId: selectedItemId,
                                 onOpenGraph: onOpenEntityGraph,
                               )
@@ -1137,14 +1138,14 @@ class _CharacterImageBand extends StatelessWidget {
 
 class _CharacterChapterLink extends HookConsumerWidget {
   const _CharacterChapterLink({
-    required this.databasePath,
+    required this.novelId,
     required this.characterId,
     required this.firstAppearChapterId,
     required this.chapters,
     this.onNavigateToChapter,
   });
 
-  final String databasePath;
+  final String novelId;
   final String characterId;
   final String? firstAppearChapterId;
   final List<Chapter> chapters;
@@ -1178,12 +1179,14 @@ class _CharacterChapterLink extends HookConsumerWidget {
                   chapters: chapters,
                   onNavigate: onNavigateToChapter,
                   onChanged: (chapterId) async {
-                    final service = ref.read(
-                      novelContentServiceProvider(databasePath),
+                    final commands = await ref.read(
+                      characterCommandsProvider(localWorkRef(novelId)).future,
                     );
-                    await service.updateCharacterFirstAppearChapter(
-                      characterId: characterId,
-                      firstAppearChapterId: chapterId,
+                    await commands.updateCharacterProfile(
+                      entryId: characterId,
+                      patch: CharacterPatch(
+                        firstAppearChapterId: Optional.present(chapterId),
+                      ),
                     );
                   },
                   contentPadding: const EdgeInsets.symmetric(

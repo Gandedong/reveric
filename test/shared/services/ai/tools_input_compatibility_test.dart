@@ -10,10 +10,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:reveric/shared/database/app_database.dart';
 import 'package:reveric/shared/database/novel_content_database.dart';
 import 'package:reveric/shared/services/ai/tools.dart';
-import 'package:reveric/shared/services/novel_actions.dart';
 import 'package:reveric/shared/services/novel_content.dart';
 import 'package:reveric/shared/services/working_overlay.dart';
 import '../../../helpers/working_change_test_helper.dart';
+import '../../../helpers/novel_write_fixture.dart';
 
 void main() {
   group('AI tool input compatibility', () {
@@ -26,12 +26,13 @@ void main() {
     setUp(() {
       db = NovelContentDatabase.forTest(NativeDatabase.memory());
       appDb = AppDatabase.forTest(NativeDatabase.memory());
-      contentService = NovelContentService(db);
+      contentService = NovelContentService(db, novelId: 'current');
 
       overlay = WorkingOverlayService(
         db,
         contentService,
-        novelActionsService: NovelActionsService(appDb),
+        novelWriteService: buildNovelWriteService(appDb),
+        readNovel: appDb.novelDao.get,
       );
       toolManager = AiToolManager(
         contentService,
@@ -1354,10 +1355,7 @@ void main() {
           name: 'Write',
           input: {
             'path': 'items/$itemId',
-            'fields': {
-              'content': '新内容',
-              'photos': ['/tmp/item.png'],
-            },
+            'fields': {'content': '新内容', 'word_count': 3},
           },
           callId: 'call_write_item_bulk_ignored_fields_test',
         );

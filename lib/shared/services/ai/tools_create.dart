@@ -525,7 +525,8 @@ mixin _AiToolManagerCreateMixin
       targetPath,
     );
     final duplicateTitleError = await _validateDocumentTitleAvailable(
-      contentService: _contentService,
+      queries: _documentQueries,
+      work: _work,
       collection: collection,
       documentType: documentType,
       title: targetTitle,
@@ -539,7 +540,8 @@ mixin _AiToolManagerCreateMixin
 
     if (createFolder) {
       try {
-        final newId = await _contentService.documentsService.createFolder(
+        final newId = await _documentCommands.createFolder(
+          _work,
           type: documentType,
           parentId: parentResult.parentId,
           title: targetTitle,
@@ -570,7 +572,8 @@ mixin _AiToolManagerCreateMixin
     final content = fields['content'] as String? ?? '';
     final category = fields['category'] as String? ?? '';
     try {
-      final newId = await _contentService.documentsService.createDocument(
+      final newId = await _documentCommands.createDocument(
+        _work,
         type: documentType,
         parentId: parentResult.parentId,
         title: targetTitle,
@@ -625,8 +628,11 @@ mixin _AiToolManagerCreateMixin
     final createdFolders = <String>[];
     for (final segment in parentPath) {
       currentPath.add(segment);
-      final existing = await _contentService.documentsService
-          .getDocumentByNamePath(type: documentType, namePath: currentPath);
+      final existing = await _documentQueries.findByNamePath(
+        _work,
+        type: documentType,
+        namePath: currentPath,
+      );
       if (existing != null) {
         if (!existing.isFolder) {
           final pathStr = currentPath.join('/');
@@ -644,7 +650,8 @@ mixin _AiToolManagerCreateMixin
       }
 
       try {
-        parentId = await _contentService.documentsService.createFolder(
+        parentId = await _documentCommands.createFolder(
+          _work,
           type: documentType,
           parentId: parentId,
           title: segment,
@@ -710,9 +717,10 @@ mixin _AiToolManagerCreateMixin
         ? null
         : volumeValue;
     String? parentId;
-    int siblingOrder;
     if (requestedVolumeId != null) {
-      final volume = await _contentService.getChapterById(requestedVolumeId);
+      final volume = await _chapterQueries.getChapterById(
+        _chapterRef(requestedVolumeId),
+      );
       if (volume == null) {
         return AiToolManager._structuredWriteError(
           path: 'chapters',
@@ -730,11 +738,8 @@ mixin _AiToolManagerCreateMixin
         );
       }
       parentId = volume.id;
-      siblingOrder = await _contentService.getNextSiblingOrderInVolume(
-        volume.id,
-      );
     } else {
-      final chapters = await _contentService.getChapters();
+      final chapters = await _chapterQueries.getChapterTree(_work);
       final latestChapter = chapters
           .where((chapter) => chapter.isNumberedChapter)
           .fold<Chapter?>(
@@ -747,21 +752,10 @@ mixin _AiToolManagerCreateMixin
           );
       if (latestChapter != null) {
         parentId = latestChapter.parentId;
-        siblingOrder = parentId == null
-            ? await _contentService.getNextSiblingOrderAtRoot()
-            : await _contentService.getNextSiblingOrderInVolume(parentId);
       } else {
         final volumes = chapters.where((c) => c.isVolume).toList()
           ..sort((a, b) => a.siblingOrder.compareTo(b.siblingOrder));
-        if (volumes.isEmpty) {
-          siblingOrder = await _contentService.getNextSiblingOrderAtRoot();
-        } else {
-          final lastVolume = volumes.last;
-          parentId = lastVolume.id;
-          siblingOrder = await _contentService.getNextSiblingOrderInVolume(
-            lastVolume.id,
-          );
-        }
+        parentId = volumes.lastOrNull?.id;
       }
     }
 
@@ -769,14 +763,10 @@ mixin _AiToolManagerCreateMixin
     final content = input['content'] as String? ?? '';
     final brief = input['brief'] as String? ?? '';
 
-    final newId = await _contentService.createChapter(
-      siblingOrder: siblingOrder,
+    final newId = await _chapterCommands.createChapter(
+      _work,
       title: title,
       parentId: parentId,
-    );
-    await _contentService.updateChapterContent(
-      chapterId: newId,
-      title: title,
       outline: outline,
       content: content,
       brief: brief,
@@ -824,7 +814,8 @@ mixin _AiToolManagerCreateMixin
   ) async {
     final title = input['title'] as String;
     final outline = input['outline'] as String? ?? '';
-    final newId = await _contentService.createVolume(
+    final newId = await _chapterCommands.createVolume(
+      _work,
       title: title,
       description: outline.isEmpty ? null : outline,
     );
@@ -884,7 +875,7 @@ mixin _AiToolManagerCreateMixin
     }
     late final String newId;
     try {
-      newId = await _contentService.createCharacterProfile(
+      newId = await _characterCommands.createCharacterProfile(
         name: name,
         role: finalRole,
         gender: finalGender,
@@ -939,9 +930,9 @@ mixin _AiToolManagerCreateMixin
       summary: 'AI created character $name',
     );
     if (avatarAssetId != null && avatarAssetId.isNotEmpty) {
-      await _contentService.updateCharacterAvatarAndPhotos(
+      await _characterCommands.updateCharacterProfile(
         entryId: newId,
-        avatarAssetId: avatarAssetId,
+        patch: CharacterPatch(avatarAssetId: Optional.present(avatarAssetId)),
       );
     }
     return {'path': 'characters/$newId', 'id': newId, 'created': true};
@@ -964,7 +955,8 @@ mixin _AiToolManagerCreateMixin
     final setupChapterId = position('setup_chapter_id');
     final payoffChapterId = position('payoff_chapter_id');
     final duplicateTitleError = await _validateForeshadowingTitleAvailable(
-      contentService: _contentService,
+      queries: _foreshadowingQueries,
+      work: _work,
       title: title,
       path: 'foreshadowing',
       operation: 'create',
@@ -975,7 +967,8 @@ mixin _AiToolManagerCreateMixin
 
     try {
       return await _withWorkingChangeTransaction(() async {
-        final newId = await _contentService.createForeshadowing(
+        final newId = await _foreshadowingCommands.create(
+          _work,
           title: title,
           setup: setup,
           payoff: payoff,
@@ -1083,7 +1076,8 @@ mixin _AiToolManagerCreateMixin
     final category = fields['category'] as String? ?? '';
 
     final duplicateTitleError = await _validateItemTitleAvailable(
-      contentService: _contentService,
+      queries: _itemQueries,
+      work: _work,
       collection: collection,
       itemType: itemType,
       title: title,
@@ -1094,7 +1088,8 @@ mixin _AiToolManagerCreateMixin
       return duplicateTitleError;
     }
 
-    final newId = await _contentService.createItem(
+    final newId = await _itemCommands.createItem(
+      _work,
       type: itemType,
       title: title,
       content: itemContent,

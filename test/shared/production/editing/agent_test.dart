@@ -30,7 +30,6 @@ import 'package:reveric/shared/services/ai/media/editing.dart';
 import 'package:reveric/shared/services/ai/tools.dart';
 import 'package:reveric/shared/services/novel_content.dart';
 import 'package:reveric/shared/services/working_overlay.dart';
-import 'package:reveric/shared/services/novel_actions.dart';
 import 'package:reveric/shared/services/ai/media/production.dart';
 import 'package:reveric/shared/services/ai/tool_operations.dart';
 import 'package:reveric/shared/services/editing/agent_commands.dart';
@@ -45,6 +44,7 @@ import 'package:reveric/shared/services/production/library_service.dart';
 import 'package:reveric/shared/services/production/media_service.dart';
 import 'package:reveric/shared/services/production/ffmpeg_runner.dart';
 import 'package:reveric/shared/services/storyboard/service.dart';
+import '../../../helpers/novel_write_fixture.dart';
 
 class _FrameRunner extends FfmpegRunner {
   bool unsupported = false;
@@ -83,7 +83,15 @@ class _FrameRunner extends FfmpegRunner {
       return '';
     }
     if (args.last.endsWith('/limited.f32')) {
-      await File(args[args.indexOf('-i') + 1]).copy(args.last);
+      final input = File(args[args.indexOf('-i') + 1]);
+      if (args.contains('s16le')) {
+        // Silent stereo fixture converted from 48 kHz float32 to 24 kHz PCM16.
+        await File(
+          args.last,
+        ).writeAsBytes(Uint8List(await input.length() ~/ 4));
+      } else {
+        await input.copy(args.last);
+      }
       return '';
     }
     if (args.last.endsWith('.f32')) {
@@ -125,6 +133,25 @@ void main() {
     String action,
     Map<String, dynamic> options,
   ) => host.run(action, options, context, operations, 'call');
+  Future<Map<String, dynamic>> createEditing(
+    Map<String, dynamic> options,
+  ) async {
+    if (await host.production.canvas.shots.isCanvasWork) {
+      return run('create', options);
+    }
+    await app.novelDao.create(
+      id: 'work',
+      title: 'Screenplay',
+      description: '',
+      contentKind: contentKindScreenplay,
+      contentDatabasePath: db.filePath,
+    );
+    final episodeId = (await ScreenplayService(
+      db,
+    ).createInitialStructure()).episodeId;
+    return run('create', {...options, 'episode_id': episodeId});
+  }
+
   setUp(() async {
     db = NovelContentDatabase.forTest(NativeDatabase.memory());
     app = AppDatabase.forTest(NativeDatabase.memory());
@@ -198,7 +225,7 @@ void main() {
   test(
     'frames delivers model image content without changing revision and reports unsupported runtimes',
     () async {
-      final created = await run('create', {'title': 'Frames', 'ratio': '16:9'});
+      final created = await createEditing({'title': 'Frames', 'ratio': '16:9'});
       final id = created['id'] as String;
       await run('apply', {
         'editing_id': id,
@@ -237,9 +264,9 @@ void main() {
   );
 
   test(
-    'inspect_audio delivers the requested revision and leaves the timeline unchanged',
+    'audio tools deliver levels, chart and audio separately without changing revision',
     () async {
-      final created = await run('create', {'title': 'Audio', 'ratio': '16:9'});
+      final created = await createEditing({'title': 'Audio', 'ratio': '16:9'});
       final id = created['id'] as String;
       await run('apply', {
         'editing_id': id,
@@ -285,6 +312,36 @@ void main() {
             .isEmpty,
         isTrue,
       );
+      for (final action in ['visualize_audio', 'listen_audio']) {
+        await expectLater(
+          run(action, {...options, 'expected_revision': 0}),
+          throwsA(
+            isA<ToolOperationException>().having(
+              (e) => e.code,
+              'code',
+              'conflict',
+            ),
+          ),
+        );
+        final receipt = await run(action, options);
+        expect(receipt['status'], 'completed', reason: '$receipt');
+        expect(receipt['result']['revision'], 1);
+        expect(receipt['result']['start_frame'], 10);
+        expect(receipt['result']['end_frame'], 12);
+        final blocks = await assembleToolResultContent(
+          receipt,
+          root: root.path,
+        );
+        expect(
+          blocks.whereType<ImageBlock>(),
+          hasLength(action == 'visualize_audio' ? 1 : 0),
+        );
+        expect(
+          blocks.whereType<AudioBlock>(),
+          hasLength(action == 'listen_audio' ? 1 : 0),
+        );
+        expect(jsonEncode(receipt), isNot(contains('base64')));
+      }
       expect((await db.editingDao.get(id))!.revision, 1);
     },
   );
@@ -292,7 +349,7 @@ void main() {
   test(
     'frames rejects stale revisions, empty timelines and invalid positions before rendering',
     () async {
-      final created = await run('create', {'title': 'Frames', 'ratio': '16:9'});
+      final created = await createEditing({'title': 'Frames', 'ratio': '16:9'});
       final id = created['id'] as String;
       await expectLater(
         run('frames', {
@@ -351,7 +408,7 @@ void main() {
   test(
     'editing export rejects file destinations and preview requires the latest revision',
     () async {
-      final created = await run('create', {
+      final created = await createEditing({
         'title': 'Preview',
         'ratio': '16:9',
       });
@@ -362,6 +419,14 @@ void main() {
           'expected_revision': 0,
           'output_path': 'export.mp4',
           'request_id': 'export',
+        }),
+        throwsFormatException,
+      );
+      await expectLater(
+        run('export', {
+          'editing_id': id,
+          'expected_revision': 0,
+          'resolution': '4320p',
         }),
         throwsFormatException,
       );
@@ -390,158 +455,195 @@ void main() {
     },
   );
 
-  test(
-    'Run exports both saved projects as linked, reusable video nodes',
-    () async {
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      const paths = MethodChannel('plugins.flutter.io/path_provider');
-      const directorStorage = MethodChannel('ai.reveric.director/storage');
-      messenger.setMockMethodCallHandler(paths, (_) async => root.path);
-      messenger.setMockMethodCallHandler(directorStorage, (_) async => 1 << 40);
-      addTearDown(() => messenger.setMockMethodCallHandler(paths, null));
-      addTearDown(
-        () => messenger.setMockMethodCallHandler(directorStorage, null),
-      );
-      await RevericPaths.initialize();
-      await ScreenplayService(db).createCanvasStructure();
-      await app.novelDao.create(
-        id: 'work',
-        title: 'Canvas',
-        description: '',
-        contentKind: contentKindCanvas,
-        contentDatabasePath: db.filePath,
-      );
-      final canvas = ProductionCanvasService(
-        StoryboardService(db, contentKind: contentKindCanvas),
-        host.production.canvas.library,
-        'work',
-      );
-      final production = ProductionToolHost(
-        canvas: canvas,
-        images: _Images(),
-        audio: _Audio(),
-        video: () => throw StateError('No video generation'),
-        results: _Results(),
-        editingSessions: sessions,
-      );
-      // Give the real Run dispatcher a frame renderer with no GPU dependency.
-      final content = _StagingContent(db);
-      final manager = AiToolManager(
-        content,
-        workingOverlayService: WorkingOverlayService(
-          db,
+  for (final contentKind in [contentKindCanvas, contentKindScreenplay]) {
+    test(
+      '$contentKind exports saved projects as linked, reusable video nodes',
+      () async {
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        const paths = MethodChannel('plugins.flutter.io/path_provider');
+        const directorStorage = MethodChannel('ai.reveric.director/storage');
+        messenger.setMockMethodCallHandler(paths, (_) async => root.path);
+        messenger.setMockMethodCallHandler(
+          directorStorage,
+          (_) async => 1 << 40,
+        );
+        addTearDown(() => messenger.setMockMethodCallHandler(paths, null));
+        addTearDown(
+          () => messenger.setMockMethodCallHandler(directorStorage, null),
+        );
+        await RevericPaths.initialize();
+        final screenplays = ScreenplayService(db);
+        final String episodeId;
+        if (contentKind == contentKindCanvas) {
+          await screenplays.createCanvasStructure();
+          episodeId = '';
+        } else {
+          episodeId = (await screenplays.createInitialStructure()).episodeId;
+        }
+        final prefix = episodeId.isEmpty ? '' : '/episodes/$episodeId';
+        await app.novelDao.create(
+          id: 'work',
+          title: 'Canvas',
+          description: '',
+          contentKind: contentKind,
+          contentDatabasePath: db.filePath,
+        );
+        final canvas = ProductionCanvasService(
+          StoryboardService(db, contentKind: contentKind),
+          host.production.canvas.library,
+          'work',
+        );
+        final production = ProductionToolHost(
+          canvas: canvas,
+          images: _Images(),
+          audio: _Audio(),
+          video: () => throw StateError('No video generation'),
+          results: _Results(),
+          editingSessions: sessions,
+        );
+        // Give the real Run dispatcher a frame renderer with no GPU dependency.
+        final content = _StagingContent(db);
+        final manager = AiToolManager(
           content,
-          novelActionsService: NovelActionsService(app),
-        ),
-        contentKind: contentKindCanvas,
-        workId: 'work',
-        sessionId: 'session',
-        operationHost: ToolOperationHost(
-          operations,
-          production: () async => production,
-        ),
-      )..registerAllTools();
-      Future<Map<String, dynamic>> dispatch(
-        String command,
-        Map<String, dynamic> options,
-      ) => manager.executeTool(
-        name: 'Run',
-        input: {'command': command, 'subcommand': 'export', 'options': options},
-        context: context,
-        callId: 'export-$command',
-      );
-      Future<void> expectOutput(
-        Future<Map<String, dynamic>> request,
-        CanvasNode source,
-        String edgeType,
-      ) async {
-        final started = await request;
-        expect(started['run_id'], isA<String>(), reason: '$started');
-        final finished = await operations.wait(
-          started['run_id'] as String,
-          context,
-        );
-        expect(finished['status'], 'completed', reason: '$finished');
-        final output = finished['result']['output'] as Map;
-        final id = output['node_id'] as String;
-        expect(output['node_path'], '/production/canvas/nodes/$id');
-        final node = await canvas.requireNode(id);
-        expect(node.canvasId, source.canvasId);
-        final asset = await canvas.videoSource(id);
-        expect(output['asset_id'], asset.id);
-        expect(await File(canvas.library.resolve(asset)).exists(), isTrue);
-        final edges = await db.canvasDao.getEdgesByCanvas(source.canvasId);
-        expect(
-          edges
-              .where(
-                (edge) =>
-                    edge.sourceNodeId == source.id && edge.targetNodeId == id,
-              )
-              .single
-              .type,
-          edgeType,
-        );
-      }
-
-      final board = await canvas.ensureCanvas('');
-      final director = await canvas.addDirector(board.id, 'Director');
-      final row = (await db.screenplayDao.getStaging(director.stagingId!))!;
-      final document = DirectorDocument.fromJson(row.document!);
-      runner
-        ..width = document.width
-        ..height = document.height
-        ..frameCount = document.durationFrames;
-      final stale = await dispatch('stagings', {
-        'staging_id': row.id,
-        'expected_version': row.version + 1,
-      });
-      expect(stale['error_code'], 'conflict', reason: '$stale');
-      await expectOutput(
-        dispatch('stagings', {
-          'staging_id': row.id,
-          'expected_version': row.version,
-        }),
-        director,
-        canvasEdgeTypeStagingOutput,
-      );
-
-      host = EditingToolHost(production, runner: runner);
-      final created = await run('create', {'title': 'Cut', 'ratio': '16:9'});
-      final id = created['editing_id'] as String;
-      final changed = await run('apply', {
-        'editing_id': id,
-        'expected_revision': 0,
-        'commands': [
-          {
-            'op': 'add_text',
-            'track_id': 'T1',
-            'start_frame': 0,
-            'text': 'Title',
+          workingOverlayService: WorkingOverlayService(
+            db,
+            content,
+            novelWriteService: buildNovelWriteService(app),
+            readNovel: app.novelDao.get,
+          ),
+          contentKind: contentKind,
+          workId: 'work',
+          sessionId: 'session',
+          operationHost: ToolOperationHost(
+            operations,
+            production: () async => production,
+          ),
+        )..registerAllTools();
+        Future<Map<String, dynamic>> dispatch(
+          String command,
+          Map<String, dynamic> options,
+        ) => manager.executeTool(
+          name: 'Run',
+          input: {
+            'command': command,
+            'subcommand': 'export',
+            'options': options,
           },
-        ],
-      });
-      final editing = await canvas.requireNode(created['node_id'] as String);
-      final staleEditing = await dispatch('editing', {
-        'editing_id': id,
-        'expected_revision': 0,
-      });
-      expect(staleEditing['error_code'], 'conflict', reason: '$staleEditing');
-      runner
-        ..width = 1280
-        ..height = 720
-        ..frameCount = changed['total_frames'] as int
-        ..withAudio = true;
-      await expectOutput(
-        run('export', {
+          context: context,
+          callId: 'export-$command',
+        );
+        Future<void> expectOutput(
+          Future<Map<String, dynamic>> request,
+          CanvasNode source,
+          String edgeType,
+        ) async {
+          final started = await request;
+          expect(started['run_id'], isA<String>(), reason: '$started');
+          final finished = await operations.wait(
+            started['run_id'] as String,
+            context,
+          );
+          expect(finished['status'], 'completed', reason: '$finished');
+          final output = finished['result']['output'] as Map;
+          final id = output['node_id'] as String;
+          expect(output['node_path'], '$prefix/production/canvas/nodes/$id');
+          final node = await canvas.requireNode(id);
+          expect(node.canvasId, source.canvasId);
+          final asset = await canvas.videoSource(id);
+          expect(output['asset_id'], asset.id);
+          expect(await File(canvas.library.resolve(asset)).exists(), isTrue);
+          final edges = await db.canvasDao.getEdgesByCanvas(source.canvasId);
+          expect(
+            edges
+                .where(
+                  (edge) =>
+                      edge.sourceNodeId == source.id && edge.targetNodeId == id,
+                )
+                .single
+                .type,
+            edgeType,
+          );
+        }
+
+        final board = await canvas.ensureCanvas(episodeId);
+        final director = await canvas.addDirector(board.id, 'Director');
+        final row = (await db.screenplayDao.getStaging(director.stagingId!))!;
+        final document = DirectorDocument.fromJson(row.document!);
+        runner
+          ..width = document.width
+          ..height = document.height
+          ..frameCount = document.durationFrames;
+        final stale = await dispatch('stagings', {
+          'staging_id': row.id,
+          'expected_version': row.version + 1,
+        });
+        expect(stale['error_code'], 'conflict', reason: '$stale');
+        await expectOutput(
+          dispatch('stagings', {
+            'staging_id': row.id,
+            'expected_version': row.version,
+          }),
+          director,
+          canvasEdgeTypeStagingOutput,
+        );
+
+        host = EditingToolHost(production, runner: runner);
+        final created = await run('create', {
+          'title': 'Cut',
+          'ratio': '16:9',
+          if (episodeId.isNotEmpty) 'episode_id': episodeId,
+        });
+        expect(
+          created['node_path'],
+          '$prefix/production/canvas/nodes/${created['node_id']}',
+        );
+        final id = created['editing_id'] as String;
+        final changed = await run('apply', {
           'editing_id': id,
-          'expected_revision': changed['revision'],
-        }),
-        editing,
-        canvasEdgeTypeDerivedOutput,
-      );
-    },
-  );
+          'expected_revision': 0,
+          'commands': [
+            {
+              'op': 'add_text',
+              'track_id': 'T1',
+              'start_frame': 0,
+              'text': 'Title',
+            },
+          ],
+        });
+        final editing = await canvas.requireNode(created['node_id'] as String);
+        final staleEditing = await dispatch('editing', {
+          'editing_id': id,
+          'expected_revision': 0,
+        });
+        expect(staleEditing['error_code'], 'conflict', reason: '$staleEditing');
+        for (final (resolution, width, height) in [
+          (null, 1280, 720),
+          ('480p', 854, 480),
+          ('1080p', 1920, 1080),
+          ('1440p', 2560, 1440),
+          ('2160p', 3840, 2160),
+          ('2K', 2560, 1440),
+          ('4k', 3840, 2160),
+        ]) {
+          runner
+            ..width = width
+            ..height = height
+            ..frameCount = changed['total_frames'] as int
+            ..withAudio = true;
+          await expectOutput(
+            run('export', {
+              'editing_id': id,
+              'expected_revision': changed['revision'],
+              'resolution': ?resolution,
+            }),
+            editing,
+            canvasEdgeTypeDerivedOutput,
+          );
+        }
+      },
+    );
+  }
 
   test(
     'cleanup removes preview copies only and repeated cleanup is safe',
@@ -554,7 +656,7 @@ void main() {
       final other = await outputFile(
         'file_workspaces/work/sessions/session/other.mp4',
       );
-      final created = await run('create', {'title': 'Keep', 'ratio': '16:9'});
+      final created = await createEditing({'title': 'Keep', 'ratio': '16:9'});
       final runId = await recordPreview([output(path), output(snapshot)]);
       final cleaned = await run('cleanup', {'run_id': runId});
       expect(
@@ -756,7 +858,8 @@ void main() {
       final overlay = WorkingOverlayService(
         db,
         content,
-        novelActionsService: NovelActionsService(app),
+        novelWriteService: buildNovelWriteService(app),
+        readNovel: app.novelDao.get,
       );
       final tools = AiToolManager(
         content,
@@ -772,12 +875,28 @@ void main() {
       tools.registerAllTools();
       addTearDown(tools.dispose);
       final initial = await ScreenplayService(db).createInitialStructure();
-      final episode = await tools.executeTool(
+      final created = await tools.executeTool(
+        name: 'Run',
+        callId: 'editing-create',
+        context: context,
+        input: {
+          'command': 'editing',
+          'subcommand': 'create',
+          'options': {
+            'episode_id': initial.episodeId,
+            'title': 'Cut',
+            'ratio': '16:9',
+          },
+        },
+      );
+      expect(created['ok'], true, reason: '$created');
+      final editingId = created['editing_id'] as String;
+      final node = await tools.executeTool(
         name: 'Read',
         context: context,
-        input: {'path': '/episodes/${initial.episodeId}'},
+        input: {'path': created['node_path'] as String},
       );
-      final editingId = episode['editing_id'] as String;
+      expect(node['ref_id'], editingId);
       final read = await tools.executeTool(
         name: 'Run',
         callId: 'editing-read',
@@ -871,7 +990,7 @@ void main() {
       );
       await (db.update(db.productionClips)..where((t) => t.id.equals(clip.id)))
           .write(ProductionClipsCompanion(adoptedAssetId: Value(asset.id)));
-      final created = await run('create', {'title': 'Cut', 'ratio': '16:9'});
+      final created = await createEditing({'title': 'Cut', 'ratio': '16:9'});
       expect(created['node_id'], isNotNull);
       expect(created['revision'], 0);
       final result = await run('apply', {
@@ -896,10 +1015,13 @@ void main() {
   test(
     'headless create/list/read and atomic batch share UI undo and rename history',
     () async {
-      final created = await run('create', {'title': 'First', 'ratio': '16:9'});
+      final created = await createEditing({'title': 'First', 'ratio': '16:9'});
       final id = created['id'] as String;
       final ui = sessions.get(service, id);
       await ui.ensureLoaded();
+      expect(created, isNot(contains('document')));
+      expect(created['track_ids'], ui.document!.tracks.map((t) => t.id));
+      expect(created['total_frames'], 0);
       final result = await run('apply', {
         'editing_id': id,
         'expected_revision': 0,
@@ -919,7 +1041,25 @@ void main() {
       expect(result['revision'], 1);
       expect(ui.title, 'Edited');
       expect(ui.document!.clips, hasLength(2));
-      expect(result['results'], hasLength(4));
+      expect(result, isNot(contains('results')));
+      final commands = (result['command_results'] as List).cast<Map>();
+      expect(commands.map((c) => c['op']), [
+        'add_text',
+        'split_clip',
+        'rename',
+        'set_ratio',
+      ]);
+      expect(commands.first['created_clip_ids'], ['caption']);
+      expect(commands[1]['created_clip_ids'], hasLength(1));
+      expect(commands, everyElement(isNot(contains('changes'))));
+      final changes = (result['changes'] as List).cast<Map>();
+      expect(changes, hasLength(2));
+      expect(
+        changes.singleWhere(
+          (c) => c['clip_id'] == 'caption',
+        )['after']['duration_frames'],
+        24,
+      );
       final filtered = await run('read', {
         'editing_id': id,
         'start_frame': 24,
@@ -947,7 +1087,7 @@ void main() {
     'failed second command leaves document revision and undo untouched',
     () async {
       final id =
-          (await run('create', {'title': 'A', 'ratio': '16:9'}))['id']
+          (await createEditing({'title': 'A', 'ratio': '16:9'}))['id']
               as String;
       await expectLater(
         run('apply', {
@@ -992,7 +1132,7 @@ void main() {
     'lock cannot be bypassed by grouped unlock and stale revision cannot overwrite',
     () async {
       final id =
-          (await run('create', {'title': 'A', 'ratio': '16:9'}))['id']
+          (await createEditing({'title': 'A', 'ratio': '16:9'}))['id']
               as String;
       await run('apply', {
         'editing_id': id,
@@ -1059,7 +1199,7 @@ void main() {
     'unknown fields and invalid read intervals fail without editing',
     () async {
       final id =
-          (await run('create', {'title': 'A', 'ratio': '16:9'}))['id']
+          (await createEditing({'title': 'A', 'ratio': '16:9'}))['id']
               as String;
       await expectLater(
         run('read', {'editing_id': id, 'start_frame': 1}),
@@ -1095,7 +1235,7 @@ void main() {
       ).create(recursive: true);
       await File('${directory.path}/first.mp4').writeAsBytes([1]);
       await File('${directory.path}/second.mp4').writeAsBytes([2]);
-      final created = await run('create', {'title': 'Paths', 'ratio': '16:9'});
+      final created = await createEditing({'title': 'Paths', 'ratio': '16:9'});
       final id = created['id'] as String;
       final added = await run('apply', {
         'editing_id': id,
@@ -1255,10 +1395,11 @@ void main() {
           {'op': 'extract_audio', 'clip_id': 'm2'},
         ],
       });
-      final result = (applied['results'] as List).single as Map;
+      final result = (applied['command_results'] as List).single as Map;
       expect(result['created_clip_ids'], hasLength(1));
       expect(result['created_track_ids'], hasLength(1));
-      expect(result['changes'], hasLength(2));
+      expect(result, isNot(contains('changes')));
+      expect(applied['changes'], hasLength(2));
       await expectLater(
         run('apply', {
           'editing_id': 'detach',
@@ -1503,7 +1644,7 @@ void main() {
     'duplicate clones timeline tracks and clips independently and checks expected_revision',
     () async {
       runner.withAudio = true;
-      final created = await run('create', {
+      final created = await createEditing({
         'title': 'Master Cut',
         'ratio': '16:9',
       });
@@ -1565,6 +1706,8 @@ void main() {
       expect(defaultCopy['title'], 'Master Cut Copy');
       expect(defaultCopy['ratio'], '16:9');
       expect(defaultCopy['revision'], 0);
+      expect(defaultCopy, isNot(contains('document')));
+      expect(defaultCopy['node_id'], isNot(created['node_id']));
 
       final customCopy = await run('duplicate', {
         'editing_id': sourceId,
@@ -1610,7 +1753,8 @@ void main() {
     'update_clip speed retimes before fades and reports the new range',
     () async {
       final engine = EditingAgentCommands((_) async => videoSource);
-      final result = await engine.apply(fixture(), 'A', [
+      final before = fixture();
+      final result = await engine.apply(before, 'A', [
         {
           'op': 'update_clip',
           'clip_id': 'm2',
@@ -1624,9 +1768,10 @@ void main() {
       ]);
       final m2 = result.document.clips.singleWhere((c) => c.id == 'm2');
       expect((m2.media!.speed, m2.media!.fadeOutFrames), (2.0, 30));
-      final change = (result.result.single['changes'] as List).singleWhere(
-        (c) => c['clip_id'] == 'm2',
-      );
+      final change = EditingAgentCommands.changes(
+        before,
+        result.document,
+      ).singleWhere((c) => c['clip_id'] == 'm2');
       expect(change['after']['speed'], 2.0);
       expect(change['after']['duration_frames'], 60);
       for (final command in [

@@ -115,6 +115,11 @@ void main() {
         lookupVideoChannelModel('atlascloud', 'alibaba/happywan')?.model,
         same(catalog),
       );
+      expect(
+        lookupVideoChannelModel('metaso', 'happywan')?.model,
+        same(catalog),
+      );
+      expect(lookupVideoChannelModel('metaso', model), isNull);
       expect(lookupVideoChannelModel('api88', model), isNull);
       expect(lookupVideoChannelModel('token91', 'happywan'), isNull);
       expect(lookupVideoChannelModel('openrouter', 'alibaba/happywan'), isNull);
@@ -466,6 +471,114 @@ void main() {
           audio: channel.requestDefaults.audio,
         ),
         roles,
+      );
+    }
+  });
+
+  test('Ark lists Seedance 2.6 without draft or 480p', () {
+    const id = 'doubao-seedance-2-6-261215';
+    expect(videoModelsForProvider('volcengine'), contains(id));
+    final channel = lookupVideoChannelModel('volcengine', id)!;
+    final capabilities = channel.capabilities;
+    expect(channel.model, same(lookupVideoModel('seedance-2.6')));
+    expect(channel.resolutions, {'720p', '1080p', '4k'});
+    expect(channel.durations, {
+      for (var seconds = 4; seconds <= 30; seconds++) seconds,
+    });
+    expect(channel.requestDefaults.audio, isTrue);
+    expect(channel.supportsAdaptiveTextRatio, isTrue);
+    expect(capabilities.framesRequireAdaptiveRatio, isTrue);
+    expect(capabilities.supportsAudioOnlyReference, isTrue);
+    expect(capabilities.supportsCertifiedAssets, isTrue);
+    expect(capabilities.draft, isNull);
+    expect(channel.protocolOptions.supportsOmniReferenceTaskType, isTrue);
+    expect(capabilities.maxReferences, 50);
+    expect(
+      capabilities.references.map(
+        (kind, limits) => MapEntry(kind, limits.maxCount),
+      ),
+      {
+        VideoMediaKind.image: 30,
+        VideoMediaKind.video: 10,
+        VideoMediaKind.audio: 10,
+      },
+    );
+    final video = capabilities.references[VideoMediaKind.video]!;
+    expect(video.maxSizeMb, 200);
+    expect(video.minPixels, 407696);
+    expect(video.maxPixels, 4096 * 2160);
+    expect(
+      capabilities.references[VideoMediaKind.image]!.exclusiveMaxSize,
+      isTrue,
+    );
+    expect(lookupVideoChannelModel('api88', id)!.model, same(channel.model));
+    final caps = VideoCapabilities('volcengine');
+    VideoRequest request(String resolution, int duration) => VideoRequest(
+      modelId: id,
+      prompt: 'A bird flying',
+      mode: VideoMode.text,
+      resolution: resolution,
+      ratio: '16:9',
+      durationSeconds: duration,
+      audio: true,
+    );
+    caps.validateParameters(request('4k', 30), []);
+    expect(
+      () => caps.validateParameters(request('480p', 5), []),
+      throwsA(
+        isA<VideoException>().having((e) => e.field, 'field', 'resolution'),
+      ),
+    );
+    expect(
+      () => caps.validateParameters(request('720p', 3), []),
+      throwsA(
+        isA<VideoException>().having((e) => e.field, 'field', 'duration'),
+      ),
+    );
+  });
+
+  test('Ark lists Seedance 2.6 Flash below the flagship limits', () {
+    const id = 'doubao-seedance-2-6-flash-261215';
+    expect(videoModelsForProvider('volcengine'), contains(id));
+    final channel = lookupVideoChannelModel('volcengine', id)!;
+    final capabilities = channel.capabilities;
+    expect(channel.model, same(lookupVideoModel('seedance-2.6-flash')));
+    expect(channel.model, isNot(same(lookupVideoModel('seedance-2.6'))));
+    expect(channel.resolutions, {'720p', '1080p'});
+    expect(channel.durations, {
+      for (var seconds = 4; seconds <= 30; seconds++) seconds,
+    });
+    expect(channel.requestDefaults.audio, isTrue);
+    expect(capabilities.draft, isNull);
+    expect(capabilities.maxReferences, 20);
+    expect(
+      capabilities.references.map(
+        (kind, limits) => MapEntry(kind, limits.maxCount),
+      ),
+      {
+        VideoMediaKind.image: 10,
+        VideoMediaKind.video: 5,
+        VideoMediaKind.audio: 5,
+      },
+    );
+    expect(lookupVideoChannelModel('api88', id)!.model, same(channel.model));
+    final caps = VideoCapabilities('volcengine');
+    VideoRequest request(String resolution) => VideoRequest(
+      modelId: id,
+      prompt: 'A bird flying',
+      mode: VideoMode.text,
+      resolution: resolution,
+      ratio: '16:9',
+      durationSeconds: 5,
+      audio: true,
+    );
+    caps.validateParameters(request('1080p'), []);
+    for (final resolution in ['480p', '4k']) {
+      expect(
+        () => caps.validateParameters(request(resolution), []),
+        throwsA(
+          isA<VideoException>().having((e) => e.field, 'field', 'resolution'),
+        ),
       );
     }
   });

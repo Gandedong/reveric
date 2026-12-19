@@ -1,6 +1,6 @@
 // 职责: 移动端新建/编辑作品页 — 新建时可切换小说/剧本且不改变布局，标题/作者名/简介/类型/分类/标签/封面表单，提交后进入新作品编辑器或返回。
 // 关联文件:
-//   lib/shared/services/novel_actions.dart
+//   lib/shared/services/novel_write.dart
 //   lib/shared/providers/novel_providers.dart
 //   lib/shared/models/content_kind.dart
 //   lib/shared/models/novel_form_fields.dart
@@ -30,21 +30,22 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../shared/components/reveric_button.dart';
 import '../../shared/widgets/novel/adapt_banner.dart';
-import '../../shared/widgets/novel/start_banner.dart';
 import '../../shared/components/reveric_input_decoration.dart';
 import '../../shared/form/form.dart';
 import '../../shared/localization/app_localization.dart';
 import '../../shared/localization/locale_keys.dart';
 import '../../shared/logger/app_logger.dart';
-import '../../shared/widgets/quick_start_idea.dart';
 import '../../shared/models/content_kind.dart';
 import '../../shared/models/novel.dart';
 import '../../shared/models/novel_form_fields.dart';
 import '../../shared/models/novel_form_prefill.dart';
 import '../../shared/models/novel_type.dart';
 import '../../shared/providers/dictionary_providers.dart';
+import '../../shared/models/novel_cover_input.dart';
+import '../../shared/models/optional.dart';
+import '../../shared/models/work_ref.dart';
 import '../../shared/providers/novel_providers.dart';
-import '../../shared/services/novel_actions.dart'
+import '../../shared/services/novel_write.dart'
     show NovelTitleConflictException;
 import '../../shared/theme/theme.dart';
 import '../../shared/widgets/novel/category_field.dart';
@@ -143,7 +144,8 @@ class MobileNovelCreatePage extends HookConsumerWidget {
     // 标签建议：loading 中传 null（纯自由文本），加载完成后自动补全。
     final tagSuggestions = ref.watch(novelTagsProvider).value;
     // 草稿可重名；仅书架作品用于标题重名的实时校验。
-    final existingNovels = ref.watch(novelsProvider).value ?? const <Novel>[];
+    final existingNovels =
+        ref.watch(novelsProvider(localSource)).value ?? const <Novel>[];
     final sourceNovels = existingNovels
         .where(
           (item) =>
@@ -257,9 +259,10 @@ class MobileNovelCreatePage extends HookConsumerWidget {
       isBusy.value = true;
       var succeeded = false;
       try {
-        // 与 TXT 导入一致：写入前用 findNovelByTitle 提前拦截重名。
-        final novelActions = ref.read(novelActionsProvider);
-        final existing = await novelActions.findNovelByTitle(title);
+        // 与 TXT 导入一致：写入前用 findWorkByTitle 提前拦截重名。
+        final novelCommands = ref.read(novelCommandsProvider(localSource));
+        final novelQueries = ref.read(novelQueriesProvider(localSource));
+        final existing = await novelQueries.findWorkByTitle(localSource, title);
         if (existing != null && existing.id != novel?.id) {
           if (context.mounted) {
             form.setError(
@@ -274,18 +277,22 @@ class MobileNovelCreatePage extends HookConsumerWidget {
         }
 
         if (_isEditMode && novel != null) {
-          await novelActions.updateNovel(
-            novel: novel,
-            title: title,
-            authorName: authorName,
-            description: description,
-            coverSourcePath: coverPath.isEmpty ? null : coverPath,
-            removeCover: removeCover.value,
-            tags: tags,
-            category: category,
-            type: allowedTypes.contains(type) ? type : novelTypeOriginal,
-            updateSourceNovel: true,
-            sourceNovelId: sourceNovelId,
+          await novelCommands.updateNovel(
+            work: localWorkRef(novel.id),
+            title: Optional.present(title),
+            authorName: Optional.present(authorName),
+            description: Optional.present(description),
+            cover: removeCover.value
+                ? const Optional.present(null)
+                : coverPath.isEmpty
+                ? const Optional.absent()
+                : Optional.present(NovelCoverFile(coverPath)),
+            tags: Optional.present(tags),
+            category: Optional.present(category),
+            type: Optional.present(
+              allowedTypes.contains(type) ? type : novelTypeOriginal,
+            ),
+            sourceNovelId: Optional.present(sourceNovelId),
           );
           if (!context.mounted) {
             return;
@@ -296,7 +303,7 @@ class MobileNovelCreatePage extends HookConsumerWidget {
           );
           Navigator.of(context).pop();
         } else {
-          final id = await novelActions.createNovel(
+          final id = await novelCommands.createNovel(
             title: title,
             authorName: authorName,
             description: description,
@@ -308,7 +315,7 @@ class MobileNovelCreatePage extends HookConsumerWidget {
             sourceNovelId: sourceNovelId,
             plannedEpisodeCount: plannedEpisodeCount,
           );
-          final created = await novelActions.getNovel(id);
+          final created = await novelQueries.getWork(localWorkRef(id));
           if (!context.mounted) {
             return;
           }
@@ -344,47 +351,6 @@ class MobileNovelCreatePage extends HookConsumerWidget {
       } finally {
         // 成功路径保持 isBusy，避免跳转过程中 titleValidator 误报同名。
         if (context.mounted && !succeeded) {
-          isBusy.value = false;
-        }
-      }
-    }
-
-    Future<void> quickStart() async {
-      if (isBusy.value) {
-        return;
-      }
-
-      final idea = await showQuickStartIdea(context, mobile: true);
-      if (!context.mounted || idea == null) {
-        return;
-      }
-      final kickoffPrompt = buildQuickStartKickoffPrompt(idea);
-      isBusy.value = true;
-      try {
-        final novelActions = ref.read(novelActionsProvider);
-        final id = await novelActions.createQuickStartNovel(
-          untitledTitle: context.t(LocaleKeys.libraryUntitledNovel),
-        );
-        final created = await novelActions.getNovel(id);
-        if (!context.mounted) {
-          return;
-        }
-        if (created == null) {
-          _showError(context);
-          isBusy.value = false;
-          return;
-        }
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute<void>(
-            builder: (_) => MobileWorkspaceEditorPage(
-              novel: created,
-              initialChatKickoffPrompt: kickoffPrompt,
-            ),
-          ),
-        );
-      } catch (_) {
-        if (context.mounted) {
-          _showError(context);
           isBusy.value = false;
         }
       }
@@ -446,46 +412,33 @@ class MobileNovelCreatePage extends HookConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // 横幅槽位在新建模式下固定存在：下方表单项都带 form.fieldKey 的
-                // GlobalKey，增删子节点会让它们整体位移并触发 element move，
-                // EditableText 内的 OverlayPortal 会因此撞 traversalParentIdentifier。
-                if (!_isEditMode) ...[
-                  // 快速开书只建小说（占位建书走小说内容库）；剧本换成从小说改编。
-                  isScreenplay
-                      ? NovelAdaptBanner(
-                          picker: ListenableBuilder(
-                            listenable: form,
-                            builder: (context, _) {
-                              // 续作、同人等也会带来源小说；横幅只表达「改编自哪本」。
-                              final isAdaptation =
-                                  form.getValue<String>(NovelFormField.type) ==
-                                  novelTypeAdaptation;
-                              return _MobileSourceNovelPicker(
-                                sourceNovels: sourceNovels,
-                                selectedId: isAdaptation
-                                    ? form.getValue<String?>(
-                                        NovelFormField.sourceNovelId,
-                                      )
-                                    : null,
-                                noneLabel: context.t(
-                                  LocaleKeys.librarySourceNovelNoneAdaptation,
-                                ),
-                                emptyLabel: context.t(
-                                  LocaleKeys.libraryAdaptNoSourceNovels,
-                                ),
-                                onChanged: isBusy.value
-                                    ? null
-                                    : pickAdaptationSource,
-                              );
-                            },
+                if (!_isEditMode && isScreenplay) ...[
+                  NovelAdaptBanner(
+                    picker: ListenableBuilder(
+                      listenable: form,
+                      builder: (context, _) {
+                        // 续作、同人等也会带来源小说；横幅只表达「改编自哪本」。
+                        final isAdaptation =
+                            form.getValue<String>(NovelFormField.type) ==
+                            novelTypeAdaptation;
+                        return _MobileSourceNovelPicker(
+                          sourceNovels: sourceNovels,
+                          selectedId: isAdaptation
+                              ? form.getValue<String?>(
+                                  NovelFormField.sourceNovelId,
+                                )
+                              : null,
+                          noneLabel: context.t(
+                            LocaleKeys.librarySourceNovelNoneAdaptation,
                           ),
-                        )
-                      : NovelStartBanner(
-                          icon: RevericIcons.auto_awesome,
-                          title: context.t(LocaleKeys.libraryQuickStart),
-                          hint: context.t(LocaleKeys.libraryQuickStartHint),
-                          onTap: isBusy.value ? null : quickStart,
-                        ),
+                          emptyLabel: context.t(
+                            LocaleKeys.libraryAdaptNoSourceNovels,
+                          ),
+                          onChanged: isBusy.value ? null : pickAdaptationSource,
+                        );
+                      },
+                    ),
+                  ),
                   const SizedBox(height: RevericSpacing.x2l),
                 ],
                 _CoverField(

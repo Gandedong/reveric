@@ -2,12 +2,13 @@
 // 关联文件:
 //   lib/desktop/features/production/canvas_work.dart
 //   lib/desktop/features/production/region.dart
-//   lib/desktop/features/editing/canvas_shell.dart
+//   lib/shared/widgets/editing/canvas_shell.dart
 import 'dart:io';
 // Use file_selector's locked platform test interface.
 // ignore: depend_on_referenced_packages
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:image/image.dart' as img;
+import 'package:reveric/shared/agent/message.dart' show ImageBlock, TextBlock;
 import 'package:reveric/shared/models/ai_chat_models.dart'
     show AiMessage, AiSuggestNextActionBlock;
 import 'package:drift/native.dart';
@@ -16,17 +17,19 @@ import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:reveric/desktop/pages/workspace_editor_page.dart';
-import 'package:reveric/desktop/features/production/editing_node.dart';
-import 'package:reveric/desktop/features/production/spec_panel.dart';
-import 'package:reveric/desktop/features/production/style_button.dart';
+import 'package:reveric/shared/widgets/production/support.dart';
+import 'package:reveric/shared/services/ai/chat_attachments.dart';
+import 'package:reveric/shared/widgets/production/editing_node.dart';
+import 'package:reveric/shared/widgets/production/spec_panel.dart';
+import 'package:reveric/shared/widgets/production/style_button.dart';
 import 'package:reveric/desktop/widgets/desktop_window_frame.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:reveric/desktop/features/production/canvas_work.dart';
-import 'package:reveric/desktop/features/production/text_composer.dart';
+import 'package:reveric/shared/widgets/production/text_composer.dart';
 import 'package:reveric/shared/components/reveric_dialog.dart';
-import 'package:reveric/desktop/features/production/node_title.dart';
+import 'package:reveric/shared/widgets/production/node_title.dart';
 import 'package:reveric/shared/widgets/md/reveric_markdown_editor.dart';
 import 'package:reveric/desktop/widgets/ai/chat/panel.dart';
 import 'package:reveric/desktop/widgets/ai/chat/composer.dart';
@@ -35,12 +38,15 @@ import 'package:reveric/shared/widgets/ai/chat/composer_controller.dart';
 import 'package:reveric/shared/providers/ai_providers.dart';
 import 'package:reveric/shared/services/ai/prompt_template.dart';
 import 'package:reveric/shared/services/ai/chat_prompt_builder.dart';
-import 'package:reveric/desktop/features/production/canvas_empty.dart';
-import 'package:reveric/desktop/features/production/board.dart';
-import 'package:reveric/desktop/features/production/node_card.dart';
-import 'package:reveric/desktop/features/production/prompt_field.dart';
-import 'package:reveric/desktop/features/editing/region.dart';
-import 'package:reveric/desktop/features/editing/export_dialog.dart';
+import 'package:reveric/shared/widgets/production/canvas_empty.dart';
+import 'package:reveric/shared/widgets/production/board.dart';
+import 'package:reveric/shared/widgets/production/node_card.dart';
+import 'package:reveric/shared/widgets/production/prompt_field.dart';
+import 'package:reveric/shared/widgets/editing/region.dart';
+import 'package:reveric/shared/widgets/editing/preview.dart';
+import 'package:reveric/shared/services/editing/render_service.dart';
+import 'package:reveric/shared/services/production/ffmpeg_runner.dart';
+import 'package:reveric/shared/widgets/editing/export_dialog.dart';
 import 'package:reveric/shared/components/reveric_button.dart';
 import 'package:reveric/shared/models/editing/document.dart';
 import 'package:reveric/shared/providers/editing.dart';
@@ -54,6 +60,23 @@ import 'package:reveric/shared/providers/settings_providers.dart';
 import 'package:reveric/shared/services/screenplay_service.dart';
 import 'package:reveric/shared/utils/storage_paths.dart';
 import '../../director/harness.dart';
+
+class _FrameRenderer extends EditingRenderService {
+  _FrameRenderer(super.projects, super.runner);
+
+  final captures = <int>[];
+
+  @override
+  Future<Uint8List> frameAt(
+    EditingDocument document,
+    int frame, {
+    required MediaCancellation cancellation,
+    String resolution = '720p',
+  }) async {
+    captures.add(frame);
+    return img.encodePng(img.Image(width: 16, height: 9));
+  }
+}
 
 class _MediaPicker extends FileSelectorPlatform {
   int calls = 0;
@@ -230,13 +253,50 @@ void main() {
     expect(await db.select(db.screenplayEpisodes).get(), isEmpty);
     expect(tester.takeException(), isNull);
     final boardElement = tester.element(find.byType(ProductionBoard));
+    final prompt = List.filled(40, 'Saved before editing').join('\n');
     await tester.enterText(
       find.descendant(
         of: find.byType(ProductionPromptField),
         matching: find.byType(TextField),
       ),
-      'Saved before editing',
+      prompt,
     );
+    await tester.tap(find.text('View prompt'));
+    await tester.pumpAndSettle();
+    final dialog = find.byType(RevericDialog);
+    final viewport = find.descendant(
+      of: dialog,
+      matching: find.byType(SingleChildScrollView),
+    );
+    expect(tester.getSize(viewport).width, greaterThan(700));
+    expect(tester.getSize(viewport).height, lessThanOrEqualTo(360));
+    final text = find.descendant(
+      of: dialog,
+      matching: find.byType(SelectableText),
+    );
+    final before = tester.getTopLeft(text).dy;
+    await tester.drag(viewport, const Offset(0, -200));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(text).dy, lessThan(before));
+    expect(tester.widget<SelectableText>(text).data, prompt);
+    String? copied;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = (call.arguments as Map)['text'] as String;
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await tester.tap(find.descendant(of: dialog, matching: find.text('Copy')));
+    await tester.pumpAndSettle();
+    expect(copied, prompt);
+    await tester.tap(find.descendant(of: dialog, matching: find.text('Close')));
+    await tester.pumpAndSettle();
+    expect(find.byType(ProductionPromptField), findsOneWidget);
+    expect(await app.select(app.generationTasks).get(), isEmpty);
     await tester.tap(find.byTooltip('Add node'));
     await tester.pumpAndSettle();
     expect(find.text('Character'), findsOneWidget);
@@ -253,10 +313,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Editing').last);
     await tester.pumpAndSettle();
-    expect(
-      (await db.select(db.productionClips).get()).single.prompt,
-      'Saved before editing',
-    );
+    expect((await db.select(db.productionClips).get()).single.prompt, prompt);
     expect(await db.editingDao.list(), hasLength(1));
     await tester.tap(find.byType(ProductionEditingNode));
     await tester.pump(const Duration(milliseconds: 100));
@@ -279,6 +336,175 @@ void main() {
     await db.close();
     await app.close();
   });
+  testWidgets(
+    'adds a removable editing project reference and the playhead image to chat',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final app = AppDatabase.forTest(NativeDatabase.memory());
+      final db = NovelContentDatabase.forTest(NativeDatabase.memory());
+      await ScreenplayService(db).createCanvasStructure();
+      await app.novelDao.create(
+        id: 'canvas',
+        title: 'Canvas work',
+        description: '',
+        contentKind: contentKindCanvas,
+        contentDatabasePath: db.filePath,
+      );
+      await app
+          .into(app.aiProviders)
+          .insert(
+            AiProvidersCompanion.insert(
+              id: 'test',
+              name: 'Test',
+              type: 'openai',
+              enabled: const Value(true),
+              apiKey: const Value('test-only'),
+              baseUrl: const Value('http://127.0.0.1:9'),
+              models: const Value(['test-model']),
+            ),
+          );
+      final work = (path: db.filePath, novelId: 'canvas');
+      late _FrameRenderer renderer;
+      try {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              editingRenderServiceProvider(work).overrideWith((ref) {
+                renderer = _FrameRenderer(
+                  ref.watch(editingServiceProvider(work)),
+                  FfmpegRunner(),
+                );
+                return renderer;
+              }),
+              appDatabaseProvider.overrideWithValue(app),
+              appSettingsDatabaseProvider.overrideWithValue(app),
+              novelContentDatabaseProvider(db.filePath).overrideWithValue(db),
+            ],
+            child: directorTestApp(
+              const WorkspaceEditorPage(novelId: 'canvas'),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Add node'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Editing').last);
+        await tester.pumpAndSettle();
+        final node = (await db.select(db.canvasNodes).get()).single;
+        await tester.tap(find.byType(ProductionEditingNode));
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.tap(find.byType(ProductionEditingNode));
+        await tester.pumpAndSettle();
+        final preview = tester.widget<EditingPreview>(
+          find.byType(EditingPreview),
+        );
+        final add = find.widgetWithText(RevericButton, 'Add to chat');
+        expect(tester.widget<RevericButton>(add).onPressed, isNull);
+        final session = preview.controller.session..title = 'Flight';
+        session.commit(
+          session.document!.copyWith(
+            clips: const [
+              EditingClip(
+                id: 'title',
+                trackId: 'T1',
+                startFrame: 0,
+                durationFrames: 740,
+                content: EditingTextContent(text: 'Title'),
+              ),
+            ],
+          ),
+        );
+        preview.controller.seek(727);
+        await tester.pumpAndSettle();
+        expect(find.byType(AiChatPanel), findsNothing);
+        await tester.tap(add);
+        await tester.pumpAndSettle();
+        expect(renderer.captures, [727]);
+        final state = tester
+            .widget<ChatComposer>(find.byType(ChatComposer))
+            .state;
+        final reference = state.attachedReferences.value.single;
+        final chip = find.descendant(
+          of: find.byType(ChatComposer),
+          matching: find.text('Editing · ${session.title}'),
+        );
+        expect(chip.hitTestable(), findsOneWidget);
+        expect(reference.itemId, session.editingId);
+        expect(reference.itemId, isNot(node.id));
+        final draft = state.composerController.snapshot();
+        expect(draft.text, '00:30.07 ${draft.attachments.keys.single}');
+        expect(draft.attachments.values.single.name, 'timeline_F727.png');
+        final message = ChatPromptBuilder().buildAgentTextWithReferences(
+          draft.text,
+          state.attachedReferences.value,
+        );
+        expect(message, contains('"editing_id":"${session.editingId}"'));
+        expect(message, isNot(contains(node.id)));
+        final blocks = (await tester.runAsync(() async {
+          final prepared = await ChatAttachmentOrchestrator().prepare(
+            'editing-chat',
+            ChatDraft(message, draft.attachments),
+            novelId: 'canvas',
+            root: temp.path,
+          );
+          return hydrateChatBlocks(prepared, root: temp.path, strict: true);
+        }))!;
+        expect(blocks.whereType<ImageBlock>(), hasLength(1));
+        expect(
+          blocks.whereType<TextBlock>().first.text,
+          contains('"editing_id":"${session.editingId}"'),
+        );
+        final panel = tester.widget<AiChatPanel>(find.byType(AiChatPanel));
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(AiChatPanel)),
+        );
+        container
+            .read(aiChatSessionProvider(panel.activeSessionId).notifier)
+            .replaceMessages([
+              AiMessage.user(id: 'u', content: '检查剪辑'),
+              AiMessage.assistant(id: 'a', content: '正在等待反馈'),
+            ]);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: find.byType(AiChatPanel),
+            matching: find.byTooltip('Minimize to bubble'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        preview.controller.seek(733);
+        await tester.pumpAndSettle();
+        await tester.tap(add);
+        await tester.pumpAndSettle();
+        expect(chip.hitTestable(), findsOneWidget);
+        expect(state.attachedReferences.value.single.itemId, session.editingId);
+        final combined = state.composerController.snapshot();
+        expect(combined.attachments, hasLength(2));
+        expect(combined.text, startsWith('${draft.text}\n\n00:30.13 '));
+        await tester.tap(
+          find.descendant(
+            of: find.byType(ChatComposer),
+            matching: find.byTooltip('Remove'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(chip, findsNothing);
+        expect(state.attachedReferences.value, isEmpty);
+        expect(state.composerController.text, combined.text);
+        expect(find.byType(EditingPreview), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+        await db.close();
+        await app.close();
+      }
+    },
+    timeout: const Timeout(Duration(seconds: 45)),
+  );
+
   testWidgets(
     'adds the selected node to the current chat as a tool reference',
     (tester) async {
@@ -386,6 +612,53 @@ void main() {
         await tester.pumpAndSettle();
         expect(chip, findsNothing);
         expect(controller.text, instruction);
+
+        final board = tester.element(find.byType(ProductionBoard));
+        final service = tester
+            .widget<ProductionBoard>(find.byType(ProductionBoard))
+            .service;
+        final addFrame = ProductionFrameChatScope.forNode(
+          board,
+          service,
+          node.id,
+        )!;
+        final image = NamedChatFile.data(Uint8List(1), name: 'existing.png');
+        controller.insertFiles(List.filled(chatImageMaxCount, image));
+        final fullDraft = controller.value;
+        const caption = '00:01.000 · Approx. frame 31';
+        final frame = NamedChatFile.data(Uint8List(1), name: 'video_frame.png');
+        final rejected = expectLater(
+          addFrame(caption, frame),
+          throwsA(
+            isA<ChatAttachmentException>().having(
+              (error) => error.reason,
+              'reason',
+              ChatAttachmentFailure.too_many_images,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await rejected;
+        expect(controller.value, fullDraft);
+        expect(controller.snapshot().attachments, hasLength(chatImageMaxCount));
+        expect(composer.state.attachedReferences.value, isEmpty);
+
+        controller.text = fullDraft.text.replaceFirst(
+          controller.snapshot().attachments.keys.first,
+          '',
+        );
+        final before = controller.text;
+        final added = addFrame(caption, frame);
+        await tester.pumpAndSettle();
+        await added;
+        expect(controller.text, startsWith('$before\n\n$caption '));
+        final attachments = controller.snapshot().attachments.values;
+        expect(attachments, hasLength(chatImageMaxCount));
+        expect(attachments.last.file, same(frame));
+        expect(attachments.last.imageNumber, 5);
+        final frameReference = composer.state.attachedReferences.value.single;
+        expect(frameReference.itemId, node.id);
+        expect(frameReference.path, reference.path);
       } finally {
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pumpAndSettle();

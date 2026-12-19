@@ -9,9 +9,9 @@ import 'package:reveric/shared/database/app_database.dart';
 import 'package:reveric/shared/database/novel_content_database.dart';
 import 'package:reveric/shared/services/ai/tools.dart';
 import 'package:reveric/shared/services/maps_service.dart';
-import 'package:reveric/shared/services/novel_actions.dart';
 import 'package:reveric/shared/services/novel_content.dart';
 import 'package:reveric/shared/services/working_overlay.dart';
+import '../../../helpers/novel_write_fixture.dart';
 
 void main() {
   group('AI enum alias normalization', () {
@@ -24,12 +24,13 @@ void main() {
     setUp(() {
       db = NovelContentDatabase.forTest(NativeDatabase.memory());
       appDb = AppDatabase.forTest(NativeDatabase.memory());
-      contentService = NovelContentService(db);
+      contentService = NovelContentService(db, novelId: 'current');
       locationsService = LocationsService(db);
       final overlay = WorkingOverlayService(
         db,
         contentService,
-        novelActionsService: NovelActionsService(appDb),
+        novelWriteService: buildNovelWriteService(appDb),
+        readNovel: appDb.novelDao.get,
       );
       toolManager = AiToolManager(
         contentService,
@@ -164,7 +165,7 @@ void main() {
         );
 
         expect(result['created'], isTrue);
-        final outline = await contentService.outlineService.getByTitle('支线');
+        final outline = await contentService.outlineReader.getByTitle('支线');
         expect(outline?.status, 'in_progress');
       },
     );

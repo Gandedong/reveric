@@ -1,6 +1,6 @@
 // 职责: 验证分镜表单完整滚动、未保存关闭保护与持久化，并输出界面截图。
 // 关联文件:
-//   lib/desktop/features/storyboard/edit_form.dart
+//   lib/shared/widgets/screenplay/storyboard_edit_form.dart
 //   lib/shared/services/storyboard/service.dart
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -11,13 +11,12 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:reveric/desktop/features/storyboard/edit_form.dart';
+import 'package:reveric/shared/widgets/screenplay/storyboard_edit_form.dart';
 import 'package:reveric/shared/database/app_database.dart';
 import 'package:reveric/shared/database/novel_content_database.dart';
 import 'package:reveric/shared/localization/merging_asset_loader.dart';
 import 'package:reveric/shared/providers/novel_providers.dart';
 import 'package:reveric/shared/providers/storyboard.dart';
-import 'package:reveric/shared/services/novel_actions.dart';
 import 'package:reveric/shared/services/novel_content.dart';
 import 'package:reveric/shared/services/screenplay_service.dart';
 import 'package:reveric/shared/services/storyboard/service.dart';
@@ -25,6 +24,7 @@ import 'package:reveric/shared/services/working_overlay.dart';
 import 'package:reveric/shared/theme/theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:reveric/shared/localization/app_localization.dart';
+import '../../../helpers/novel_write_fixture.dart';
 
 void main() {
   setUp(() => rootBundle.clear());
@@ -58,7 +58,8 @@ void main() {
       final overlay = WorkingOverlayService(
         db,
         NovelContentService(db),
-        novelActionsService: NovelActionsService(app),
+        novelWriteService: buildNovelWriteService(app),
+        readNovel: app.novelDao.get,
       );
       final boundary = GlobalKey();
       await tester.pumpWidget(

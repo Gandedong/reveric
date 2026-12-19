@@ -70,8 +70,9 @@ extension _StagingsCommands on _AiToolManagerBase {
     }
     final allowed = switch (action) {
       'list' || 'schema' => <String>{},
-      'presets' => {'catalog', 'ids'},
+      'presets' => {'catalog', 'ids', 'query', 'group', 'limit', 'offset'},
       'sample' => {'staging_id', 'frames'},
+      'inspect' => {'staging_id', 'checks'},
       'frames' => {'staging_id', 'frames', 'camera_mode', 'camera_id'},
       'create' => {'title', 'document'},
       'duplicate' => {'staging_id', 'title', 'expected_version'},
@@ -121,18 +122,23 @@ extension _StagingsCommands on _AiToolManagerBase {
     }
     final service = _contentService.stagingEditService;
     final db = _contentService.database;
-    Map<String, dynamic> data(VideoStagingRow row) => {
-      'ok': true,
+    Map<String, dynamic> summary(VideoStagingRow row) => {
       'id': row.id,
       'title': row.title,
       'version': row.version,
-      'document': row.document,
+    };
+    Map<String, dynamic> savedDocument(VideoStagingRow row) => {
+      'ok': true,
+      ...summary(row),
+      'document_id': row.document!['id'],
+      'default_camera_id': row.document!['default_camera_id'],
     };
     try {
       if (action == 'schema') {
         return {
           'ok': true,
           ...director.directorSchema(),
+          'inspect': director.contactSpec,
           'commands': {
             for (final entry in directorCommandFields.entries)
               entry.key: {
@@ -146,24 +152,32 @@ extension _StagingsCommands on _AiToolManagerBase {
         };
       }
       if (action == 'presets') {
-        return {'ok': true, ...director.directorPresets(options: options)};
+        final ids = options['ids'];
+        final needsLibrary =
+            options['catalog'] == 'assets' &&
+            (options['group'] == null || options['group'] == 'local') &&
+            (ids == null || (ids is List && ids.any(LocalProp.matches)));
+        return {
+          'ok': true,
+          ...director.directorPresets(
+            options: options,
+            locationLabels: options['catalog'] == 'locations'
+                ? await director.loadLocationLabels()
+                : null,
+            localProps: needsLibrary
+                ? await DirectorPropLibrary.list()
+                : const [],
+          ),
+        };
       }
       if (action == 'list') {
         final rows = await (db.select(
           db.videoStagings,
         )..where((t) => t.deletedAt.equals(notDeletedSentinel))).get();
-        return {
-          'ok': true,
-          'entries': [
-            for (final row in rows)
-              data(row)
-                ..remove('document')
-                ..remove('ok'),
-          ],
-        };
+        return {'ok': true, 'entries': rows.map(summary).toList()};
       }
       if (action == 'create') {
-        return data(
+        return savedDocument(
           await service.create(
             options['title'] as String? ?? 'Staging',
             document: options['document'] as Map<String, dynamic>?,
@@ -185,7 +199,7 @@ extension _StagingsCommands on _AiToolManagerBase {
           expectedVersion: expectedVersion,
         );
         return {
-          ...data(duplicated),
+          ...savedDocument(duplicated),
           'staging_id': duplicated.id,
           'source_staging_id': id,
         };
@@ -194,7 +208,7 @@ extension _StagingsCommands on _AiToolManagerBase {
       if (row == null) {
         throw _stagingNotFound(id);
       }
-      if (action == 'sample') {
+      if (action == 'sample' || action == 'inspect') {
         if (row.document == null) {
           throw const DocumentError('document', 'not_initialized');
         }
@@ -203,7 +217,10 @@ extension _StagingsCommands on _AiToolManagerBase {
           'ok': true,
           'staging_id': id,
           'version': row.version,
-          ...director.sampleDirector(frozen, options['frames']),
+          if (action == 'inspect')
+            ...director.inspectContacts(frozen, options['checks'])
+          else
+            ...director.sampleDirector(frozen, options['frames']),
         };
       }
       if (action == 'frames') {
@@ -214,7 +231,7 @@ extension _StagingsCommands on _AiToolManagerBase {
           if (options.containsKey('id') || options.containsKey('frame')) {
             throw const FormatException('id and frame require a collection.');
           }
-          return data(row);
+          return {'ok': true, ...summary(row), 'document': row.document};
         }
         final collection = _productionCommandText(options, 'collection');
         if (!_stagingCollections.contains(collection)) {
@@ -365,10 +382,14 @@ extension _StagingsCommands on _AiToolManagerBase {
         commands: commands,
         commandResults: commandResults,
       );
+      if (action != 'apply') {
+        return savedDocument(saved);
+      }
       return {
-        ...data(saved),
+        'ok': true,
+        ...summary(saved),
         'command_results': commandResults,
-        'results': [
+        'edit_results': [
           for (final edit in edits)
             {
               'op': edit['op'],
@@ -564,15 +585,7 @@ extension _StagingsCommands on _AiToolManagerBase {
       throw const DocumentError('document', 'not_initialized');
     }
     final frozen = DirectorDocument.fromJson(row.document!);
-    final frames = options['frames'];
-    if (frames is! List ||
-        frames.isEmpty ||
-        frames.length > director.contactSheetMaxFrames ||
-        frames.any((f) => f is! int || f < 0 || f > frozen.durationFrames)) {
-      throw FormatException(
-        'frames must contain 1–${director.contactSheetMaxFrames} integer frames from 0 to ${frozen.durationFrames}.',
-      );
-    }
+    final frames = director.directorFrameNumbers(frozen, options['frames']);
     final mode = options['camera_mode'] ?? 'sequence';
     final cameraId = options['camera_id'];
     if (mode == 'fixed'
@@ -593,7 +606,7 @@ extension _StagingsCommands on _AiToolManagerBase {
     try {
       sheet = await director.renderContactSheet(
         frozen,
-        frames.cast<int>(),
+        frames,
         cameraId: cameraId as String?,
         renderer: renderer(),
       );

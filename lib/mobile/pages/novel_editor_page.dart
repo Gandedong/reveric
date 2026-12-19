@@ -22,7 +22,7 @@
 //   lib/shared/providers/anonymous_reporting_providers.dart
 //   lib/shared/providers/maps_providers.dart
 //   lib/shared/services/novel_content.dart
-//   lib/shared/services/novel_actions.dart
+//   lib/shared/services/novel_write.dart
 //   lib/shared/database/novel_content_database.dart
 //   lib/shared/models/novel.dart
 //   lib/shared/theme/theme.dart
@@ -59,12 +59,12 @@ import '../../shared/database/novel_content_database.dart';
 import '../../shared/localization/app_localization.dart';
 import '../../shared/localization/locale_keys.dart';
 import '../../shared/models/novel.dart';
-import '../../shared/providers/maps_providers.dart'
-    show locationsServiceProvider;
+import '../../shared/providers/maps_providers.dart' show mapCommandsProvider;
+import '../../shared/models/work_ref.dart';
 import '../../shared/providers/novel_providers.dart';
 import '../../shared/services/ai/chat_session_controller.dart'
     show PendingChatHandoff;
-import '../../shared/services/novel_actions.dart';
+import '../../shared/services/novel_write.dart';
 import '../../shared/theme/theme.dart';
 import '../../shared/utils/text_file_decoder.dart';
 import '../../shared/widgets/relation_edit_dialog.dart';
@@ -197,7 +197,7 @@ class MobileNovelEditorPage extends HookConsumerWidget {
       }
       Future<void>(() async {
         final path = await ref
-            .read(novelActionsProvider)
+            .read(novelWriteServiceProvider)
             .ensureNovelContentDatabasePath(novel);
         if (context.mounted) {
           databasePath.value = path;
@@ -260,11 +260,7 @@ class _EditorBody extends HookConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = RevericTheme.colorsOf(context);
 
-    final service = ref.watch(
-      workContentServiceProvider((path: databasePath, novelId: novel.id)),
-    );
-    final chapters =
-        ref.watch(chaptersProvider(databasePath)).value ?? const <Chapter>[];
+    final chapterWork = localWorkRef(novel.id);
 
     // 顶部分区切换索引（0 = 概览）；对应 _sectionLabelKeys。
     final selectedSection = useState<int>(_sectionOverview);
@@ -297,7 +293,6 @@ class _EditorBody extends HookConsumerWidget {
 
     // 各分区新建入口统一收到标题栏右上角；create + 进入编辑页在 page 层完成，
     // 各列表 panel 仅负责列表渲染与条目点击/删除。
-    final locationsService = ref.watch(locationsServiceProvider(databasePath));
 
     // 章节编辑页推入（点击列表项 / 概览继续写作 / 新建章节共用）。
     Future<void> openChapter(String chapterId) {
@@ -313,8 +308,10 @@ class _EditorBody extends HookConsumerWidget {
     }
 
     Future<void> createChapter() async {
-      final order = await service.getNextSiblingOrderAtRoot();
-      final id = await service.createChapter(siblingOrder: order, title: '');
+      final commands = await ref.read(
+        chapterCommandsProvider(chapterWork).future,
+      );
+      final id = await commands.createChapter(chapterWork, title: '');
       if (!context.mounted) {
         return;
       }
@@ -368,13 +365,21 @@ class _EditorBody extends HookConsumerWidget {
         return;
       }
       // 列表由 chapterTreeProvider stream 自动刷新，无需手动 invalidate。
-      await service.createVolume(title: title);
+      if (!context.mounted) {
+        return;
+      }
+      final commands = await ref.read(
+        chapterCommandsProvider(chapterWork).future,
+      );
+      await commands.createVolume(chapterWork, title: title);
     }
 
     Future<void> createChapterInVolume(String volumeId) async {
-      final order = await service.getNextSiblingOrderInVolume(volumeId);
-      final id = await service.createChapter(
-        siblingOrder: order,
+      final commands = await ref.read(
+        chapterCommandsProvider(chapterWork).future,
+      );
+      final id = await commands.createChapter(
+        chapterWork,
         parentId: volumeId,
         title: '',
       );
@@ -385,7 +390,11 @@ class _EditorBody extends HookConsumerWidget {
     }
 
     Future<void> renameVolume(String volumeId) async {
-      final existing = await service.getChapterById(volumeId);
+      final target = (work: chapterWork, chapterId: volumeId);
+      final queries = await ref.read(
+        chapterQueriesProvider(chapterWork).future,
+      );
+      final existing = await queries.getChapterById(target);
       if (existing == null || !context.mounted) {
         return;
       }
@@ -434,11 +443,21 @@ class _EditorBody extends HookConsumerWidget {
       if (title == null || title.isEmpty) {
         return;
       }
-      await service.renameVolume(volumeId, title);
+      if (!context.mounted) {
+        return;
+      }
+      final commands = await ref.read(
+        chapterCommandsProvider(chapterWork).future,
+      );
+      await commands.renameVolume(target, title);
     }
 
     Future<void> deleteVolume(String volumeId) async {
-      final existing = await service.getChapterById(volumeId);
+      final target = (work: chapterWork, chapterId: volumeId);
+      final queries = await ref.read(
+        chapterQueriesProvider(chapterWork).future,
+      );
+      final existing = await queries.getChapterById(target);
       if (existing == null || !context.mounted) {
         return;
       }
@@ -449,7 +468,13 @@ class _EditorBody extends HookConsumerWidget {
       if (!confirmed) {
         return;
       }
-      await service.deleteChapter(volumeId);
+      if (!context.mounted) {
+        return;
+      }
+      final commands = await ref.read(
+        chapterCommandsProvider(chapterWork).future,
+      );
+      await commands.deleteChapter(target);
     }
 
     Future<void> showCreateChapterOrVolumeSheet() async {
@@ -536,16 +561,17 @@ class _EditorBody extends HookConsumerWidget {
     }
 
     Future<void> createOutline() async {
-      final id = await service.outlineService.createOutline(
-        defaultTitle: context.t(LocaleKeys.workspaceNewOutline),
-      );
+      final work = localWorkRef(novel.id);
+      final title = context.t(LocaleKeys.workspaceNewOutline);
+      final commands = await ref.read(outlineCommandsProvider(work).future);
+      final id = await commands.create(work, defaultTitle: title);
       if (!context.mounted) {
         return;
       }
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => MobileOutlineEditorPage(
-            databasePath: databasePath,
+            work: localWorkRef(novel.id),
             outlineId: id,
           ),
         ),
@@ -553,9 +579,10 @@ class _EditorBody extends HookConsumerWidget {
     }
 
     Future<void> createCharacter() async {
-      final id = await service.createCharacterProfile(
-        defaultName: context.t(LocaleKeys.workspaceNewCharacter),
-      );
+      final defaultName = context.t(LocaleKeys.workspaceNewCharacter);
+      final id = await (await ref.read(
+        characterCommandsProvider(localWorkRef(novel.id)).future,
+      )).createCharacterProfile(defaultName: defaultName);
       if (!context.mounted) {
         return;
       }
@@ -571,9 +598,12 @@ class _EditorBody extends HookConsumerWidget {
     }
 
     Future<void> createForeshadowing() async {
-      final id = await service.createForeshadowing(
-        defaultTitle: context.t(LocaleKeys.workspaceNewForeshadowing),
+      final work = localWorkRef(novel.id);
+      final defaultTitle = context.t(LocaleKeys.workspaceNewForeshadowing);
+      final commands = await ref.read(
+        foreshadowingCommandsProvider(work).future,
       );
+      final id = await commands.create(work, defaultTitle: defaultTitle);
       if (!context.mounted) {
         return;
       }
@@ -589,8 +619,12 @@ class _EditorBody extends HookConsumerWidget {
     }
 
     Future<void> createWorld() async {
-      final id = await locationsService.createLocationWithDefaultName(
-        defaultName: context.t(LocaleKeys.mobileEditorNewWorld),
+      final work = localWorkRef(novel.id);
+      final defaultName = context.t(LocaleKeys.mobileEditorNewWorld);
+      final commands = await ref.read(mapCommandsProvider(work).future);
+      final id = await commands.createLocationWithDefaultName(
+        work,
+        defaultName: defaultName,
         type: locationTypeWorld,
         parentId: null,
       );
@@ -599,11 +633,8 @@ class _EditorBody extends HookConsumerWidget {
       }
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
-          builder: (_) => MobileLocationEditorPage(
-            novelId: novel.id,
-            databasePath: databasePath,
-            locationId: id,
-          ),
+          builder: (_) =>
+              MobileLocationEditorPage(novelId: novel.id, locationId: id),
         ),
       );
     }
@@ -612,12 +643,18 @@ class _EditorBody extends HookConsumerWidget {
       final defaultTitle = context.t(section.newLabelKey);
       final String id;
       if (section.isDocument) {
-        id = await service.documentsService.createDocument(
+        final work = localWorkRef(novel.id);
+        final commands = await ref.read(documentCommandsProvider(work).future);
+        id = await commands.createDocument(
+          work,
           type: section.typeValue,
           defaultTitle: defaultTitle,
         );
       } else {
-        id = await service.createItem(
+        final work = localWorkRef(novel.id);
+        final commands = await ref.read(itemCommandsProvider(work).future);
+        id = await commands.createItem(
+          work,
           type: section.typeValue,
           defaultTitle: defaultTitle,
         );
@@ -629,7 +666,6 @@ class _EditorBody extends HookConsumerWidget {
         MaterialPageRoute<void>(
           builder: (_) => MobileEntryEditorPage(
             novelId: novel.id,
-            databasePath: databasePath,
             section: section,
             entryId: id,
           ),
@@ -655,11 +691,14 @@ class _EditorBody extends HookConsumerWidget {
       var importSucceeded = false;
       try {
         final fallbackTitle = context.t(LocaleKeys.workspaceNewOutline);
+        final work = localWorkRef(novel.id);
+        final commands = await ref.read(outlineCommandsProvider(work).future);
         for (final file in files) {
           final title = _textFileTitle(file.name);
           final outlineTitle = title.isEmpty ? fallbackTitle : title;
-          final outlineId = await service.outlineService.importOutline(
-            title: outlineTitle,
+          final outlineId = await commands.create(
+            work,
+            defaultTitle: outlineTitle,
             content: decodeImportedTextBytes(await file.readAsBytes()),
           );
           firstOutlineId ??= outlineId;
@@ -668,7 +707,6 @@ class _EditorBody extends HookConsumerWidget {
         if (!context.mounted) {
           return;
         }
-        ref.invalidate(outlinesProvider(databasePath));
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
@@ -699,7 +737,7 @@ class _EditorBody extends HookConsumerWidget {
         await Navigator.of(context).push(
           MaterialPageRoute<void>(
             builder: (_) => MobileOutlineEditorPage(
-              databasePath: databasePath,
+              work: localWorkRef(novel.id),
               outlineId: targetOutlineId,
             ),
           ),
@@ -748,7 +786,7 @@ class _EditorBody extends HookConsumerWidget {
       case _sectionEntityGraph:
         // 关系图无独立条目；新建入口直接打开关系编辑对话框（复用共享 dialog）。
         onCreate = () =>
-            RelationEditDialog.show(context, databasePath: databasePath);
+            RelationEditDialog.show(context, work: localWorkRef(novel.id));
         createLabel = context.t(LocaleKeys.entityGraphAddRelation);
       default:
         final simple = _supportedSectionForIndex(selectedSection.value);
@@ -770,7 +808,7 @@ class _EditorBody extends HookConsumerWidget {
         _sectionMaps => createWorld,
         _sectionEntityGraph => () => RelationEditDialog.show(
           context,
-          databasePath: databasePath,
+          work: localWorkRef(novel.id),
         ),
         _ => () {
           final simple = _supportedSectionForIndex(index);
@@ -801,7 +839,6 @@ class _EditorBody extends HookConsumerWidget {
       if (simpleSection != null) {
         return MobileSectionPanel(
           novelId: novel.id,
-          databasePath: databasePath,
           section: simpleSection,
           onCreate: sectionOnCreate,
           onRegisterDocumentCreate: simpleSection.isDocument
@@ -818,12 +855,10 @@ class _EditorBody extends HookConsumerWidget {
       return switch (index) {
         _sectionCompendium => MobileCompendiumPanel(
           novelId: novel.id,
-          databasePath: databasePath,
           onCreate: createSimpleEntry,
         ),
         _sectionOverview => MobileOverviewPanel(
           novel: novel,
-          databasePath: databasePath,
           onOpenSection: (target) =>
               selectSection(_indexForOverviewTarget(target)),
           onContinueWriting: (prompt) => Navigator.of(context).push(
@@ -889,7 +924,6 @@ class _EditorBody extends HookConsumerWidget {
         ),
         _sectionChapters => MobileChaptersPanel(
           novel: novel,
-          databasePath: databasePath,
           onOpenChapter: openChapter,
           onCreate: sectionOnCreate,
           onCreateVolume: createVolume,
@@ -904,7 +938,7 @@ class _EditorBody extends HookConsumerWidget {
           onOpenGraph: openEntityGraphSection,
         ),
         _sectionOutlines => MobileOutlinesPanel(
-          databasePath: databasePath,
+          work: localWorkRef(novel.id),
           onCreate: sectionOnCreate,
           onImport: importOutline,
         ),
@@ -919,13 +953,12 @@ class _EditorBody extends HookConsumerWidget {
           onCreate: sectionOnCreate,
         ),
         _sectionEntityGraph => MobileEntityGraphPanel(
-          novelId: novel.id,
-          databasePath: databasePath,
+          key: ValueKey(localWorkRef(novel.id)),
+          work: localWorkRef(novel.id),
           onCreate: sectionOnCreate,
         ),
         _sectionStoryProgress => StoryProgressPanel(
-          databasePath: databasePath,
-          chapters: chapters,
+          work: chapterWork,
           padding: const EdgeInsets.fromLTRB(
             RevericSpacing.x2l,
             RevericSpacing.x2l,
@@ -970,8 +1003,8 @@ class _EditorBody extends HookConsumerWidget {
                       final messenger = ScaffoldMessenger.of(context);
                       try {
                         await ref
-                            .read(novelActionsProvider)
-                            .clearNovelDraft(novel.id);
+                            .read(novelCommandsProvider(localSource))
+                            .clearNovelDraft(localWorkRef(novel.id));
                       } on NovelTitleConflictException catch (error) {
                         if (!context.mounted) {
                           return;

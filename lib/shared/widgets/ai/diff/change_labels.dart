@@ -12,10 +12,15 @@
 //   assets/translations/en/screenplay.json
 //   assets/translations/zh-CN/screenplay.json
 import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../providers/maps_providers.dart';
+import '../../../providers/screenplay_providers.dart';
 import '../../../database/novel_content_database.dart';
 import '../../../localization/app_localization.dart';
 import '../../../localization/locale_keys.dart';
+import '../../../models/work_ref.dart';
+import '../../../providers/novel_providers.dart';
 import '../../../services/novel_content.dart';
 import '../../../services/storyboard/service.dart';
 import '../../../services/working_change_summary.dart';
@@ -44,6 +49,7 @@ class ChangeResourceTitle {
 Future<ChangeResourceTitle> resolveChangeResourceTitle(
   List<WorkingChange> changes,
   NovelContentService service,
+  ProviderContainer container,
 ) async {
   final change = changes.first;
   final id = change.resourceId;
@@ -57,7 +63,14 @@ Future<ChangeResourceTitle> resolveChangeResourceTitle(
   if (id != null) {
     switch (type) {
       case 'chapters':
-        final chapter = await service.getChapterById(id);
+        final work = localWorkRef(await service.requireNovelId());
+        final queries = await container.read(
+          chapterQueriesProvider(work).future,
+        );
+        final chapter = await queries.getChapterById((
+          work: work,
+          chapterId: id,
+        ));
         title = chapter?.title;
         if (chapter != null && (title == null || title.trim().isEmpty)) {
           if (chapter.isExtra) {
@@ -67,56 +80,102 @@ Future<ChangeResourceTitle> resolveChangeResourceTitle(
           }
         }
       case 'volumes':
-        final volume = await service.getChapterById(id);
+        final work = localWorkRef(await service.requireNovelId());
+        final queries = await container.read(
+          chapterQueriesProvider(work).future,
+        );
+        final volume = await queries.getChapterById((
+          work: work,
+          chapterId: id,
+        ));
         title = volume?.title;
         if (volume?.volumeNum != null) {
           ordinals[LocaleKeys.workspaceVolumeNumber] = volume!.volumeNum!;
         }
       case 'characters':
-        title = (await service.getCharacterProfileById(id))?.name;
+        final work = localWorkRef(await service.requireNovelId());
+        final queries = await container.read(
+          characterQueriesProvider(work).future,
+        );
+        title = (await queries.getProfile(id))?.name;
       case 'foreshadowing':
-        title = (await service.getForeshadowingById(id))?.title;
+        final work = localWorkRef(await service.requireNovelId());
+        final queries = await container.read(
+          foreshadowingQueriesProvider(work).future,
+        );
+        title = (await queries.get((work: work, foreshadowingId: id)))?.title;
       case 'outlines':
-        title = (await service.outlineService.getByDocumentId(id))?.title;
+        final work = localWorkRef(await service.requireNovelId());
+        final queries = await container.read(
+          outlineQueriesProvider(work).future,
+        );
+        title = (await queries.get((work: work, documentId: id)))?.title;
       case 'lore':
       case 'worldbuilding':
       case 'materials':
-        title = (await service.documentsService.getDocumentById(id))?.title;
+        final work = localWorkRef(await service.requireNovelId());
+        final queries = await container.read(
+          documentQueriesProvider(work).future,
+        );
+        title = (await queries.getDocument((
+          work: work,
+          documentId: id,
+        )))?.title;
       case 'skills':
       case 'items':
       case 'factions':
       case 'creatures':
-        title = (await service.getItemById(id))?.title;
+        final work = localWorkRef(await service.requireNovelId());
+        final queries = await container.read(itemQueriesProvider(work).future);
+        title = (await queries.getItem((work: work, itemId: id)))?.title;
       case 'locations':
-        title = (await service.locationsService.getLocationById(id))?.name;
+        final work = localWorkRef(await service.requireNovelId());
+        final queries = await container.read(mapQueriesProvider(work).future);
+        title = (await queries.getLocationById((
+          work: work,
+          locationId: id,
+        )))?.name;
       case 'production_clips':
         title = (await StoryboardService(service.database).getShot(id))?.title;
         labelKey = LocaleKeys.storyboardBoard;
       case 'screenplay_episodes':
-        final episode = await service.database.screenplayDao.getEpisode(id);
+        final work = localWorkRef(await service.requireNovelId());
+        final queries = await container.read(
+          screenplayQueriesProvider(work).future,
+        );
+        final episode = await queries.getEpisode((work: work, episodeId: id));
         if (episode != null) {
           title = episode.title;
-          final season = await service.database.screenplayDao.getSeason(
-            episode.seasonId,
-          );
+          final season = await queries.getSeason((
+            work: work,
+            seasonId: episode.seasonId,
+          ));
           if (season != null) {
             ordinals[LocaleKeys.screenplaySeason] = season.seasonNumber;
           }
           ordinals[LocaleKeys.screenplayEpisode] = episode.episodeNumber;
         }
       case 'screenplay_scenes':
-        final scene = await service.database.screenplayDao.getScene(id);
+        final work = localWorkRef(await service.requireNovelId());
+        final queries = await container.read(
+          screenplayQueriesProvider(work).future,
+        );
+        final scenes = await container.read(
+          screenplaySceneQueriesProvider(work).future,
+        );
+        final target = (work: work, sceneId: id);
+        final scene = await scenes.getScene(target);
         if (scene != null) {
-          final number = await service.database.screenplayDao.getSceneNumber(
-            scene,
-          );
-          final episode = await service.database.screenplayDao.getEpisode(
-            scene.episodeId,
-          );
+          final number = await scenes.getSceneNumber(target);
+          final episode = await queries.getEpisode((
+            work: work,
+            episodeId: scene.episodeId,
+          ));
           if (episode != null) {
-            final season = await service.database.screenplayDao.getSeason(
-              episode.seasonId,
-            );
+            final season = await queries.getSeason((
+              work: work,
+              seasonId: episode.seasonId,
+            ));
             if (season != null) {
               ordinals[LocaleKeys.screenplaySeason] = season.seasonNumber;
             }

@@ -2,7 +2,7 @@
 // 关联文件:
 //   lib/mobile/pages/novel_editor_page.dart
 //   lib/shared/providers/novel_providers.dart
-//   lib/shared/providers/agent_rule_providers.dart
+//   lib/shared/providers/story_progress_providers.dart
 //   lib/shared/utils/chapter_last_sentence.dart
 //   lib/shared/database/novel_content_database.dart
 //   lib/shared/models/novel.dart
@@ -44,7 +44,7 @@ import '../../shared/logger/app_logger.dart';
 import '../../shared/models/content_kind.dart';
 import '../../shared/models/content_status.dart';
 import '../../shared/models/novel.dart';
-import '../../shared/providers/agent_rule_providers.dart';
+import '../../shared/models/work_ref.dart';
 import '../../shared/providers/cover_studio_providers.dart';
 import '../../shared/providers/novel_providers.dart';
 import '../../shared/theme/theme.dart';
@@ -70,7 +70,6 @@ class MobileOverviewPanel extends ConsumerStatefulWidget {
   const MobileOverviewPanel({
     super.key,
     required this.novel,
-    required this.databasePath,
     required this.onOpenSection,
     required this.onContinueWriting,
     required this.onOpenChat,
@@ -82,7 +81,6 @@ class MobileOverviewPanel extends ConsumerStatefulWidget {
   });
 
   final Novel novel;
-  final String databasePath;
 
   /// 切换到目标分区（chapters 仅切回写作面板，保留当前选章）。
   final ValueChanged<MobileOverviewTarget> onOpenSection;
@@ -136,36 +134,27 @@ class _MobileOverviewPanelState extends ConsumerState<MobileOverviewPanel> {
   @override
   Widget build(BuildContext context) {
     // 监听 novelProvider 取最新作品信息，编辑页保存后概览即时刷新；流未就绪时回退到传入值。
-    final novel =
-        ref.watch(novelProvider(widget.novel.id)).asData?.value ?? widget.novel;
+    final work = localWorkRef(widget.novel.id);
+    final novel = ref.watch(novelProvider(work)).asData?.value ?? widget.novel;
     final chapters =
-        ref.watch(chapterTreeProvider(widget.databasePath)).asData?.value ??
-        const <Chapter>[];
+        ref.watch(chapterTreeProvider(work)).asData?.value ?? const <Chapter>[];
     final lastWritten = ref
-        .watch(lastWrittenChapterProvider(widget.databasePath))
+        .watch(lastWrittenChapterProvider(work))
         .asData
         ?.value;
     final characters =
-        ref
-            .watch(characterProfilesProvider(widget.databasePath))
-            .asData
-            ?.value ??
+        ref.watch(characterProfilesProvider(work)).asData?.value ??
         const <CharacterProfile>[];
     final worldbuilding =
         ref
-            .watch(
-              documentsProvider(
-                path: widget.databasePath,
-                type: documentTypeLore,
-              ),
-            )
+            .watch(documentsProvider((work: work, type: documentTypeLore)))
             .asData
             ?.value
             .where((d) => !d.isFolder)
             .toList() ??
         const <Document>[];
     final foreshadowings =
-        ref.watch(foreshadowingsProvider(widget.databasePath)).asData?.value ??
+        ref.watch(foreshadowingsProvider(work)).asData?.value ??
         const <Foreshadowing>[];
     final canOpenCoverStudio = ref.watch(canOpenCoverStudioProvider);
 
@@ -210,7 +199,7 @@ class _MobileOverviewPanelState extends ConsumerState<MobileOverviewPanel> {
         _WritingEntries(onOpenSection: widget.onOpenSection),
         const SizedBox(height: RevericSpacing.x3l),
         _AgentConfigSection(
-          databasePath: widget.databasePath,
+          work: work,
           onOpenAgentRules: widget.onOpenAgentRules,
         ),
       ],
@@ -223,19 +212,18 @@ class _MobileOverviewPanelState extends ConsumerState<MobileOverviewPanel> {
 // =============================================================================
 class _AgentConfigSection extends ConsumerWidget {
   const _AgentConfigSection({
-    required this.databasePath,
+    required this.work,
     required this.onOpenAgentRules,
   });
 
-  final String databasePath;
+  final WorkRef work;
   final VoidCallback onOpenAgentRules;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = RevericTheme.colorsOf(context);
     final typo = RevericTheme.typographyOf(context);
-    final ruleCount =
-        ref.watch(agentRulesStreamProvider(databasePath)).value?.length ?? 0;
+    final ruleCount = ref.watch(overviewAgentRuleCountProvider(work));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -251,9 +239,13 @@ class _AgentConfigSection extends ConsumerWidget {
           iconBackground: colors.accentWarm.withValues(alpha: 0.14),
           label: context.t(LocaleKeys.agentRuleTitle),
           hint: context.t(LocaleKeys.agentRuleOverviewHint),
-          value: context.t(
-            LocaleKeys.agentRuleCount,
-            namedArgs: {'count': '$ruleCount'},
+          value: ruleCount.when(
+            data: (count) => context.t(
+              LocaleKeys.agentRuleCount,
+              namedArgs: {'count': '$count'},
+            ),
+            loading: () => '',
+            error: (_, _) => context.t(LocaleKeys.commonLoadFailed),
           ),
           onTap: onOpenAgentRules,
         ),
@@ -676,7 +668,7 @@ class _AiPromptBar extends StatelessWidget {
               ),
               alignment: Alignment.center,
               child: RevericIcon(
-                RevericIcons.send_rounded,
+                RevericIcons.arrow_upward_rounded,
                 size: 16,
                 color: colors.onAccent,
               ),

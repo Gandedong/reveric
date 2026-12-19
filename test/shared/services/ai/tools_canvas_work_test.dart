@@ -18,7 +18,6 @@ import 'package:reveric/shared/services/ai/tools.dart';
 import 'package:reveric/shared/services/ai/media/production.dart';
 import 'package:reveric/shared/services/ai/tool_operations.dart';
 import 'package:reveric/shared/services/editing/sessions.dart';
-import 'package:reveric/shared/services/novel_actions.dart';
 import 'package:reveric/shared/services/novel_content.dart';
 import 'package:reveric/shared/services/screenplay_service.dart';
 import 'package:reveric/shared/services/storyboard/service.dart';
@@ -32,6 +31,7 @@ import 'package:reveric/shared/services/production/media_service.dart';
 import 'package:reveric/shared/services/production/ffmpeg_runner.dart';
 
 import '../../../helpers/resource_contract.dart';
+import '../../../helpers/novel_write_fixture.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -188,7 +188,8 @@ void main() {
     final overlay = WorkingOverlayService(
       db,
       content,
-      novelActionsService: NovelActionsService(app),
+      novelWriteService: buildNovelWriteService(app),
+      readNovel: app.novelDao.get,
       novelId: 'work',
     );
     sessions = EditingSessions();
@@ -221,6 +222,8 @@ void main() {
       contentKind: contentKindCanvas,
       workId: 'work',
       sessionId: 'session',
+      supportsImageInput: true,
+      supportsAudioInput: true,
       operationHost: ToolOperationHost(
         operations,
         production: () async => host,
@@ -236,6 +239,77 @@ void main() {
     await app.close();
     await root.delete(recursive: true);
   });
+
+  test(
+    'Android canvas chat creates a reference image clip and discovers production tools',
+    () async {
+      tools.operationHost = ToolOperationHost.forChat(
+        operations,
+        android: true,
+        mediaSupported: true,
+        contentKind: contentKindCanvas,
+        production: tools.operationHost!.production,
+        openSettings: (_) {},
+      );
+      final help = (await run('help', '', {}))['output'] as String;
+      for (final command in [
+        'production',
+        'styles',
+        'assets',
+        'stagings',
+        'editing',
+      ]) {
+        expect(help, contains('\n  $command '));
+      }
+      expect((await run('styles', 'list', {}))['entries'], isNotEmpty);
+      expect((await run('assets', 'list', {}))['ok'], isTrue);
+      final notes = await call('Create', 'production/canvas/nodes', {
+        'type': 'text',
+        'title': 'Design',
+        'content': 'Costume notes',
+      });
+      final result = await call('Create', 'production/clips', {
+        'kind': 'image',
+        'title': 'Character',
+        'prompt': 'Portrait',
+        'inputs': [
+          {
+            'id': 'notes',
+            'ref_type': 'node',
+            'ref_id': notes['id'],
+            'role': 'prompt',
+          },
+        ],
+      });
+      expect(result['ok'], true, reason: '$result');
+      final clip = await canvas.shots.getShot(result['id'] as String);
+      expect(clip!.inputs.single.refId, notes['id']);
+      final scriptHelp = await tools.executeTool(
+        name: 'Run',
+        input: {'command': 'help'},
+        context: ToolExecutionContext(
+          sessionId: 'session',
+          parentToolCallId: 'script',
+        ),
+      );
+      final output = scriptHelp['output'] as String;
+      expect(output, contains('generate-image'));
+      expect(output, contains('generate-video'));
+      expect(output, contains('generate-audio'));
+      expect(
+        output,
+        contains('ffmpeg: capabilities, probe, execute, inspect_audio'),
+      );
+      final invalid = await run('ffmpeg', 'execute', {});
+      expect(invalid['error'], contains('args must contain'));
+      final outside = await run('ffmpeg', 'inspect_audio', {
+        'path': '/external/audio.wav',
+        'start_ms': 0,
+        'end_ms': 100,
+      });
+      expect(outside['error_code'], 'permission_denied');
+    },
+  );
 
   test(
     'assets resolve-path returns only visible, existing media files',
@@ -302,6 +376,38 @@ void main() {
         expect(result, isNot(contains('absolute_path')));
       }
       expect((await resolve('mismatched'))['error_code'], 'permission_denied');
+      for (final action in [
+        'visualize_audio',
+        'listen_audio',
+        'inspect_audio',
+      ]) {
+        Future<Map<String, dynamic>> inspect(String id) =>
+            run('assets', action, {'id': id, 'start_ms': 0, 'end_ms': 1});
+        for (final id in ['foreign', 'deleted', 'missing']) {
+          final denied = await inspect(id);
+          expect(
+            denied['error_code'],
+            'not_found',
+            reason: '$id $action $denied',
+          );
+        }
+        expect(
+          (await inspect('mismatched'))['error_code'],
+          'permission_denied',
+        );
+        for (final id in ['local', 'shared']) {
+          final invalid = await run('assets', action, {
+            'id': id,
+            'start_ms': 1,
+            'end_ms': 0,
+          });
+          expect(
+            invalid['error_code'],
+            'invalid_argument',
+            reason: '$id $action $invalid',
+          );
+        }
+      }
       for (final id in invalidPaths.keys) {
         final result = await resolve(id);
         expect(result['ok'], false, reason: '$id: $result');

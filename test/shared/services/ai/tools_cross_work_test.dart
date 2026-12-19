@@ -17,14 +17,15 @@ import 'package:reveric/shared/database/app_database.dart';
 import 'package:reveric/shared/database/novel_content_database.dart';
 import 'package:reveric/shared/models/content_kind.dart';
 import 'package:reveric/shared/models/novel_type.dart';
+import 'package:reveric/shared/models/optional.dart';
 import 'package:reveric/shared/services/ai/tools.dart';
-import 'package:reveric/shared/services/novel_actions.dart';
 import 'package:reveric/shared/services/screenplay_service.dart';
 import 'package:reveric/shared/services/storyboard/service.dart';
 import 'package:reveric/shared/services/novel_content.dart';
 import 'package:reveric/shared/services/working_overlay.dart';
 import 'package:reveric/shared/utils/short_entity_id.dart';
 import 'package:reveric/shared/utils/storage_paths.dart';
+import '../../../helpers/novel_write_fixture.dart';
 
 void main() {
   group('cross-work path contract', () {
@@ -95,7 +96,8 @@ void main() {
     final overlay = WorkingOverlayService(
       db,
       service,
-      novelActionsService: NovelActionsService(app),
+      novelWriteService: buildNovelWriteService(app),
+      readNovel: app.novelDao.get,
     );
 
     for (final (code, expectedCode) in [
@@ -179,7 +181,8 @@ void main() {
       final overlay = WorkingOverlayService(
         currentDatabase,
         currentService,
-        novelActionsService: NovelActionsService(appDatabase),
+        novelWriteService: buildNovelWriteService(appDatabase),
+        readNovel: appDatabase.novelDao.get,
       );
       manager = AiToolManager(
         currentService,
@@ -838,7 +841,8 @@ void main() {
         final overlay = WorkingOverlayService(
           currentDatabase,
           currentService,
-          novelActionsService: NovelActionsService(appDatabase),
+          novelWriteService: buildNovelWriteService(appDatabase),
+          readNovel: appDatabase.novelDao.get,
         );
         final tools = AiToolManager(
           currentService,
@@ -932,7 +936,7 @@ void main() {
         );
         final change = await targetService.entityRelationsService.recordChange(
           id: id,
-          status: 'ended',
+          status: const Optional.present('ended'),
           proof: 'ended',
           reason: 'ended',
         );
@@ -1167,7 +1171,7 @@ void main() {
     test(
       'global tools require work scope and borrow the target for each call',
       () async {
-        final actions = NovelActionsService(appDatabase);
+        final novelWriteService = buildNovelWriteService(appDatabase);
         Map<String, dynamic>? writtenMetadata;
         final globalAccess = _FakeCrossWorkAccess(
           targetService,
@@ -1175,7 +1179,8 @@ void main() {
           overlay: WorkingOverlayService(
             targetDatabase,
             targetService,
-            novelActionsService: actions,
+            novelWriteService: novelWriteService,
+            readNovel: appDatabase.novelDao.get,
           ),
           writer: (fields) async {
             writtenMetadata = fields;
@@ -1374,7 +1379,8 @@ void main() {
         workingOverlayService: WorkingOverlayService(
           currentDatabase,
           currentService,
-          novelActionsService: NovelActionsService(appDatabase),
+          novelWriteService: buildNovelWriteService(appDatabase),
+          readNovel: appDatabase.novelDao.get,
         ),
         crossWorkAccess: access,
       )..registerAllTools();
@@ -1504,7 +1510,7 @@ void main() {
         addTearDown(app.close);
         final current = NovelContentDatabase.forTest(NativeDatabase.memory());
         addTearDown(current.close);
-        final actions = NovelActionsService(app);
+        final novelWriteService = buildNovelWriteService(app);
         final service = NovelContentService(current);
         final sourcePath = '${temp.path}/source.sqlite';
         await File(sourcePath).writeAsBytes([]);
@@ -1528,7 +1534,8 @@ void main() {
                 workingOverlayService: WorkingOverlayService(
                   current,
                   service,
-                  novelActionsService: actions,
+                  novelWriteService: novelWriteService,
+                  readNovel: app.novelDao.get,
                 ),
                 crossWorkAccess: CrossWorkResolver(
                   appDatabase: app,
@@ -1538,7 +1545,7 @@ void main() {
                 suggestNextActionCallback: (_, actions) =>
                     suggestions.addAll(actions),
               )
-              ..workCreationService = actions
+              ..workCreationService = novelWriteService
               ..registerAllTools();
         addTearDown(manager.dispose);
 
@@ -1569,7 +1576,7 @@ void main() {
         final created = await manager.executeTool(name: 'Create', input: input);
         expect(created['ok'], isTrue, reason: '$created');
         final id = created['id'] as String;
-        final work = (await actions.getNovel(id))!;
+        final work = (await app.novelDao.get(id))!;
         expect(work.type, novelTypeAdaptation);
         expect(work.sourceNovelId, 'work_source');
         expect(work.draft, isFalse);
@@ -1657,7 +1664,8 @@ void main() {
         final overlay = WorkingOverlayService(
           db,
           service,
-          novelActionsService: NovelActionsService(app),
+          novelWriteService: buildNovelWriteService(app),
+          readNovel: app.novelDao.get,
         );
         final present = File('${temp.path}/present.sqlite');
         await present.writeAsBytes([]);

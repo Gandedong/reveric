@@ -111,7 +111,7 @@ class EditingRenderService {
     EditingDocument document, {
     required MediaCancellation cancellation,
     required EditingProgress progress,
-    String resolution = '720p',
+    String resolution = ProductionSettings.defaultResolution,
     String subtitles = EditingSubtitles.burn,
     EditingWatermarkCorner? watermark,
     bool preview = false,
@@ -153,6 +153,13 @@ class EditingRenderService {
   Future<Uint8List> firstFrame(
     EditingDocument document, {
     required MediaCancellation cancellation,
+  }) => frameAt(document, 0, cancellation: cancellation, resolution: '480p');
+
+  Future<Uint8List> frameAt(
+    EditingDocument document,
+    int frame, {
+    required MediaCancellation cancellation,
+    String resolution = '720p',
   }) {
     final result = _tail.then((_) async {
       document.validate();
@@ -160,15 +167,21 @@ class EditingRenderService {
       if (document.totalFrames == 0) {
         throw StateError('Empty timeline');
       }
+      RangeError.checkValueInInterval(frame, 0, document.totalFrames - 1);
       await projects.verify(document, cancellation);
-      final size = ProductionSettings.dimensions(document.ratio, '480p');
+      final size = ProductionSettings.dimensions(document.ratio, resolution);
       final temporary = await Directory.systemTemp.createTemp(
         'reveric_editing_poster_',
       );
       try {
         await _block(
           document,
-          (start: 0, count: 1, size: size, subtitles: EditingSubtitles.burn),
+          (
+            start: frame,
+            count: 1,
+            size: size,
+            subtitles: EditingSubtitles.burn,
+          ),
           temporary,
           cancellation,
           (_, _) {},
@@ -177,12 +190,13 @@ class EditingRenderService {
         return await captureMediaFrame(
           runner,
           '${temporary.path}/video.mp4',
-          File('${temporary.path}/first.png'),
+          File('${temporary.path}/frame.png'),
           cancellation,
+          detailMaxSide: resolution == '480p' ? null : contactSheetMaxSide,
         );
       } catch (error, stack) {
         if (!cancellation.cancelled) {
-          _log.error('First frame failed', error: error, stackTrace: stack);
+          _log.error('Frame $frame failed', error: error, stackTrace: stack);
         }
         rethrow;
       } finally {
@@ -204,12 +218,86 @@ class EditingRenderService {
     String? clipId,
     required MediaCancellation cancellation,
   }) async {
+    _validateAudioRange(
+      document,
+      start,
+      end,
+      audioInspectionMaxSeconds,
+      clipId,
+    );
+    final clips = <Map<String, dynamic>>[];
+    final bytes = await _audioInterval(
+      document,
+      start,
+      end,
+      cancellation,
+      inspectClip: (clip, file) async {
+        if (clipId != null && clip.id != clipId) {
+          return;
+        }
+        final bytes = await file.readAsBytes();
+        final first = math.max(start, clip.startFrame);
+        final last = math.min(end, clip.endFrame);
+        final bytesPerFrame = editingSamplesPerFrame * 8;
+        final interval = InspectionAudio(
+          Uint8List.sublistView(
+            bytes,
+            (first - start) * bytesPerFrame,
+            (last - start) * bytesPerFrame,
+          ),
+        );
+        clips.add({
+          'clip_id': clip.id,
+          'track_id': clip.trackId,
+          'asset_id': clip.media!.source.assetId,
+          ...interval.levels(
+            origin: first,
+            samplesPerUnit: editingSamplesPerFrame,
+            window: 1,
+            unit: 'frame',
+          ),
+        });
+      },
+    );
+    return (mix: InspectionAudio(bytes), clips: clips);
+  }
+
+  Future<Uint8List> previewAudio(
+    EditingDocument document,
+    int start,
+    int end, {
+    String? soloClipId,
+    required MediaCancellation cancellation,
+  }) {
+    _validateAudioRange(
+      document,
+      start,
+      end,
+      audioListenMaxSeconds,
+      soloClipId,
+    );
+    return _audioInterval(
+      document,
+      start,
+      end,
+      cancellation,
+      soloClipId: soloClipId,
+    );
+  }
+
+  void _validateAudioRange(
+    EditingDocument document,
+    int start,
+    int end,
+    int maxSeconds,
+    String? clipId,
+  ) {
     if (start < 0 ||
         end <= start ||
         end > document.totalFrames ||
-        end - start > audioInspectionMaxSeconds * editingFps) {
-      throw const FormatException(
-        'Expected a timeline interval of at most 10 seconds.',
+        end - start > maxSeconds * editingFps) {
+      throw FormatException(
+        'Expected a timeline interval of at most $maxSeconds seconds.',
       );
     }
     if (clipId != null &&
@@ -224,12 +312,27 @@ class EditingRenderService {
         'clip_id must contribute audio in the selected interval.',
       );
     }
+  }
+
+  Future<Uint8List> _audioInterval(
+    EditingDocument document,
+    int start,
+    int end,
+    MediaCancellation cancellation, {
+    String? soloClipId,
+    Future<void> Function(EditingClip clip, File pcm)? inspectClip,
+  }) async {
     _check(cancellation);
     final dir = await Directory.systemTemp.createTemp('reveric_editing_audio_');
-    final clips = <Map<String, dynamic>>[];
     try {
       await _block(
-        document,
+        soloClipId == null
+            ? document
+            : document.copyWith(
+                clips: document.clips
+                    .where((clip) => clip.id == soloClipId)
+                    .toList(),
+              ),
         (
           start: start,
           count: end - start,
@@ -240,33 +343,7 @@ class EditingRenderService {
         cancellation,
         (_, _) {},
         part: EditingRenderPart.audio,
-        inspectClip: (clip, file) async {
-          if (clipId != null && clip.id != clipId) {
-            return;
-          }
-          final bytes = await file.readAsBytes();
-          final first = math.max(start, clip.startFrame);
-          final last = math.min(end, clip.endFrame);
-          final bytesPerFrame = editingSamplesPerFrame * 8;
-          final interval = InspectionAudio(
-            Uint8List.sublistView(
-              bytes,
-              (first - start) * bytesPerFrame,
-              (last - start) * bytesPerFrame,
-            ),
-          );
-          clips.add({
-            'clip_id': clip.id,
-            'track_id': clip.trackId,
-            'asset_id': clip.media!.source.assetId,
-            ...interval.levels(
-              origin: first,
-              samplesPerUnit: editingSamplesPerFrame,
-              window: 1,
-              unit: 'frame',
-            ),
-          });
-        },
+        inspectClip: inspectClip,
       );
       final limited = File('${dir.path}/limited.f32');
       await runner.execute(
@@ -281,15 +358,16 @@ class EditingRenderService {
           '${dir.path}/audio.f32',
           '-af',
           _masterLimiter,
+          if (inspectClip == null) ...['-ar', '$audioPreviewRate'],
           '-f',
-          'f32le',
+          inspectClip == null ? 's16le' : 'f32le',
           limited.path,
         ],
         probe: false,
         cancellation: cancellation,
       );
       _check(cancellation);
-      return (mix: InspectionAudio(await limited.readAsBytes()), clips: clips);
+      return await limited.readAsBytes();
     } finally {
       cancellation.onProgress = null;
       await dir.delete(recursive: true);

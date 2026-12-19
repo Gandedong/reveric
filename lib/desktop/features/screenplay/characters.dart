@@ -1,7 +1,7 @@
 // 职责: 剧本角色出场视图 — 角色名单、当前集出场矩阵与角色关系，挂在场次区域第三个视图下。
 // 关联文件:
 //   lib/desktop/features/screenplay/scenes.dart
-//   lib/desktop/features/screenplay/chrome.dart
+//   lib/shared/widgets/screenplay/chrome.dart
 //   lib/shared/providers/novel_providers.dart
 //   lib/shared/providers/screenplay_providers.dart
 //   lib/shared/localization/locale_keys.dart
@@ -12,6 +12,7 @@
 //   .agents/rules/state-management.md
 //   .agents/rules/design-system.md
 
+import '../../../shared/models/work_ref.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
@@ -35,7 +36,7 @@ import '../../../shared/providers/screenplay_workspace_state_provider.dart';
 import '../../../shared/providers/workspace_navigation_provider.dart';
 import '../../../shared/theme/theme.dart';
 import 'chips.dart';
-import 'chrome.dart';
+import '../../../shared/widgets/screenplay/chrome.dart';
 import 'support.dart';
 import '../../../shared/providers/maps_providers.dart';
 
@@ -50,18 +51,22 @@ class ScreenplayAppearanceView extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final path = novel.contentDatabasePath!;
     final stateProvider = screenplayWorkspaceStateControllerProvider(
-      novel.id,
-      path,
+      localWorkRef(novel.id),
     );
     final workspace = ref.watch(stateProvider);
     final episodeId = workspace.episodeId;
     final profiles =
-        ref.watch(characterProfilesProvider(path)).value ??
+        ref.watch(characterProfilesProvider(localWorkRef(novel.id))).value ??
         const <CharacterProfile>[];
     final matrix = episodeId == null
         ? const <ScreenplayAppearanceMatrixRow>[]
         : ref
-                  .watch(screenplayAppearanceMatrixProvider(path, episodeId))
+                  .watch(
+                    screenplayAppearanceMatrixProvider(
+                      localWorkRef(novel.id),
+                      episodeId,
+                    ),
+                  )
                   .value ??
               const <ScreenplayAppearanceMatrixRow>[];
     final appearingIds = matrix.expand((row) => row.characterIds).toSet();
@@ -118,7 +123,10 @@ class ScreenplayAppearanceView extends ConsumerWidget {
                   },
                 ),
                 const SizedBox(height: RevericSpacing.x3l),
-                _RelationsCard(path: path, profiles: appearing),
+                _RelationsCard(
+                  work: localWorkRef(novel.id),
+                  profiles: appearing,
+                ),
               ],
             ),
           ),
@@ -267,21 +275,26 @@ class _AppearanceMatrixCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final path = novel.contentDatabasePath!;
     final colors = RevericTheme.colorsOf(context);
     final typo = RevericTheme.typographyOf(context);
     final workspace = ref.watch(
-      screenplayWorkspaceStateControllerProvider(novel.id, path),
+      screenplayWorkspaceStateControllerProvider(localWorkRef(novel.id)),
     );
     final scenes = workspace.episodeId == null
         ? <ScreenplaySceneSummary>[]
         : ref
-                  .watch(screenplayScenesProvider(path, workspace.episodeId!))
+                  .watch(
+                    screenplayScenesProvider(
+                      localWorkRef(novel.id),
+                      workspace.episodeId!,
+                    ),
+                  )
                   .value ??
               [];
     final byId = {for (final scene in scenes) scene.id: scene};
     final names = <String, String>{
-      for (final location in ref.watch(locationsProvider(path)).value ?? [])
+      for (final location
+          in ref.watch(locationsProvider(localWorkRef(novel.id))).value ?? [])
         location.id: location.name,
     };
     return ScreenplayCard(
@@ -290,7 +303,7 @@ class _AppearanceMatrixCard extends ConsumerWidget {
       hint: Text(
         context.t(
           LocaleKeys.screenplayMatrixHint,
-          namedArgs: {'scope': _scopeLabel(context, ref, path, workspace)},
+          namedArgs: {'scope': _scopeLabel(context, ref, workspace)},
         ),
         style: typo.uiTiny.copyWith(height: 1.3, color: colors.textSubtle),
       ),
@@ -386,18 +399,18 @@ class _AppearanceMatrixCard extends ConsumerWidget {
   String _scopeLabel(
     BuildContext context,
     WidgetRef ref,
-    String path,
     ScreenplayWorkspaceState workspace,
   ) {
-    final screenplayId = ref.watch(screenplayRootProvider(path)).value?.id;
+    final work = localWorkRef(novel.id);
+    final screenplayId = ref.watch(screenplayRootProvider(work)).value?.id;
     if (screenplayId == null) return '';
     final seasons =
-        ref.watch(screenplaySeasonsProvider(path, screenplayId)).value ??
+        ref.watch(screenplaySeasonsProvider(work, screenplayId)).value ??
         const <ScreenplaySeasonRow>[];
     final seasonId = workspace.seasonId;
     final episodes = seasonId == null
         ? const <ScreenplayEpisodeRow>[]
-        : ref.watch(screenplayEpisodesProvider(path, seasonId)).value ??
+        : ref.watch(screenplayEpisodesProvider(work, seasonId)).value ??
               const <ScreenplayEpisodeRow>[];
     final parts = <String>[
       if (seasons.length > 1)
@@ -448,9 +461,9 @@ class _MatrixBox extends StatelessWidget {
 }
 
 class _RelationsCard extends ConsumerWidget {
-  const _RelationsCard({required this.path, required this.profiles});
+  const _RelationsCard({required this.work, required this.profiles});
 
-  final String path;
+  final WorkRef work;
   final List<CharacterProfile> profiles;
 
   @override
@@ -465,7 +478,7 @@ class _RelationsCard extends ConsumerWidget {
           ref
               .watch(
                 entityRelationsProvider(
-                  path: path,
+                  work: work,
                   entityType: entityTypeCharacter,
                   entityId: profile.id,
                 ),

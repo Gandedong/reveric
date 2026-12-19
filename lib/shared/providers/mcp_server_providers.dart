@@ -1,6 +1,7 @@
 // 职责: 将本地 MCP 的持久化设置、技能与桌面服务生命周期接入应用容器。
 // 关联文件:
 //   lib/shared/services/mcp_server/server_service.dart
+//   lib/shared/services/mcp_server/run_bindings.dart
 //   lib/shared/providers/novel_providers.dart
 //   lib/shared/providers/novel_agent_skill_providers.dart
 //   lib/shared/providers/settings_providers.dart
@@ -17,8 +18,10 @@ import '../models/agent_skill.dart';
 import '../models/mcp_server/config.dart';
 import '../models/mcp_server/runtime_state.dart';
 import '../services/bundled_control_skills.dart';
+import '../services/mcp_server/run_bindings.dart';
 import '../services/mcp_server/server_service.dart';
 import '../services/mcp_server/work_access.dart';
+import '../utils/random_id.dart';
 import 'novel_agent_skill_providers.dart';
 import 'novel_providers.dart';
 import 'production_media.dart' show mediaLibraryServiceProvider;
@@ -35,14 +38,26 @@ final mcpServerSettingsProvider = StreamProvider<McpServerSettings>((ref) {
 });
 
 typedef McpServerSettingsWriter =
-    Future<void> Function({bool? enabled, bool? allowLanAccess, int? port});
+    Future<void> Function({
+      bool? enabled,
+      bool? allowLanAccess,
+      int? port,
+      bool? authorizationEnabled,
+      bool? resetApiKey,
+    });
 
 final mcpServerSettingsWriterProvider = Provider<McpServerSettingsWriter>((
   ref,
 ) {
   final database = ref.watch(appSettingsDatabaseProvider);
   final dao = database.appSettingsDao;
-  return ({enabled, allowLanAccess, port}) {
+  return ({
+    enabled,
+    allowLanAccess,
+    port,
+    authorizationEnabled,
+    resetApiKey,
+  }) async {
     if (port != null && !McpServerSettings.isValidPort(port)) {
       throw RangeError.range(
         port,
@@ -50,17 +65,41 @@ final mcpServerSettingsWriterProvider = Provider<McpServerSettingsWriter>((
         McpServerSettings.maximumPort,
       );
     }
-    return database.transaction(() async {
-      final previous = McpServerSettings.decode(
-        await dao.get(McpServerSettings.key),
+    String? apiKey;
+    try {
+      await database.transaction(() async {
+        final previous = McpServerSettings.decode(
+          await dao.get(McpServerSettings.key),
+        );
+        final current = previous.authorization;
+        final requireKey = authorizationEnabled ?? current.enabled;
+        apiKey = current.apiKey;
+        if (resetApiKey == true || (requireKey && apiKey == null)) {
+          apiKey = buildRandomId('rv_mcp', length: 32);
+        }
+        final settings = McpServerSettings(
+          enabled: enabled ?? previous.enabled,
+          port: port ?? previous.port,
+          allowLanAccess: allowLanAccess ?? previous.allowLanAccess,
+          authorization: McpServerAuthorization(
+            enabled: requireKey,
+            type: current.type,
+            apiKey: apiKey,
+          ),
+        );
+        await dao.set(key: McpServerSettings.key, value: settings.encode());
+      });
+    } catch (error, stackTrace) {
+      final credential = apiKey;
+      _log.error(
+        '[DB] UPSERT app_settings key=${McpServerSettings.key} failed',
+        error: credential == null
+            ? error
+            : error.toString().replaceAll(credential, '[redacted]'),
+        stackTrace: stackTrace,
       );
-      final settings = McpServerSettings(
-        enabled: enabled ?? previous.enabled,
-        port: port ?? previous.port,
-        allowLanAccess: allowLanAccess ?? previous.allowLanAccess,
-      );
-      await dao.set(key: McpServerSettings.key, value: settings.encode());
-    });
+      rethrow;
+    }
   };
 });
 
@@ -74,16 +113,18 @@ final mcpServerServiceProvider = Provider<McpServerService?>((ref) {
     return null;
   }
   final dao = ref.watch(appSettingsDatabaseProvider).appSettingsDao;
-  final actions = ref.watch(novelActionsProvider);
+  final novelWriteService = ref.watch(novelWriteServiceProvider);
   final container = ref.container;
+  final workAccess = McpWorkAccess(
+    database: ref.watch(appDatabaseProvider),
+    novelWriteService: novelWriteService,
+    imageLibrary: ref.watch(imageLibraryServiceProvider),
+    mediaLibrary: () => container.read(mediaLibraryServiceProvider),
+  );
   final service = McpServerService(
-    workAccess: McpWorkAccess(
-      database: ref.watch(appDatabaseProvider),
-      novelActions: actions,
-      imageLibrary: ref.watch(imageLibraryServiceProvider),
-      mediaLibrary: () => container.read(mediaLibraryServiceProvider),
-    ),
-    novelActions: actions,
+    workAccess: workAccess,
+    runBindings: McpRunBindings(container, workAccess),
+    novelWriteService: novelWriteService,
     skillLoader: (name) async {
       final installed = await container
           .read(installedAgentSkillsProvider.notifier)

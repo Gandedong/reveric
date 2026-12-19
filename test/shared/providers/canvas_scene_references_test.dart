@@ -14,6 +14,9 @@ import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:reveric/shared/services/novel_content.dart';
+import 'package:reveric/shared/models/work_ref.dart';
+import 'package:reveric/shared/models/optional.dart';
 import 'package:reveric/shared/database/novel_content_database.dart';
 import 'package:reveric/shared/models/canvas_scene_reference.dart';
 import 'package:reveric/shared/models/screenplay.dart';
@@ -33,7 +36,7 @@ void main() {
   late CreatedSeason initial;
   late String rootId;
   late String canvasId;
-  final projection = canvasSceneReferencesProvider(path);
+  final projection = canvasSceneReferencesProvider(localWorkRef('work'));
 
   setUp(() async {
     db = NovelContentDatabase.forTest(NativeDatabase.memory());
@@ -43,7 +46,12 @@ void main() {
     rootId = (await db.screenplayDao.getRoot())!.id;
     canvasId = await canvas.createCanvas(name: 'Story');
     container = ProviderContainer(
-      overrides: [novelContentDatabaseProvider(path).overrideWithValue(db)],
+      overrides: [
+        novelContentDatabaseProvider(path).overrideWithValue(db),
+        resolvedWorkContentProvider(
+          localWorkRef('work'),
+        ).overrideWith((ref) async => NovelContentService(db, novelId: 'work')),
+      ],
     );
     container.listen(projection, (_, _) {});
     await container.read(projection.future);
@@ -77,6 +85,7 @@ void main() {
 
   Future<Set<String>> waitForInvalid(Set<String> expected) async {
     final provider = canvasInvalidNodeIdsProvider((
+      work: localWorkRef('work'),
       canvasId: canvasId,
       databasePath: path,
     ));
@@ -128,14 +137,18 @@ void main() {
       final beforeNodes = await db.canvasDao.getNodesByCanvas(canvasId);
       final beforeEdges = await db.canvasDao.getEdgesByCanvas(canvasId);
       container.listen(
-        canvasInvalidNodeIdsProvider((canvasId: canvasId, databasePath: path)),
+        canvasInvalidNodeIdsProvider((
+          work: localWorkRef('work'),
+          canvasId: canvasId,
+          databasePath: path,
+        )),
         (_, _) {},
       );
       await waitForInvalid({});
       await screenplay.updateScene(
         sceneId: sceneId,
-        title: 'After',
-        synopsis: 'Detailed synopsis',
+        title: const Optional.present('After'),
+        synopsis: const Optional.present('Detailed synopsis'),
       );
       var references = await waitForScenes(
         (items) => items[sceneId]?.scene.title == 'After',
@@ -189,7 +202,11 @@ void main() {
       );
       final nodeId = await addReference(sceneId);
       container.listen(
-        canvasInvalidNodeIdsProvider((canvasId: canvasId, databasePath: path)),
+        canvasInvalidNodeIdsProvider((
+          work: localWorkRef('work'),
+          canvasId: canvasId,
+          databasePath: path,
+        )),
         (_, _) {},
       );
       await waitForScenes((items) => items.containsKey(sceneId));

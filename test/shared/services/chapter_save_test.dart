@@ -7,10 +7,12 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reveric/shared/database/app_database.dart';
 import 'package:reveric/shared/database/novel_content_database.dart';
-import 'package:reveric/shared/services/chapter_save.dart';
-import 'package:reveric/shared/services/novel_actions.dart';
+import 'package:reveric/shared/models/optional.dart';
+import 'package:reveric/shared/models/work_ref.dart';
+import 'package:reveric/shared/services/chapter_commands.dart';
 import 'package:reveric/shared/services/novel_content.dart';
 import 'package:reveric/shared/services/working_overlay.dart';
+import '../../helpers/novel_write_fixture.dart';
 
 void main() {
   late NovelContentDatabase database;
@@ -21,11 +23,12 @@ void main() {
   setUp(() {
     database = NovelContentDatabase.forTest(NativeDatabase.memory());
     appDatabase = AppDatabase.forTest(NativeDatabase.memory());
-    contentService = NovelContentService(database);
+    contentService = NovelContentService(database, novelId: 'work');
     overlay = WorkingOverlayService(
       database,
       contentService,
-      novelActionsService: NovelActionsService(appDatabase),
+      novelWriteService: buildNovelWriteService(appDatabase),
+      readNovel: appDatabase.novelDao.get,
     );
   });
 
@@ -47,18 +50,14 @@ void main() {
         outline: '',
         content: 'v0',
       );
-      final staleChapter = await contentService.getChapterById(chapterId);
-      expect(staleChapter, isNotNull);
-
-      Future<bool> save(String content) {
-        return commitChapterManualSave(
-          overlay,
-          contentService,
-          chapterId: chapterId,
-          newTitle: staleChapter!.title ?? '',
-          newOutline: staleChapter.outline,
-          newContent: content,
+      final commands = LocalChapterCommands(contentService, overlay);
+      final target = (work: localWorkRef('work'), chapterId: chapterId);
+      Future<bool> save(String content) async {
+        final changes = await commands.saveChapterChanges(
+          target,
+          content: Optional.present(content),
         );
+        return changes.isNotEmpty;
       }
 
       expect(await save('v1'), isTrue);

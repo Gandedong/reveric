@@ -14,13 +14,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reveric/desktop/features/storyboard/region.dart';
-import 'package:reveric/desktop/features/production/edit_session.dart';
+import 'package:reveric/shared/widgets/production/edit_session.dart';
 import 'package:reveric/shared/database/app_database.dart';
 import 'package:reveric/shared/database/novel_content_database.dart';
 import 'package:reveric/shared/localization/merging_asset_loader.dart';
 import 'package:reveric/shared/providers/novel_providers.dart';
 import 'package:reveric/shared/providers/storyboard.dart';
-import 'package:reveric/shared/services/novel_actions.dart';
 import 'package:reveric/shared/services/novel_content.dart';
 import 'package:reveric/shared/services/screenplay_service.dart';
 import 'package:reveric/shared/services/storyboard/service.dart';
@@ -28,6 +27,7 @@ import 'package:reveric/shared/services/working_overlay.dart';
 import 'package:reveric/shared/theme/theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:reveric/shared/localization/app_localization.dart';
+import '../../../helpers/novel_write_fixture.dart';
 
 void main() {
   setUp(() => rootBundle.clear());
@@ -48,6 +48,13 @@ void main() {
       addTearDown(tester.view.reset);
       final db = NovelContentDatabase.forTest(NativeDatabase.memory());
       final app = AppDatabase.forTest(NativeDatabase.memory());
+      await app.novelDao.create(
+        id: 'work',
+        title: 'Screenplay',
+        description: '',
+        contentKind: 'screenplay',
+        contentDatabasePath: 'test',
+      );
       final screenplay = ScreenplayService(db);
       final initial = await screenplay.createInitialStructure();
       final root = (await db.screenplayDao.getRoot())!.id;
@@ -92,7 +99,8 @@ void main() {
       final overlay = WorkingOverlayService(
         db,
         NovelContentService(db),
-        novelActionsService: NovelActionsService(app),
+        novelWriteService: buildNovelWriteService(app),
+        readNovel: app.novelDao.get,
       );
       final now = DateTime(2026);
       final novel = Novel(

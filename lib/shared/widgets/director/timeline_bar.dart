@@ -20,17 +20,20 @@ class DirectorTimelineBar extends StatelessWidget {
     super.key,
     required this.session,
     required this.zoom,
+    required this.maxZoom,
     required this.onZoom,
     required this.onJump,
     this.compact = false,
+    this.touchLayout = false,
   });
   final DirectorSession session;
-  final double zoom;
+  final double zoom, maxZoom;
   final ValueChanged<double> onZoom;
   final ValueChanged<int> onJump;
   final bool compact;
+  final bool touchLayout;
 
-  static const minZoom = 1.0, maxZoom = 8.0;
+  static const minZoom = 1.0;
 
   @override
   Widget build(BuildContext context) {
@@ -38,6 +41,23 @@ class DirectorTimelineBar extends StatelessWidget {
     final typo = RevericTheme.typographyOf(context);
     final document = session.history.document;
     final open = session.history.timelineVisible;
+    final touch =
+        touchLayout || Theme.of(context).platform == TargetPlatform.android;
+    final compactControls = compact || touchLayout;
+    final showNavigation = !compact || touchLayout;
+    void toggleTimeline() {
+      session.history.timelineVisible = !open;
+      if (open) {
+        session.pathEditor.cancel();
+      }
+      session.refresh();
+    }
+
+    void toggleAutoKey() {
+      session.history.autoKey = !session.history.autoKey;
+      session.refresh();
+    }
+
     final figures = typo.uiSmall.copyWith(
       fontFeatures: const [FontFeature.tabularFigures()],
     );
@@ -48,29 +68,40 @@ class DirectorTimelineBar extends StatelessWidget {
       color: colors.borderSubtle,
     );
     return SizedBox(
-      height: RevericSizes.directorTimelineBarHeight,
+      height: touch
+          ? RevericSizes.touchTargetSize
+          : RevericSizes.directorTimelineBarHeight,
       child: Row(
         children: [
           const SizedBox(width: RevericSpacing.sm),
-          _BarToggle(
-            key: const ValueKey('director-show-timeline'),
-            label: tr(context, 'show_timeline'),
-            selected: open,
-            trailing: RevericIcon(
-              open ? RevericIcons.caret_down : RevericIcons.expand_less_rounded,
-              size: RevericSizes.directorSmallIcon,
-              color: colors.textMuted,
+          if (touchLayout)
+            Semantics(
+              toggled: open,
+              child: RevericIconButton(
+                key: const ValueKey('director-show-timeline'),
+                icon: open
+                    ? RevericIcons.caret_down
+                    : RevericIcons.expand_less_rounded,
+                tooltip: tr(context, 'show_timeline'),
+                onPressed: toggleTimeline,
+              ),
+            )
+          else
+            _BarToggle(
+              key: const ValueKey('director-show-timeline'),
+              label: tr(context, 'show_timeline'),
+              selected: open,
+              trailing: RevericIcon(
+                open
+                    ? RevericIcons.caret_down
+                    : RevericIcons.expand_less_rounded,
+                size: RevericSizes.directorSmallIcon,
+                color: colors.textMuted,
+              ),
+              onPressed: toggleTimeline,
             ),
-            onPressed: () {
-              session.history.timelineVisible = !open;
-              if (open) {
-                session.pathEditor.cancel();
-              }
-              session.refresh();
-            },
-          ),
-          if (!compact) divider(),
-          if (open && !compact)
+          if (!compactControls) divider(),
+          if (open && showNavigation)
             RevericIconButton(
               icon: RevericIcons.skip_back,
               tooltip: tr(context, 'previous_key'),
@@ -84,7 +115,7 @@ class DirectorTimelineBar extends StatelessWidget {
             tooltip: tr(context, 'play'),
             onPressed: () => session.attempt(session.play),
           ),
-          if (open && !compact)
+          if (open && showNavigation)
             RevericIconButton(
               icon: RevericIcons.skip_forward,
               tooltip: tr(context, 'next_key'),
@@ -102,14 +133,32 @@ class DirectorTimelineBar extends StatelessWidget {
               ),
             ),
           ),
-          if (!compact)
+          if (!compactControls)
             Text(
               ' / ${(document.durationFrames / document.fps).toStringAsFixed(2)}s',
               style: figures.copyWith(color: colors.textMuted),
             ),
           const Spacer(),
           if (open) ...[
-            if (!session.readOnly)
+            if (!session.readOnly && touch && compactControls)
+              Semantics(
+                toggled: session.history.autoKey,
+                child: DecoratedBox(
+                  decoration: ShapeDecoration(
+                    color: session.history.autoKey
+                        ? colors.selected
+                        : colors.surfaceContainer,
+                    shape: const StadiumBorder(),
+                  ),
+                  child: RevericIconButton(
+                    key: const ValueKey('director-auto-key'),
+                    icon: RevericIcons.diamond_outlined,
+                    tooltip: tr(context, 'auto_key'),
+                    onPressed: toggleAutoKey,
+                  ),
+                ),
+              )
+            else if (!session.readOnly)
               _BarToggle(
                 key: const ValueKey('director-auto-key'),
                 label: tr(context, 'auto_key'),
@@ -132,13 +181,10 @@ class DirectorTimelineBar extends StatelessWidget {
                     ),
                   ),
                 ),
-                onPressed: () {
-                  session.history.autoKey = !session.history.autoKey;
-                  session.refresh();
-                },
+                onPressed: toggleAutoKey,
               ),
-            if (!compact) ...[
-              if (!session.readOnly) divider(),
+            if (showNavigation) ...[
+              if (!session.readOnly && !touchLayout) divider(),
               RevericIconButton(
                 icon: RevericIcons.remove,
                 tooltip: tr(context, 'zoom_out'),
@@ -169,10 +215,15 @@ class DirectorTimelineBar extends StatelessWidget {
               ),
               SizedBox(
                 width: RevericSpacing.x5l,
-                child: Text(
-                  '${zoom.toStringAsFixed(zoom == zoom.roundToDouble() ? 0 : 1)}x',
-                  textAlign: TextAlign.end,
-                  style: figures.copyWith(color: colors.textMuted),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    '${zoom.toStringAsFixed(zoom >= 10 || zoom == zoom.roundToDouble() ? 0 : 1)}x',
+                    textAlign: TextAlign.end,
+                    maxLines: 1,
+                    style: figures.copyWith(color: colors.textMuted),
+                  ),
                 ),
               ),
             ],

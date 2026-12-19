@@ -14,6 +14,7 @@
 //   .agents/rules/state-management.md
 //   .agents/rules/design-system.md
 
+import '../../../shared/models/work_ref.dart';
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -38,7 +39,7 @@ import '../../../shared/theme/theme.dart';
 import 'board.dart';
 import 'characters.dart';
 import 'chips.dart';
-import 'chrome.dart';
+import '../../../shared/widgets/screenplay/chrome.dart';
 import 'scene_dialog.dart';
 import '../../../shared/widgets/screenplay/emotion_badges.dart';
 import 'scene_list.dart';
@@ -54,28 +55,39 @@ class ScreenplayScenesRegion extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final path = novel.contentDatabasePath!;
+    final work = localWorkRef(novel.id);
     final view = useState(_SceneView.list);
-    final workspaceProvider = screenplayWorkspaceStateControllerProvider(
-      novel.id,
-      path,
-    );
+    final workspaceProvider = screenplayWorkspaceStateControllerProvider(work);
     final workspace = ref.watch(workspaceProvider);
     final episodeId = workspace.episodeId;
     final scenes = episodeId == null
         ? const <ScreenplaySceneSummary>[]
-        : ref.watch(screenplayScenesProvider(path, episodeId)).value ??
+        : ref.watch(screenplayScenesProvider(work, episodeId)).value ??
               const <ScreenplaySceneSummary>[];
 
     Future<void> addScene() async {
-      final screenplayId = ref.read(screenplayRootProvider(path)).value?.id;
-      if (screenplayId == null || episodeId == null) return;
-      final sceneId = await ref
-          .read(screenplayServiceProvider(path, novelId: novel.id))
-          .createScene(screenplayId: screenplayId, episodeId: episodeId);
+      final queries = await ref.read(screenplayQueriesProvider(work).future);
+      final screenplayId = (await queries.getRoot(work))?.id;
+      if (!context.mounted) {
+        return;
+      }
+      if (screenplayId == null || episodeId == null) {
+        return;
+      }
+      final commands = await ref.read(
+        screenplaySceneCommandsProvider(work).future,
+      );
+      final sceneId = await commands.createScene((
+        work: work,
+        episodeId: episodeId,
+      ), screenplayId: screenplayId);
+      if (!context.mounted ||
+          ref.read(workspaceProvider).episodeId != episodeId) {
+        return;
+      }
       ref
           .read(workspaceProvider.notifier)
-          .update(workspace.copyWith(sceneId: sceneId));
+          .update(ref.read(workspaceProvider).copyWith(sceneId: sceneId));
     }
 
     // 选中场次写进剧本工作区状态，再请宿主页把 Main 切到剧本。
@@ -179,23 +191,37 @@ class _SceneBoard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final path = novel.contentDatabasePath!;
     final previews =
         ref
-            .watch(screenplayEpisodeScriptPreviewProvider(path, episodeId))
+            .watch(
+              screenplayEpisodeScriptPreviewProvider(
+                localWorkRef(novel.id),
+                episodeId,
+              ),
+            )
             .value ??
         const <EpisodeScriptScenePreview>[];
     final matrix =
-        ref.watch(screenplayAppearanceMatrixProvider(path, episodeId)).value ??
+        ref
+            .watch(
+              screenplayAppearanceMatrixProvider(
+                localWorkRef(novel.id),
+                episodeId,
+              ),
+            )
+            .value ??
         const <ScreenplayAppearanceMatrixRow>[];
     final castCounts = {
       for (final row in matrix) row.sceneId: row.characterIds.length,
     };
     final locations =
-        ref.watch(locationsProvider(path)).value ?? const <Location>[];
+        ref.watch(locationsProvider(localWorkRef(novel.id))).value ??
+        const <Location>[];
     final characterNames = {
       for (final profile
-          in ref.watch(characterProfilesProvider(path)).value ??
+          in ref
+                  .watch(characterProfilesProvider(localWorkRef(novel.id)))
+                  .value ??
               const <CharacterProfile>[])
         profile.id: profile.name,
     };
@@ -286,7 +312,6 @@ class _SceneCard extends StatelessWidget {
                   InkWell(
                     onTap: () => showScreenplaySceneDialog(
                       context,
-                      databasePath: novel.contentDatabasePath!,
                       novelId: novel.id,
                       scene: scene,
                     ),

@@ -229,8 +229,10 @@ VideoRequest compileProductionPrompt(
     indexedKeyframes: (model?.capabilities.maxMiddleFrames ?? 0) > 0,
     angleBracketReferences: provider.type == AiProviderType.compshare.name,
     numberedChineseReferences:
-        provider.type == AiProviderType.atlascloud.name &&
-        raw.modelId == 'alibaba/happywan',
+        (provider.type == AiProviderType.atlascloud.name &&
+            raw.modelId == 'alibaba/happywan') ||
+        (provider.type == AiProviderType.metaso.name &&
+            raw.modelId == 'happywan'),
   );
   if (inputs.map((s) => s.id).toSet().length != slots.length) {
     throw const StoryboardException('invalid_reference');
@@ -249,19 +251,29 @@ VideoRequest compileProductionPrompt(
     for (final input in inputs)
       if (input.role == VideoInputRole.middle_frame) input.id,
   ];
-  final frameInstructions = <String>[
-    for (final (index, input) in inputs.indexed)
-      if (productionSubmitRole(raw.mode, input.role) != input.role)
-        switch (input.role) {
-          VideoInputRole.first_frame =>
-            '以 ${slots[index].slot} 作为视频起始画面，延续其构图、人物姿态和场景状态。',
-          VideoInputRole.last_frame =>
-            '视频结束画面应呈现 ${slots[index].slot} 所示的构图、人物姿态和场景状态。',
-          VideoInputRole.middle_frame =>
-            '以 ${slots[index].slot} 作为第 ${middleFrameIds.indexOf(input.id) + 1} 个中间过程的画面参考。',
-          _ => throw StateError('Unexpected converted production role'),
-        },
-  ];
+  final leadingFrameInstructions = <String>[];
+  final trailingFrameInstructions = <String>[];
+  for (final (index, input) in inputs.indexed) {
+    if (productionSubmitRole(raw.mode, input.role) == input.role) {
+      continue;
+    }
+    switch (input.role) {
+      case VideoInputRole.first_frame:
+        leadingFrameInstructions.add(
+          '以 ${slots[index].slot} 作为视频起始画面，延续其构图、人物姿态和场景状态。',
+        );
+      case VideoInputRole.last_frame:
+        trailingFrameInstructions.add(
+          '视频结束画面应呈现 ${slots[index].slot} 所示的构图、人物姿态和场景状态。',
+        );
+      case VideoInputRole.middle_frame:
+        trailingFrameInstructions.add(
+          '以 ${slots[index].slot} 作为第 ${middleFrameIds.indexOf(input.id) + 1} 个中间过程的画面参考。',
+        );
+      default:
+        throw StateError('Unexpected converted production role');
+    }
+  }
   final voiceInstructions = <String>[];
   for (final input in inputs) {
     if (input.input.voiceAssetId == null) {
@@ -282,8 +294,9 @@ VideoRequest compileProductionPrompt(
   return VideoRequest(
     modelId: raw.modelId,
     prompt: [
+      ...leadingFrameInstructions,
       text,
-      ...frameInstructions,
+      ...trailingFrameInstructions,
       ...voiceInstructions,
     ].where((s) => s.isNotEmpty).join('\n'),
     mode: raw.mode,
@@ -297,6 +310,56 @@ VideoRequest compileProductionPrompt(
       reference: (part) => part.text,
     ),
     referenceSlots: slots,
+  );
+}
+
+/// 查看提示词和提交按相同的模式过滤输入、展开角色音色。
+Iterable<ProductionInput> productionVideoInputs(
+  AiProvider provider,
+  VideoRequest raw,
+  List<ProductionInput> inputs,
+) {
+  final allowed = productionRoles(
+    raw.mode,
+    supportsExtensionReferences:
+        resolveVideoModel(
+          provider,
+          raw.modelId,
+        )?.capabilities.supportsExtensionReferences ==
+        true,
+  );
+  return productionInputsWithVoices(
+    inputs,
+  ).where((input) => allowed.contains(input.role));
+}
+
+VideoRequest compileProductionVideoRequest(
+  AiProvider provider,
+  VideoRequest raw,
+  List<ResolvedProductionInput> ordered,
+  Map<String, String> textInputs, {
+  bool draft = false,
+}) {
+  final model = resolveVideoModel(provider, raw.modelId);
+  return compileProductionPrompt(
+    provider,
+    VideoRequest(
+      modelId: raw.modelId,
+      prompt: raw.prompt,
+      mode: productionSubmitMode(
+        raw.mode,
+        ordered.map((i) => i.role),
+        explicit: provider.isPluginProvider,
+      ),
+      resolution: draft
+          ? model!.capabilities.draft!.resolution
+          : raw.resolution,
+      ratio: raw.ratio,
+      durationSeconds: raw.durationSeconds,
+      audio: model?.requiresAudio == true ? raw.audio : null,
+    ),
+    ordered,
+    textInputs: textInputs,
   );
 }
 
@@ -403,19 +466,7 @@ class ProductionGenerateOrchestrator {
     final ordered = <ResolvedProductionInput>[];
     final inputs = <VideoSourceInput>[];
     final references = <VideoReference>[];
-    final allowed = productionRoles(
-      raw.mode,
-      supportsExtensionReferences:
-          resolveVideoModel(
-            provider,
-            raw.modelId,
-          )?.capabilities.supportsExtensionReferences ==
-          true,
-    );
-    for (final input in productionInputsWithVoices(savedInputs)) {
-      if (!allowed.contains(input.role)) {
-        continue;
-      }
+    for (final input in productionVideoInputs(provider, raw, savedInputs)) {
       final role = productionSubmitRole(raw.mode, input.role);
       if (input.sourceNodeId != null) {
         await service.requireAcyclic(
@@ -455,30 +506,12 @@ class ProductionGenerateOrchestrator {
         ),
       );
     }
-    final compiled = compileProductionPrompt(
+    final compiled = compileProductionVideoRequest(
       provider,
-      VideoRequest(
-        modelId: raw.modelId,
-        prompt: raw.prompt,
-        mode: productionSubmitMode(
-          raw.mode,
-          ordered.map((i) => i.role),
-          explicit: provider.isPluginProvider,
-        ),
-        resolution: draft
-            ? resolveVideoModel(
-                provider,
-                raw.modelId,
-              )!.capabilities.draft!.resolution
-            : raw.resolution,
-        ratio: raw.ratio,
-        durationSeconds: raw.durationSeconds,
-        audio: resolveVideoModel(provider, raw.modelId)?.requiresAudio == true
-            ? raw.audio
-            : null,
-      ),
+      raw,
       ordered,
-      textInputs: textInputs,
+      textInputs,
+      draft: draft,
     );
     final style = await service.effectiveStyle(shot);
     final request = compiled.withPrompt(

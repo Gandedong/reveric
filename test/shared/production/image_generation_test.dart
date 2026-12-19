@@ -7,7 +7,7 @@ import 'package:reveric/shared/models/generation/task.dart';
 import 'package:reveric/shared/models/asset_purpose.dart';
 import 'dart:async';
 import 'package:flutter/widgets.dart' show SizedBox, ValueKey;
-import 'package:reveric/desktop/features/production/image_candidates.dart';
+import 'package:reveric/shared/widgets/production/image_candidates.dart';
 import '../../desktop/director/harness.dart';
 import 'dart:convert';
 import 'dart:io';
@@ -46,6 +46,7 @@ import 'package:reveric/shared/services/anonymous_outbox_service.dart';
 import 'package:reveric/shared/services/device_id_service.dart';
 import 'package:reveric/shared/services/image_library_service.dart';
 import 'package:reveric/shared/services/production/canvas_service.dart';
+import 'package:reveric/shared/services/production/prompt_preview.dart';
 import 'package:reveric/shared/services/production/image_generate_orchestrator.dart';
 import 'package:reveric/shared/services/production/image_service.dart';
 import 'package:reveric/shared/services/production/library_service.dart';
@@ -203,7 +204,7 @@ void main() {
   });
 
   test(
-    'rejected image generation records use once when reporting is enabled',
+    'image generation records rejection and unknown submission once when enabled',
     () async {
       SharedPreferences.setMockInitialValues({'device_id': 'test-device'});
       var enabled = true;
@@ -226,7 +227,13 @@ void main() {
       var submissions = 0;
       final service = jobs((_, _, _, _, _, _) async {
         submissions++;
-        throw StateError('Provider denied generation');
+        if (submissions == 1) {
+          throw const AiImageSubmissionException(
+            'Provider denied generation',
+            failureCode: 'rejected',
+          );
+        }
+        throw TimeoutException('Submit reply was lost');
       }, onGenerationEvent: reporter.onMediaGenerationEvent);
       addTearDown(service.shutdown);
       final preview = await ProductionImageGenerateOrchestrator().preview(
@@ -247,19 +254,45 @@ void main() {
         GenerationTaskStatus.failed,
       );
       await generate(id);
+      await generate('timed-out-image');
       enabled = false;
       await generate('opted-out-image');
-      expect(submissions, 2);
+      expect(submissions, 3);
 
-      final row = await appDb.select(appDb.anonymousOutboxEvents).getSingle();
-      final event = jsonDecode(row.payloadJson) as Map<String, dynamic>;
-      expect(event['event_type'], 'media_generation_attempted');
-      expect(event['model'], 'gpt-image-2');
-      expect(event['session_id'], row.eventId);
-      expect(jsonDecode(event['message'] as String), {
-        'media_kind': 'image',
-        'provider_type': 'openai',
-      });
+      final rows = await appDb.select(appDb.anonymousOutboxEvents).get();
+      final events = rows.map(
+        (row) => jsonDecode(row.payloadJson) as Map<String, dynamic>,
+      );
+      final attempts = events.where(
+        (event) => event['event_type'] == 'media_generation_attempted',
+      );
+      final issues = events.where(
+        (event) => event['event_type'] == 'media_generation_issue',
+      );
+      expect(rows, hasLength(4));
+      expect(attempts, hasLength(2));
+      expect(
+        issues.map(
+          (event) => (jsonDecode(event['message'] as String) as Map)['outcome'],
+        ),
+        unorderedEquals(['submit_rejected', 'submit_unknown']),
+      );
+      for (final row in rows) {
+        final event = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+        if (event['event_type'] != 'media_generation_attempted') {
+          continue;
+        }
+        expect(event['model'], 'gpt-image-2');
+        expect(event['session_id'], row.eventId);
+        expect(jsonDecode(event['message'] as String), {
+          'media_kind': 'image',
+          'provider_type': 'openai',
+        });
+      }
+      expect(
+        issues.map((event) => event['session_id']),
+        unorderedEquals(attempts.map((event) => event['session_id'])),
+      );
     },
   );
 
@@ -989,6 +1022,24 @@ void main() {
     },
   );
 
+  test('view prompt reflects Midjourney channel flags before saving', () async {
+    final provider = (await appDb.aiProviderDao.getById('image'))!;
+    Future<String> show(String type, String model) => previewImagePrompt(
+      canvas,
+      node.clipId!,
+      ProductionImageDraft(
+        prompt: 'city --ar 1:1 --s 250',
+        modelId: model,
+        ratio: '16:9',
+        resolution: '2K',
+      ),
+      const [],
+      provider.copyWith(type: type),
+    );
+    expect(await show('api88', 'midjourney-v8.2'), 'city --s 250 --ar 16:9');
+    expect(await show('atlascloud', 'youchuan/v8.2/text-to-image'), 'city');
+  });
+
   test(
     'generation combines preset and user prompt only when previewing submission',
     () async {
@@ -1000,6 +1051,27 @@ void main() {
       );
       final initial = (await canvas.shots.getShot(created.clipId!))!;
       const user = '保持红色屏风，增加薄雾。';
+      await canvas.setScreenplayStyle('preset:eastern-ink-decorative');
+      final shown = await previewImagePrompt(
+        canvas,
+        initial.id,
+        ProductionImageDraft(
+          prompt: user,
+          modelId: 'gpt-image-2',
+          ratio: '1:1',
+          resolution: '2K',
+          preset: ImageGenerationPreset.fromStyle(created.style),
+        ),
+        initial.inputs,
+        await appDb.aiProviderDao.getById('image'),
+      );
+      expect((await canvas.shots.getShot(initial.id))!.prompt, initial.prompt);
+      expect(
+        shown,
+        contains(
+          productionStylePreset('eastern-ink-decorative')!.prompt.before,
+        ),
+      );
       await canvas.shots.apply(initial.id, {
         ...canvas.shots.snapshot(initial),
         'prompt': user,
@@ -1012,6 +1084,7 @@ void main() {
         canvas,
         created.id,
       );
+      expect(shown, preview.request.prompt);
       expect(preview.request.originalPrompt, contains('<ref'));
       expect(
         preview.request.prompt,
@@ -2148,7 +2221,7 @@ void main() {
       final id = await future;
       expect((await service.requireRun(id)).status.name, 'completed');
       await container.pump();
-      expect(container.exists(imageTaskServiceProvider), true);
+      expect(container.read(imageTaskServiceProvider.exists), true);
     },
   );
 

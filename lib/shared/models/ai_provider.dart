@@ -24,6 +24,7 @@ import '../localization/locale_keys.dart';
 import '../services/ai/codex/credentials.dart';
 import '../services/proxy_client.dart';
 import 'models_catalog.dart';
+import 'new_api.dart';
 import 'plugin/text.dart';
 import 'plugin/provider_registry.dart';
 import 'transcription/catalog.dart';
@@ -69,6 +70,7 @@ enum AiProviderType {
   purefox_media,
   moss,
   mimo,
+  comfyui,
 }
 
 enum ReasoningEffort { none, low, medium, high }
@@ -145,6 +147,12 @@ class AiProviderTypeConfig {
 const Set<AiModelKind> _chatOnlyKinds = {AiModelKind.chat};
 
 final Map<String, AiProviderTypeConfig> aiProviderTypeConfigs = {
+  'comfyui': AiProviderTypeConfig(
+    displayName: 'ComfyUI',
+    modelIdSource: ModelIdSource.registered,
+    imageProtocol: ImageProtocol.comfyui,
+    videoProtocol: VideoProtocol.comfyui,
+  ),
   'mimo': AiProviderTypeConfig(
     displayName: 'Xiaomi MiMo',
     modelIdSource: ModelIdSource.registered,
@@ -432,7 +440,12 @@ List<String> aiProviderAlternateBaseUrls(AiProviderType type) => switch (type) {
 };
 
 /// Codex 新配置的预设目录。
-const codexPresetModels = <String>['gpt-6-astra', 'gpt-6-luna', 'gpt-6.1-sol'];
+const codexPresetModels = <String>[
+  'gpt-6-astra',
+  'gpt-6-luna',
+  'gpt-6.1-sol',
+  'gpt-6.3-astra',
+];
 
 const codexPresetImageModels = <String>[
   'gpt-image-2.6-sunburst',
@@ -523,6 +536,7 @@ final List<AiProvider> aiProviderBuiltinDefaults = [
     videoModels: const [
       'MiniMax-H3',
       'MiniMax-H3-priority',
+      'happywan',
       'seedance-2.0',
       'seedance-2.0-mini',
     ],
@@ -766,6 +780,7 @@ final List<AiProvider> aiProviderBuiltinDefaults = [
       'gpt-5.4-nano',
       'gpt-5.3-chat-latest',
       'gpt-5.3-codex',
+      'gpt-6.3-astra',
     ],
     imageModels: [
       'gpt-image-2.5-flare',
@@ -981,6 +996,7 @@ extension AiProviderX on AiProvider {
 
   bool get canDelete => true;
 
+  bool get isComfy => type == AiProviderType.comfyui.name;
   bool get isCodex => type == AiProviderType.codex.name;
 
   bool get isPlatformSupported =>
@@ -988,6 +1004,7 @@ extension AiProviderX on AiProvider {
 
   /// 本机认证在每次请求前读取；配置校验只检查平台与必填设置。
   bool get hasCredentialConfiguration =>
+      isComfy ||
       isPluginProvider ||
       (isCodex ? CodexCredentials.supportedPlatform : hasApiKey);
 
@@ -1158,7 +1175,28 @@ const _unverifiedReasoningEfforts = [
   'max',
 ];
 
+/// 按 ProviderInitializer 的实际聊天协议校验，不从语音生成能力推断。
+bool supportsNativeAudioInput(AiProvider config, String model) {
+  if (!config.isTypeSupported) {
+    return false;
+  }
+  final protocol = config.typeConfig.usesNewApi
+      ? switch (NewApiChatProtocol.forModel(model)) {
+          NewApiChatProtocol.gemini => NativeAudioProtocol.gemini,
+          NewApiChatProtocol.responses => NativeAudioProtocol.responses,
+          _ => null,
+        }
+      : switch (config.typeEnum) {
+          AiProviderType.gemini => NativeAudioProtocol.gemini,
+          AiProviderType.openai ||
+          AiProviderType.codex => NativeAudioProtocol.responses,
+          _ => null,
+        };
+  return protocol != null && lookupCatalogAudioInput(model, protocol: protocol);
+}
+
 class AiModelOption {
+  bool get supportsAudioInput => lookupCatalogAudioInput(model);
   bool get supportsImageInput => lookupCatalogImageInput(model);
   final String providerId;
   final String providerDisplayName;

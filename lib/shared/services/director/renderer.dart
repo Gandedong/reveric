@@ -3,6 +3,8 @@
 //   lib/shared/models/director/document.dart
 //   lib/shared/services/director/scene_builder.dart
 import 'dart:typed_data';
+import 'package:flutter/painting.dart' show paintImage, BoxFit;
+import 'background_image.dart';
 import 'prop_models.dart';
 import 'dart:ui' as ui;
 
@@ -22,6 +24,10 @@ abstract interface class FrameRenderer {
 }
 
 class DirectorRenderer implements FrameRenderer {
+  DirectorRenderer({this.backgrounds});
+  final BackgroundImageOrchestrator? backgrounds;
+  ui.Image? _backdrop;
+  String? _digest;
   SceneBuilder? _builder;
   String? _identity;
   @override
@@ -32,10 +38,24 @@ class DirectorRenderer implements FrameRenderer {
   ) async {
     await Scene.initializeStaticResources();
     await ActorModels.load();
-    if (_identity != document.encode()) {
+    final layout = SceneBuilder.layoutOf(document);
+    if (_identity != layout) {
+      final next = SceneBuilder(
+        document,
+        props: await PropModels.load(document),
+      );
       _builder?.dispose();
-      _builder = SceneBuilder(document, props: await PropModels.load(document));
-      _identity = document.encode();
+      _builder = next;
+      _identity = layout;
+    }
+    final digest = document.backgroundImage;
+    if (_digest != digest) {
+      final image = digest == null
+          ? null
+          : await (backgrounds ?? BackgroundImageOrchestrator()).load(digest);
+      _backdrop?.dispose();
+      _backdrop = image;
+      _digest = digest;
     }
     final builder = _builder!,
         camera = builder.apply(document, frame, cameraId);
@@ -48,6 +68,19 @@ class DirectorRenderer implements FrameRenderer {
       ),
       ui.BlendMode.src,
     );
+    if (_backdrop case final image?) {
+      paintImage(
+        canvas: target,
+        rect: ui.Rect.fromLTWH(
+          0,
+          0,
+          document.width.toDouble(),
+          document.height.toDouble(),
+        ),
+        image: image,
+        fit: BoxFit.cover,
+      );
+    }
     builder.scene.render(
       camera,
       target,
@@ -77,6 +110,9 @@ class DirectorRenderer implements FrameRenderer {
   @override
   void dispose() {
     _builder?.dispose();
+    _backdrop?.dispose();
+    _backdrop = null;
+    _digest = null;
     _builder = null;
     _identity = null;
   }

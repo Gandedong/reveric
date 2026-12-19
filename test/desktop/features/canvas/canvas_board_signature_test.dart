@@ -5,7 +5,7 @@
 //   lib/shared/models/canvas_auto_layout.dart
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:reveric/desktop/features/canvas/canvas_palette.dart';
+import 'package:reveric/shared/widgets/canvas/canvas_palette.dart';
 import 'package:reveric/desktop/features/canvas/widgets/canvas_board.dart';
 import 'package:reveric/shared/database/novel_content_database.dart';
 
@@ -54,6 +54,7 @@ CanvasEdge _edge({
     label: label,
     createdAt: DateTime(2026),
     updatedAt: DateTime(2026),
+    deletedAt: notDeletedSentinel,
   );
 }
 

@@ -6,6 +6,7 @@
 //   lib/shared/services/screenplay_service.dart
 //   lib/shared/services/rollback_repair_orchestrator.dart
 //   lib/shared/models/screenplay_element_render.dart
+import '../models/character_patch.dart';
 import 'dart:convert';
 
 import 'package:drift/drift.dart';
@@ -14,7 +15,10 @@ import '../database/app_database.dart' show Novel;
 import '../database/novel_content_database.dart';
 import '../database/novel_content_daos/working_change_dao.dart';
 import '../database/type_converters.dart';
+import '../models/optional.dart';
 import '../models/outline.dart';
+import '../models/outline_edit.dart';
+import '../models/foreshadowing_edit.dart';
 import '../models/screenplay_element.dart';
 import '../models/screenplay_element_render.dart';
 import '../utils/line_accept.dart';
@@ -22,11 +26,13 @@ import 'working_change_summary.dart';
 import 'rollback_repair_orchestrator.dart';
 import '../utils/random_id.dart';
 import '../utils/resource_path.dart';
-import 'novel_actions.dart';
+import 'novel_write.dart';
 import 'novel_content.dart';
 import 'screenplay_service.dart';
 import 'storyboard/service.dart';
 import '../logger/app_logger.dart';
+
+part 'chapter_save.dart';
 
 final _log = AppLogger.forModule('WorkingOverlay');
 
@@ -172,21 +178,41 @@ class WorkingOverlayService {
   WorkingOverlayService(
     this._contentDatabase,
     this._contentService, {
-    required this._novelActionsService,
+    required this._novelWriteService,
+    required this._readNovel,
     this._novelId,
   });
 
   final NovelContentDatabase _contentDatabase;
   final NovelContentService _contentService;
-  final NovelActionsService _novelActionsService;
+  final NovelWriteService _novelWriteService;
+
+  /// 读取作品记录作审阅基线和内容类型；由装配层绑定作品库的只读实现。
+  final Future<Novel?> Function(String novelId) _readNovel;
   final String? _novelId;
+
+  /// 按已绑定的作品与内容库核对历史写入目标，防止同 ID 的其他剧集被误写。
+  void checkScreenplayOwner(NovelContentService owner) =>
+      _checkOwner(owner, 'screenplay.work_mismatch');
+
+  void _checkOwner(NovelContentService owner, String error) {
+    if (owner.novelId == null ||
+        !identical(owner.database, _contentDatabase) ||
+        !identical(_contentService.database, _contentDatabase) ||
+        (_novelId != null && _novelId != owner.novelId) ||
+        (_contentService.novelId != null &&
+            _contentService.novelId != owner.novelId)) {
+      throw StateError(error);
+    }
+  }
 
   WorkingOverlayService forNovel(String novelId) => _novelId == novelId
       ? this
       : WorkingOverlayService(
           _contentDatabase,
           _contentService.forNovel(novelId),
-          novelActionsService: _novelActionsService,
+          novelWriteService: _novelWriteService,
+          readNovel: _readNovel,
           novelId: novelId,
         );
 
@@ -195,13 +221,13 @@ class WorkingOverlayService {
     if (novelId == null || (resourceId != null && resourceId != novelId)) {
       return null;
     }
-    return _novelActionsService.getNovel(novelId);
+    return _readNovel(novelId);
   }
 
   Future<void> _markContentEdited() async {
     final novelId = _novelId;
     if (novelId != null) {
-      await _novelActionsService.markContentEdited(novelId);
+      await _novelWriteService.markContentEdited(novelId);
     }
   }
 
@@ -518,6 +544,319 @@ class WorkingOverlayService {
     return active;
   }
 
+  /// 目录名称用于定位，变更历史始终绑定首次定位的文档 ID。
+  Future<List<WorkingChange>> saveDocumentChanges(
+    String id, {
+    Optional<String> title = const Optional.absent(),
+    Optional<String> content = const Optional.absent(),
+    Optional<String> category = const Optional.absent(),
+    ({String? sessionId, String? turnId, String toolName})? agent,
+    String? expectedText,
+  }) => _writeWorkingChanges('documents id=$id', () async {
+    final doc = await _contentDatabase.documentDao.getById(id);
+    if (doc == null || doc.isFolder) {
+      throw StateError('document.unavailable');
+    }
+    final collection = switch (doc.type) {
+      documentTypeLore => 'lore',
+      documentTypeMaterial => 'materials',
+      _ => throw StateError('document.invalid_type'),
+    };
+    final path = "${agent == null ? '/' : ''}$collection/$id";
+    final staged = <WorkingChange>[];
+    for (final (field, previous, input) in [
+      ('title', doc.title, title),
+      ('content', doc.content, content),
+      ('category', doc.category, category),
+    ]) {
+      if (input is! Present<String> ||
+          (previous == input.value && expectedText == null)) {
+        continue;
+      }
+      staged.add(
+        await stageTextChange(
+          resourcePath: '$path/$field',
+          resourceType: collection,
+          resourceId: id,
+          field: field,
+          oldText: previous,
+          newText: input.value,
+          expectedCurrentText: expectedText,
+          source: agent == null
+              ? workingChangeSourceManual
+              : workingChangeSourceAi,
+          sourceSessionId: agent?.sessionId,
+          sourceTurnId: agent?.turnId,
+          toolName: agent?.toolName,
+          summary: agent == null
+              ? 'Update entry $field'
+              : agent.toolName == 'Edit'
+              ? 'AI edited $collection $field'
+              : 'AI updated $collection $field',
+        ),
+      );
+    }
+    if (agent == null && staged.isNotEmpty) {
+      await commitManualSave(
+        manualChangeIds: [for (final change in staged) change.id],
+        resourceScopes: [path],
+        manualMessage: 'history.commit_message.manual_entry_save',
+      );
+    }
+    return staged;
+  });
+
+  /// 在同一内容库事务里读取图鉴条目、计算变更并保存审阅记录。
+  Future<List<WorkingChange>> saveItemChanges(
+    String id, {
+    Optional<String> title = const Optional.absent(),
+    Optional<String> content = const Optional.absent(),
+    Optional<String> category = const Optional.absent(),
+    Optional<List<SubjectPhoto>> photos = const Optional.absent(),
+    List<SubjectPhoto>? expectedPhotos,
+    ({String? sessionId, String? turnId, String toolName})? agent,
+  }) => _writeWorkingChanges('items id=$id', () async {
+    final item = await _contentDatabase.itemDao.getById(id);
+    if (item == null) {
+      throw StateError('item.unavailable');
+    }
+    final collection = '${item.type}s';
+    final path = '/$collection/$id';
+    final staged = <WorkingChange>[];
+    Future<void> apply(
+      String field,
+      String previous,
+      String value, {
+      String? expected,
+    }) async {
+      if (previous == value && (expected == null || expected == previous)) {
+        return;
+      }
+      staged.add(
+        await stageTextChange(
+          resourcePath: '$path/$field',
+          resourceType: collection,
+          resourceId: id,
+          field: field,
+          oldText: previous,
+          newText: value,
+          expectedCurrentText: expected,
+          source: agent == null
+              ? workingChangeSourceManual
+              : workingChangeSourceAi,
+          sourceSessionId: agent?.sessionId,
+          sourceTurnId: agent?.turnId,
+          toolName: agent?.toolName,
+          summary: agent == null
+              ? 'Update entry $field'
+              : 'AI updated $collection $field',
+        ),
+      );
+    }
+
+    if (title case Present(:final value)) {
+      await apply('title', item.title, value);
+    }
+    if (content case Present(:final value)) {
+      await apply('content', item.content, value);
+    }
+    if (category case Present(:final value)) {
+      await apply('category', item.category, value);
+    }
+    if (photos case Present(:final value)) {
+      if (item.type != 'item' || expectedPhotos == null) {
+        throw ArgumentError('Item photo changes require a photo baseline.');
+      }
+      const converter = SubjectPhotoListConverter();
+      await apply(
+        'photos',
+        converter.toSql(item.photos ?? const []),
+        converter.toSql(value),
+        expected: converter.toSql(expectedPhotos),
+      );
+    }
+    if (agent == null && staged.isNotEmpty) {
+      await commitManualSave(
+        manualChangeIds: [for (final change in staged) change.id],
+        resourceScopes: [path],
+        manualMessage: 'history.commit_message.manual_entry_save',
+      );
+    }
+    return staged;
+  });
+
+  /// 只为本次编辑的字段生成历史。以事务内读到的值为回滚基线。
+  Future<List<WorkingChange>> saveForeshadowingChanges(
+    String id,
+    ForeshadowingEdit edit, {
+    ({String? sessionId, String? turnId, String toolName})? agent,
+  }) async {
+    final manual = agent == null;
+    return _writeWorkingChanges('foreshadowing id=$id', () async {
+      final pending = <WorkingTextChangeRequest>[];
+      final fields = edit.fields;
+      // 先解除旧位置再建立新关联，回放中不能同时指向章节和场次。
+      for (final field in [
+        ...fields.keys.where((key) => fields[key] == null),
+        ...fields.keys.where((key) => fields[key] != null),
+      ]) {
+        final previous = await _readResourceFieldText(
+          resourceType: 'foreshadowing',
+          resourceId: id,
+          resourceField: field,
+        );
+        if (previous == null) {
+          throw const FormatException('Foreshadowing was not found.');
+        }
+        final next = fields[field] ?? '';
+        if (previous == next) {
+          continue;
+        }
+        pending.add(
+          WorkingTextChangeRequest(
+            resourcePath: "${manual ? '/' : ''}foreshadowing/$id/$field",
+            resourceType: 'foreshadowing',
+            resourceId: id,
+            field: field,
+            oldText: previous,
+            newText: next,
+            summary: manual
+                ? 'Update foreshadowing $field'
+                : 'AI updated foreshadowing $field',
+          ),
+        );
+      }
+      final staged = await stageTextChangesAtomically(
+        changes: pending,
+        source: manual ? workingChangeSourceManual : workingChangeSourceAi,
+        sourceSessionId: agent?.sessionId,
+        sourceTurnId: agent?.turnId,
+        toolName: agent?.toolName,
+      );
+      if (manual && staged.isNotEmpty) {
+        await commitManualSave(
+          manualChangeIds: staged.map((change) => change.id).toList(),
+          resourceScopes: ['/foreshadowing/$id'],
+          manualMessage: 'history.commit_message.manual_foreshadowing_save',
+        );
+      }
+      return staged;
+    });
+  }
+
+  /// 人物字段的历史基线在写事务内读取，手动保存与工具调用共用同一套字段映射。
+  Future<List<WorkingChange>> saveCharacterChanges(
+    String id,
+    CharacterPatch patch, {
+    ({String? sessionId, String? turnId, String toolName})? agent,
+  }) => _writeWorkingChanges('characters id=$id', () async {
+    final current = await _contentDatabase.characterProfileDao.getById(id);
+    if (current == null) {
+      throw StateError('character.unavailable');
+    }
+    final changes = <WorkingTextChangeRequest>[];
+    for (final field in patch.historyFields.entries) {
+      final previous = await _readResourceFieldText(
+        resourceType: 'characters',
+        resourceId: id,
+        resourceField: field.key,
+      );
+      if (previous == field.value) {
+        continue;
+      }
+      changes.add(
+        WorkingTextChangeRequest(
+          resourcePath:
+              "${agent == null ? '/' : ''}characters/$id/${field.key}",
+          resourceType: 'characters',
+          resourceId: id,
+          field: field.key,
+          oldText: previous,
+          newText: field.value,
+          summary: agent == null
+              ? 'Update character ${field.key}'
+              : 'AI updated character ${field.key}',
+        ),
+      );
+    }
+    if (patch.tags.isPresent || patch.avatarAssetId.isPresent) {
+      await _contentService.updateCharacterProfile(
+        entryId: id,
+        patch: CharacterPatch(
+          tags: patch.tags,
+          avatarAssetId: patch.avatarAssetId,
+        ),
+      );
+    }
+    final staged = await stageTextChangesAtomically(
+      changes: changes,
+      source: agent == null ? workingChangeSourceManual : workingChangeSourceAi,
+      sourceSessionId: agent?.sessionId,
+      sourceTurnId: agent?.turnId,
+      toolName: agent?.toolName,
+    );
+    if (agent == null && staged.isNotEmpty) {
+      await commitManualSave(
+        manualChangeIds: [for (final change in staged) change.id],
+        resourceScopes: ['/characters/$id'],
+        manualMessage: 'history.commit_message.manual_entry_save',
+      );
+    }
+    return staged;
+  });
+
+  /// 同一批地点改动中的每个字段都以当前作品、地点和预期文本为准。
+  Future<List<WorkingChange>> saveLocationChanges(
+    String id, {
+    required NovelContentService owner,
+    required List<WorkingTextChangeRequest> changes,
+    required String? sessionId,
+    required String? turnId,
+    required String toolName,
+  }) {
+    _checkOwner(owner, 'map.work_mismatch');
+    final fields = <String>{};
+    final pending = <WorkingTextChangeRequest>[];
+    for (final change in changes) {
+      final field = change.field;
+      if (field == null ||
+          !const {
+            'name',
+            'description',
+            'type',
+            'parent_id',
+            'photos',
+          }.contains(field) ||
+          !fields.add(field) ||
+          change.resourceType != 'locations' ||
+          change.resourceId != id ||
+          canonicalResourcePath(change.resourcePath) !=
+              'locations/$id/$field') {
+        throw ArgumentError('Invalid location change');
+      }
+      pending.add(
+        WorkingTextChangeRequest(
+          resourceType: 'locations',
+          resourceId: id,
+          field: field,
+          resourcePath: 'locations/$id/$field',
+          oldText: change.oldText,
+          newText: change.newText,
+          expectedCurrentText:
+              change.expectedCurrentText ?? change.oldText ?? '',
+          summary: change.summary,
+        ),
+      );
+    }
+    return stageTextChangesAtomically(
+      changes: pending,
+      source: workingChangeSourceAi,
+      sourceSessionId: sessionId,
+      sourceTurnId: turnId,
+      toolName: toolName,
+    );
+  }
+
   Future<List<WorkingChange>> stageTextChangesAtomically({
     required List<WorkingTextChangeRequest> changes,
     required String source,
@@ -612,6 +951,16 @@ class WorkingOverlayService {
         id != null) {
       final root = await _contentDatabase.screenplayDao.getRoot();
       currentText = root?.id == id ? jsonEncode(root?.styleId) : null;
+    } else if (patch.resourceType == 'locations' ||
+        patch.resourceType == 'outlines' ||
+        patch.resourceType == 'lore' ||
+        patch.resourceType == 'materials' ||
+        (patch.resourceType == 'items' && patch.field == 'photos')) {
+      currentText = await _readResourceFieldText(
+        resourceType: patch.resourceType,
+        resourceId: id,
+        resourceField: patch.field,
+      );
     } else {
       throw ArgumentError(
         'expectedCurrentText does not support this resource field',
@@ -1044,19 +1393,23 @@ class WorkingOverlayService {
         }
         final novel = await _registeredNovel(id);
         if (novel == null) return false;
-        await _novelActionsService.updateNovel(
-          novel: novel,
-          title: row.field == 'title' ? value : novel.title,
-          description: row.field == 'description' ? value : novel.description,
-          removeCover: false,
-          category: row.field == 'category' ? value : novel.category,
+        Optional<String> patched(String field) => row.field == field
+            ? Optional.present(value)
+            : const Optional.absent();
+        await _novelWriteService.updateNovelMetadata(
+          novelId: novel.id,
+          title: patched('title'),
+          description: patched('description'),
+          category: patched('category'),
           tags: row.field == 'tags'
-              ? value
-                    .split(',')
-                    .map((t) => t.trim())
-                    .where((t) => t.isNotEmpty)
-                    .toList()
-              : novel.tags,
+              ? Optional.present(
+                  value
+                      .split(',')
+                      .map((t) => t.trim())
+                      .where((t) => t.isNotEmpty)
+                      .toList(),
+                )
+              : const Optional.absent(),
         );
         return true;
       case 'chapters':
@@ -1066,10 +1419,18 @@ class WorkingOverlayService {
         }
         await _contentService.updateChapterContentPartial(
           chapterId: id,
-          title: row.field == 'title' ? value : null,
-          outline: row.field == 'outline' ? value : null,
-          content: row.field == 'content' ? value : null,
-          brief: row.field == 'brief' ? value : null,
+          title: row.field == 'title'
+              ? Optional.present(value)
+              : const Optional.absent(),
+          outline: row.field == 'outline'
+              ? Optional.present(value)
+              : const Optional.absent(),
+          content: row.field == 'content'
+              ? Optional.present(value)
+              : const Optional.absent(),
+          brief: row.field == 'brief'
+              ? Optional.present(value)
+              : const Optional.absent(),
           preserveHighlightSelection: row.source == workingChangeSourceManual,
         );
         return true;
@@ -1118,7 +1479,7 @@ class WorkingOverlayService {
         if (id == null || row.field == null) return false;
         final service = ScreenplayService(
           _contentDatabase,
-          novelActionsService: _novelActionsService,
+          novelWriteService: _novelWriteService,
           novelId: _novelId,
         );
         switch (row.field) {
@@ -1126,7 +1487,7 @@ class WorkingOverlayService {
             await service.updateScene(
               restoreHistory: restoreHistory,
               sceneId: id,
-              title: value,
+              title: Optional.present(value),
             );
             return true;
           case 'emotion':
@@ -1134,7 +1495,7 @@ class WorkingOverlayService {
             await service.updateScene(
               restoreHistory: restoreHistory,
               sceneId: id,
-              emotion: Value(decoded?.cast<String>()),
+              emotion: Optional.present(decoded?.cast<String>()),
             );
             return true;
           case 'events':
@@ -1142,7 +1503,7 @@ class WorkingOverlayService {
             await service.updateScene(
               restoreHistory: restoreHistory,
               sceneId: id,
-              events: Value(
+              events: Optional.present(
                 decoded
                     ?.map((e) => Map<String, dynamic>.from(e as Map))
                     .toList(),
@@ -1153,14 +1514,14 @@ class WorkingOverlayService {
             await service.updateScene(
               restoreHistory: restoreHistory,
               sceneId: id,
-              interiorExterior: Value(jsonDecode(value) as String?),
+              interiorExterior: Optional.present(jsonDecode(value) as String?),
             );
             return true;
           case 'synopsis':
             await service.updateScene(
               restoreHistory: restoreHistory,
               sceneId: id,
-              synopsis: value,
+              synopsis: Optional.present(value),
             );
             return true;
           case 'elements':
@@ -1188,7 +1549,7 @@ class WorkingOverlayService {
         if (id == null || row.field != 'outline') return false;
         await ScreenplayService(
           _contentDatabase,
-          novelActionsService: _novelActionsService,
+          novelWriteService: _novelWriteService,
           novelId: _novelId,
         ).updateEpisodeOutline(episodeId: id, outline: value);
         return true;
@@ -1202,93 +1563,82 @@ class WorkingOverlayService {
         }
         await _contentService.updateChapterContentPartial(
           chapterId: id,
-          title: row.field == 'title' ? value : null,
-          outline: row.field == 'outline' ? value : null,
+          title: row.field == 'title'
+              ? Optional.present(value)
+              : const Optional.absent(),
+          outline: row.field == 'outline'
+              ? Optional.present(value)
+              : const Optional.absent(),
         );
         return true;
       case 'characters':
         final id = row.resourceId;
-        if (id == null || row.field == null) return false;
-        final existing = await _contentService.getCharacterProfileById(id);
-        if (existing == null) return false;
-        if (row.field == 'first_appear_chapter_id') {
-          await _contentService.updateCharacterFirstAppearChapter(
-            characterId: id,
-            firstAppearChapterId: value.isEmpty ? null : value,
-          );
-          return true;
+        if (id == null ||
+            row.field == null ||
+            await _contentDatabase.characterProfileDao.getById(id) == null) {
+          return false;
         }
-        if (row.field == 'photos') {
-          await _contentService.updateCharacterAvatarAndPhotos(
-            entryId: id,
-            photos: const SubjectPhotoListConverter().fromSql(value),
-          );
-          return true;
+        final patch = switch (row.field) {
+          'name' => CharacterPatch(name: Optional.present(value)),
+          'role' => CharacterPatch(role: Optional.present(value)),
+          'gender' => CharacterPatch(gender: Optional.present(value)),
+          'aliases' => CharacterPatch(
+            aliases: Optional.present(_decodeCharacterAliases(value)),
+          ),
+          'identity' => CharacterPatch(identity: Optional.present(value)),
+          'age' => CharacterPatch(age: Optional.present(value)),
+          'motivation' => CharacterPatch(motivation: Optional.present(value)),
+          'arc' => CharacterPatch(arc: Optional.present(value)),
+          'biography' => CharacterPatch(biography: Optional.present(value)),
+          'appearance' => CharacterPatch(appearance: Optional.present(value)),
+          'personality' => CharacterPatch(personality: Optional.present(value)),
+          'description' => CharacterPatch(description: Optional.present(value)),
+          'behavior_tags' => CharacterPatch(
+            behaviorTags: Optional.present(_decodeCharacterBehaviorTags(value)),
+          ),
+          'current_state' => CharacterPatch(
+            currentState: Optional.present(value),
+          ),
+          'first_appear_chapter_id' => CharacterPatch(
+            firstAppearChapterId: Optional.present(
+              value.isEmpty ? null : value,
+            ),
+          ),
+          'photos' => CharacterPatch(
+            photos: Optional.present(
+              const SubjectPhotoListConverter().fromSql(value),
+            ),
+          ),
+          _ => null,
+        };
+        if (patch == null) {
+          return false;
         }
-        await _contentService.updateCharacterProfile(
-          entryId: id,
-          name: row.field == 'name' ? value : existing.name,
-          role: row.field == 'role' ? value : existing.role,
-          gender: row.field == 'gender' ? value : existing.gender,
-          aliases: row.field == 'aliases'
-              ? _decodeCharacterAliases(value)
-              : existing.aliases,
-          biography: row.field == 'biography' ? value : existing.biography,
-          appearance: row.field == 'appearance' ? value : existing.appearance,
-          personality: row.field == 'personality'
-              ? value
-              : existing.personality,
-          description: row.field == 'description'
-              ? value
-              : existing.description,
-          behaviorTags: row.field == 'behavior_tags'
-              ? _decodeCharacterBehaviorTags(value)
-              : existing.behaviorTags,
-          currentState: row.field == 'current_state'
-              ? value
-              : existing.currentState,
-          identity: row.field == 'identity' ? value : existing.identity,
-          age: row.field == 'age' ? value : existing.age,
-          motivation: row.field == 'motivation' ? value : existing.motivation,
-          arc: row.field == 'arc' ? value : existing.arc,
-        );
+        await _contentService.updateCharacterProfile(entryId: id, patch: patch);
         return true;
       case 'foreshadowing':
         final id = row.resourceId;
-        if (id == null || row.field == null) return false;
-        final existing = await _contentService.getForeshadowingById(id);
-        if (existing == null) return false;
-        if (const [
-          'setup_chapter_id',
-          'payoff_chapter_id',
-          'setup_scene_id',
-          'payoff_scene_id',
-        ].contains(row.field)) {
-          await _contentService.updateForeshadowingPositions(
-            entryId: id,
-            fields: {row.field!: value.isEmpty ? null : value},
-          );
-          return true;
-        }
-        if (!const ['title', 'setup', 'payoff', 'status'].contains(row.field)) {
+        final field = row.field;
+        if (id == null ||
+            field == null ||
+            await _contentDatabase.foreshadowingDao.getById(id) == null) {
           return false;
         }
-        if (!restoreHistory && row.field == 'title') {
-          for (final entry in await _contentService.getForeshadowings()) {
-            if (entry.id == id) {
-              continue;
-            }
-            if (entry.title == value) {
-              return false;
-            }
-          }
+        final edit = ForeshadowingEdit.fromFields({field: value});
+        if (edit.fields.isEmpty) {
+          return false;
+        }
+        if (!restoreHistory &&
+            field == 'title' &&
+            (await _contentDatabase.foreshadowingDao.getAll()).any(
+              (entry) => entry.id != id && entry.title == value,
+            )) {
+          return false;
         }
         await _contentService.updateForeshadowing(
           entryId: id,
-          title: row.field == 'title' ? value : existing.title,
-          setup: row.field == 'setup' ? value : existing.setup,
-          payoff: row.field == 'payoff' ? value : existing.payoff,
-          status: row.field == 'status' ? value : existing.status,
+          edit: edit,
+          restoreHistory: restoreHistory,
         );
         return true;
       case 'locations':
@@ -1302,19 +1652,21 @@ class WorkingOverlayService {
           case 'photos':
             await _contentService.locationsService.updateLocation(
               id: id,
-              photos: const SubjectPhotoListConverter().fromSql(value),
+              photos: Optional.present(
+                const SubjectPhotoListConverter().fromSql(value),
+              ),
             );
             return true;
           case 'name':
             await _contentService.locationsService.updateLocation(
               id: id,
-              name: value,
+              name: Optional.present(value),
             );
             return true;
           case 'description':
             await _contentService.locationsService.updateLocation(
               id: id,
-              description: value,
+              description: Optional.present(value),
             );
             return true;
           case 'type':
@@ -1329,7 +1681,7 @@ class WorkingOverlayService {
             }
             await _contentService.locationsService.updateLocation(
               id: id,
-              type: value,
+              type: Optional.present(value),
             );
             return true;
           case 'parent_id':
@@ -1341,18 +1693,19 @@ class WorkingOverlayService {
             }
             await _contentService.locationsService.updateLocation(
               id: id,
-              parentId: parentId,
-              clearParentId: parentId == null,
+              parentId: Optional.present(parentId),
             );
             return true;
           case 'tags':
             await _contentService.locationsService.updateLocation(
               id: id,
-              tags: value
-                  .split(',')
-                  .map((tag) => tag.trim())
-                  .where((tag) => tag.isNotEmpty)
-                  .toList(),
+              tags: Optional.present(
+                value
+                    .split(',')
+                    .map((tag) => tag.trim())
+                    .where((tag) => tag.isNotEmpty)
+                    .toList(),
+              ),
             );
             return true;
           case 'status':
@@ -1361,7 +1714,7 @@ class WorkingOverlayService {
             }
             await _contentService.locationsService.updateLocation(
               id: id,
-              status: value,
+              status: Optional.present(value),
             );
             return true;
           default:
@@ -1370,144 +1723,124 @@ class WorkingOverlayService {
       case 'outlines':
         final id = row.resourceId;
         if (id == null || row.field == null) return false;
-        final existing = await _contentService.outlineService.getByDocumentId(
+        final existing = await _contentService.outlineReader.getByDocumentId(
           id,
         );
         if (existing == null) return false;
+        final OutlineEdit edit;
         switch (row.field) {
           case 'title':
-            if (restoreHistory) {
-              await _contentService.outlineService.restoreOutline(
-                existing.copyWith(title: value),
-              );
-            } else {
-              await _contentService.outlineService.saveOutline(
-                existing.copyWith(title: value),
-              );
-            }
-            return true;
+            edit = OutlineEdit(title: Optional.present(value));
           case 'content':
-            if (restoreHistory) {
-              await _contentService.outlineService.restoreOutline(
-                existing.copyWith(content: value),
-              );
-            } else {
-              await _contentService.outlineService.saveOutline(
-                existing.copyWith(content: value),
-              );
-            }
-            return true;
+            edit = OutlineEdit(content: Optional.present(value));
           case 'status':
             if (!restoreHistory && !outlineStatuses.contains(value)) {
               return false;
             }
-            if (restoreHistory) {
-              await _contentService.outlineService.restoreOutline(
-                existing.copyWith(status: value),
-              );
-            } else {
-              await _contentService.outlineService.saveOutline(
-                existing.copyWith(status: value),
-              );
-            }
-            return true;
+            edit = OutlineEdit(status: Optional.present(value));
           case 'start_chapter_num':
-            final startChapterNum = int.tryParse(value);
-            if (startChapterNum == null ||
-                (!restoreHistory && startChapterNum < 1)) {
+            final start = int.tryParse(value);
+            if (start == null || (!restoreHistory && start < 1)) {
               return false;
             }
-            if (restoreHistory) {
-              await _contentService.outlineService.restoreOutline(
-                existing.copyWith(startChapterNum: startChapterNum),
-              );
-            } else {
-              await _contentService.outlineService.saveOutline(
-                existing.copyWith(startChapterNum: startChapterNum),
-              );
-            }
-            return true;
+            edit = OutlineEdit(startChapterNum: Optional.present(start));
           case 'beats':
-            final decodedBeats = decodeTimelineJson(value);
-            final draft = existing.copyWith(beats: decodedBeats);
+            final beats = decodeTimelineJson(value);
             if (restoreHistory &&
-                outlineBeatsHaveSameContent(existing.beats, draft.beats)) {
+                outlineBeatsHaveSameContent(existing.beats, beats)) {
               return true;
             }
-            if (restoreHistory) {
-              await _contentService.outlineService.restoreOutline(draft);
-            } else {
-              await _contentService.outlineService.saveOutline(draft);
-            }
-            // New draft IDs may have collided. Keep review/rollback snapshots
-            // on the same final identities as the rows just written.
-            if (!restoreHistory) {
-              await (_contentDatabase.update(
-                _contentDatabase.workingChanges,
-              )..where((table) => table.id.equals(row.id))).write(
-                WorkingChangesCompanion(
-                  newText: Value(draft.encodeTimelineJson()),
-                ),
-              );
-            }
-            return true;
+            edit = OutlineEdit(beats: Optional.present(beats));
           default:
             return false;
         }
+        final saved = restoreHistory
+            ? await _contentService.outlineService.restoreFields(id, edit)
+            : await _contentService.outlineService.updateOutline(id, edit);
+        if (row.field == 'beats' && !restoreHistory) {
+          // 碰撞时实际分配的节拍 ID 必须同步进入审阅和回滚快照。
+          await (_contentDatabase.update(
+            _contentDatabase.workingChanges,
+          )..where((table) => table.id.equals(row.id))).write(
+            WorkingChangesCompanion(newText: Value(saved.encodeTimelineJson())),
+          );
+        }
+        return true;
       // 'worldbuilding' 是 /lore 改名前留下的存量 working change。
       case 'lore':
       case 'worldbuilding':
       case 'materials':
         final id = row.resourceId;
         if (id == null || row.field == null) return false;
-        final existing = await _contentService.documentsService.getDocumentById(
-          id,
-        );
+        final existing = await _contentDatabase.documentDao.getById(id);
         if (existing == null) return false;
         if (!restoreHistory && row.field == 'title') {
-          final available = await _contentService.documentsService
-              .isTitleAvailable(
-                type: existing.type,
-                title: value,
-                parentId: existing.parentId,
-                excludeId: id,
-              );
+          final available = await _contentDatabase.documentDao.isTitleAvailable(
+            type: existing.type,
+            title: value,
+            parentId: existing.parentId,
+            excludeId: id,
+          );
           if (!available) {
             return false;
           }
         }
         await _contentService.documentsService.updateDocument(
           id: id,
-          title: row.field == 'title' ? value : existing.title,
-          content: row.field == 'content' ? value : existing.content,
-          category: row.field == 'category' ? value : existing.category,
+          title: row.field == 'title'
+              ? Optional.present(value)
+              : const Optional.absent(),
+          content: row.field == 'content'
+              ? Optional.present(value)
+              : const Optional.absent(),
+          category: row.field == 'category'
+              ? Optional.present(value)
+              : const Optional.absent(),
         );
         return true;
       default:
         final id = row.resourceId;
         if (id == null || row.field == null) return false;
-        final existing = await _contentService.getItemById(id);
-        if (existing == null) return false;
-        if (!restoreHistory && row.field == 'title') {
-          for (final entry in await _contentService.getItemsByType(
-            existing.type,
-          )) {
-            if (entry.id == id) {
-              continue;
-            }
-            if (entry.title == value) {
-              return false;
-            }
-          }
+        final existing = await _contentDatabase.itemDao.getById(id);
+        if (existing == null) {
+          return false;
         }
-        if (row.field == 'status') {
-          await _contentService.updateItemStatus(entryId: id, status: value);
+        if (!restoreHistory &&
+            row.field == 'title' &&
+            value != existing.title &&
+            await _contentDatabase.itemDao.getByTypeAndTitle(
+                  existing.type,
+                  value,
+                ) !=
+                null) {
+          return false;
+        }
+        if (row.resourceType == 'items' && row.field == 'photos') {
+          if (existing.type != 'item') {
+            return false;
+          }
+          final photos = const SubjectPhotoListConverter().fromSql(value);
+          try {
+            await _contentDatabase.itemDao.updatePhotos(id, photos);
+          } catch (error, stackTrace) {
+            _log.error(
+              '[DB] table=items operation=UPDATE_PHOTOS id=$id',
+              error: error,
+              stackTrace: stackTrace,
+            );
+            rethrow;
+          }
         } else {
+          Optional<String> change(String field) => row.field == field
+              ? Optional.present(value)
+              : const Optional.absent();
           await _contentService.updateItem(
             entryId: id,
-            title: row.field == 'title' ? value : existing.title,
-            content: row.field == 'content' ? value : existing.content,
-            category: row.field == 'category' ? value : existing.category,
+            title: change('title'),
+            content: change('content'),
+            category: change('category'),
+            status: change('status'),
+            restoreHistory: restoreHistory,
           );
         }
         return true;
@@ -2530,7 +2863,9 @@ class WorkingOverlayService {
           _ => null,
         };
       case 'characters':
-        final character = await _contentService.getCharacterProfileById(id);
+        final character = await _contentDatabase.characterProfileDao.getById(
+          id,
+        );
         if (character == null) {
           return null;
         }
@@ -2558,7 +2893,9 @@ class WorkingOverlayService {
           _ => null,
         };
       case 'foreshadowing':
-        final foreshadowing = await _contentService.getForeshadowingById(id);
+        final foreshadowing = await _contentDatabase.foreshadowingDao.getById(
+          id,
+        );
         if (foreshadowing == null) {
           return null;
         }
@@ -2593,9 +2930,7 @@ class WorkingOverlayService {
           _ => null,
         };
       case 'outlines':
-        final outline = await _contentService.outlineService.getByDocumentId(
-          id,
-        );
+        final outline = await _contentService.outlineReader.getByDocumentId(id);
         if (outline == null) {
           return null;
         }
@@ -2610,9 +2945,7 @@ class WorkingOverlayService {
       case 'lore':
       case 'worldbuilding':
       case 'materials':
-        final document = await _contentService.documentsService.getDocumentById(
-          id,
-        );
+        final document = await _contentDatabase.documentDao.getById(id);
         if (document == null) {
           return null;
         }
@@ -2623,7 +2956,7 @@ class WorkingOverlayService {
           _ => null,
         };
       default:
-        final entry = await _contentService.getItemById(id);
+        final entry = await _contentDatabase.itemDao.getById(id);
         if (entry == null) {
           return null;
         }
@@ -2631,6 +2964,8 @@ class WorkingOverlayService {
           'title' => entry.title,
           'content' => entry.content,
           'category' => entry.category,
+          'photos' when resourceType == 'items' && entry.type == 'item' =>
+            const SubjectPhotoListConverter().toSql(entry.photos ?? const []),
           'status' => entry.status,
           _ => null,
         };
@@ -2656,10 +2991,7 @@ class WorkingOverlayService {
       return false;
     }
     if (resourceType == 'outlines' && field == 'beats') {
-      final existing = await _contentDatabase.outlineDao.getBeatRows(
-        resourceId,
-      );
-      final ids = existing.map((row) => row.id).toSet();
+      final ids = await _contentService.outlineReader.allBeatIds(resourceId);
       return decodeTimelineJson(
         text,
       ).every((beat) => beat.isNew || ids.contains(beat.id));
@@ -2675,21 +3007,24 @@ class WorkingOverlayService {
     return switch (row.resourceType) {
       'chapters' ||
       'volumes' => await _contentService.getChapterById(id) != null,
-      'characters' => await _contentService.getCharacterProfileById(id) != null,
+      'characters' =>
+        await _contentDatabase.characterProfileDao.getById(id) != null,
       'locations' =>
         await _contentService.locationsService.getLocationById(id) != null,
-      'foreshadowing' => await _contentService.getForeshadowingById(id) != null,
+      'foreshadowing' =>
+        await _contentDatabase.foreshadowingDao.getById(id) != null,
       'outlines' =>
-        await _contentService.outlineService.getByDocumentId(id) != null,
-      'lore' || 'worldbuilding' || 'materials' =>
-        await _contentService.documentsService.getDocumentById(id) != null,
+        await _contentService.outlineReader.getByDocumentId(id) != null,
+      'lore' ||
+      'worldbuilding' ||
+      'materials' => await _contentDatabase.documentDao.getById(id) != null,
       'relations' =>
         await _contentService.entityRelationsService.getRelationById(id) !=
             null,
       'production_clips' => await _storyboardService.getShot(id) != null,
       workingChangeResourceTypeScreenplayScenes =>
         await _contentDatabase.screenplayDao.getScene(id) != null,
-      _ => await _contentService.getItemById(id) != null,
+      _ => await _contentDatabase.itemDao.getById(id) != null,
     };
   }
 
@@ -2719,9 +3054,7 @@ class WorkingOverlayService {
       case 'lore':
       case 'worldbuilding':
       case 'materials':
-        final document = await _contentService.documentsService.getDocumentById(
-          id,
-        );
+        final document = await _contentDatabase.documentDao.getById(id);
         // 目录可能已收纳后续内容，回滚只撤销文档本身，保留目录。
         if (document == null || document.isFolder) return;
         await _contentService.documentsService.deleteDocument(id);
@@ -2736,7 +3069,7 @@ class WorkingOverlayService {
       case workingChangeResourceTypeScreenplayScenes:
         await ScreenplayService(
           _contentDatabase,
-          novelActionsService: _novelActionsService,
+          novelWriteService: _novelWriteService,
           novelId: _novelId,
         ).deleteScene(id);
         return;

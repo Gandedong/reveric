@@ -8,6 +8,7 @@
 // 遵循的 Rules:
 //   .agents/rules/testing.md
 
+import 'package:reveric/shared/models/optional.dart';
 import 'package:reveric/shared/widgets/screenplay/loading.dart';
 import 'package:reveric/shared/widgets/screenplay/document_editor.dart';
 import 'package:reveric/shared/services/novel_content.dart';
@@ -103,6 +104,7 @@ void main() {
           restoreHistory: true,
         );
         const path = 'memory:missing_references';
+        await app.into(app.novels).insert(_screenplay(path).toCompanion(true));
         Future<void> Function()? flush;
         await tester.pumpWidget(
           _wrap(
@@ -238,6 +240,7 @@ void main() {
         dialogueLineCount: 0,
       );
       const path = 'memory:mobile_screenplay_document';
+      await app.into(app.novels).insert(_screenplay(path).toCompanion(true));
       Future<void> Function()? flush;
       await tester.pumpWidget(
         _wrap(
@@ -276,7 +279,10 @@ void main() {
       final scopeBeforeRefresh = tester.state<ScreenplayEditingScopeState>(
         find.byType(ScreenplayEditingScope),
       );
-      await service.updateScene(sceneId: a, synopsis: 'Updated in background');
+      await service.updateScene(
+        sceneId: a,
+        synopsis: const Optional.present('Updated in background'),
+      );
       await tester.pumpAndSettle();
       expect(find.byType(ScreenplayLoading), findsNothing);
       expect(

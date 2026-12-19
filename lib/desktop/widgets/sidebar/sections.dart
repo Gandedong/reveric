@@ -129,6 +129,7 @@ extension _LeftSidebarSections on _LeftSidebarState {
         );
       case NovelWorkspaceSection.entity_graph:
         return EntityListSection(
+          key: ValueKey(localWorkRef(widget.currentNovelId)),
           characters: widget.characterProfiles,
           factions: widget.factionEntries,
           skills: widget.skillEntries,
@@ -137,7 +138,7 @@ extension _LeftSidebarSections on _LeftSidebarState {
           selectedEntityKey: widget.selection.section == section
               ? widget.selection.itemId
               : null,
-          databasePath: widget.databasePath,
+          work: localWorkRef(widget.currentNovelId),
           onEntitySelected: (entityKey) {
             final nextKey =
                 widget.selection.section == section &&
@@ -192,7 +193,10 @@ extension _LeftSidebarSections on _LeftSidebarState {
     if (path == null || path.trim().isEmpty) {
       return const SizedBox.shrink();
     }
-    final screenplayId = ref.watch(screenplayRootProvider(path)).value?.id;
+    final screenplayId = ref
+        .watch(screenplayRootProvider(localWorkRef(widget.currentNovelId)))
+        .value
+        ?.id;
     if (screenplayId == null) {
       return const SizedBox.shrink();
     }

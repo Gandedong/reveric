@@ -25,6 +25,41 @@ Json key(int frame, dynamic value, [String easing = 'linear']) => {
   'easing': easing,
 };
 void main() {
+  test('static and animated props stay isolated across random seeks', () {
+    final doc = DirectorDocument.blank('Set').mutate((j) {
+      for (var i = 0; i < 2; i++) {
+        j['objects'].add({
+          ...actor(),
+          'kind': 'prop',
+          'geometry_key': 'prop.cube.v1',
+          'pose': 'none',
+        });
+      }
+      j['tracks'].add(
+        track(j['objects'][1]['id'], 'position', [
+          key(0, [0, 0, 0]),
+          key(120, [120, 0, 0]),
+        ]),
+      );
+    });
+    for (final frame in [0, 84, 40, 84, 120]) {
+      final objects = sampleDocument(doc, frame).objects;
+      expect(objects.first['position'], [0, 0, 0]);
+      expect(objects.last['position'], [frame, 0, 0]);
+      for (final item in objects) {
+        item['position'][0] = 999;
+        item['rotation'][3] = -1;
+        item['scale'][0] = 2;
+      }
+      expect(sampleDocument(doc, frame).objects.first, doc.objects.first);
+      expect(sampleDocument(doc, frame).objects.last['position'], [
+        frame,
+        0,
+        0,
+      ]);
+    }
+  });
+
   test(
     'late single key preserves base and full pose interpolates height atomically',
     () {
@@ -236,4 +271,36 @@ void main() {
       );
     },
   );
+  test('long reverse seeks preserve transport and delayed move anchors', () {
+    final doc = DirectorDocument.blank('Long').mutate((j) {
+      j['duration_frames'] = 4096;
+      final id = j['cameras'][0]['id'];
+      j['tracks'].add(
+        track(id, 'position', [
+          key(0, [0, 1, 4]),
+          key(1245, [2, 2, 3]),
+          key(2400, [-1, 3, -2]),
+          key(4096, [-3, 0, 2]),
+        ]),
+      );
+      for (final start in [321, 1900, 3873]) {
+        j['camera_moves'].add({
+          'id': const Uuid().v4(),
+          'camera_id': id,
+          'start_frame': start,
+          'end_frame': start + 70,
+          'kind': 'zoom_in',
+        });
+      }
+    });
+    final reference = DirectorDocument.parse(doc.encode());
+    final points = [0, 127, 128, 128.5, 321, 340, 1900, 1950, 3799, 4000, 4096];
+    final expected = {
+      for (final frame in points)
+        frame: sampleCamera(reference, reference.defaultCameraId, frame),
+    };
+    for (final frame in [...points.reversed, ...points]) {
+      expect(sampleCamera(doc, doc.defaultCameraId, frame), expected[frame]);
+    }
+  });
 }

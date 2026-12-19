@@ -38,6 +38,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:reveric/shared/database/app_database.dart';
 import 'package:reveric/shared/models/ai_provider.dart';
+import 'package:reveric/shared/models/ai_provider_config.dart';
+import 'package:reveric/shared/services/ai/comfy_graph.dart';
 import 'package:reveric/shared/localization/locale_keys.dart';
 import 'package:reveric/shared/models/provider_asset.dart';
 import 'package:reveric/shared/models/video/request.dart';
@@ -162,7 +164,147 @@ void main() {
   }
 
   test(
-    'rejected video generation records use and a resumed task creates no new trace',
+    'ComfyUI persists frame bindings, uploads directly and resumes by prompt ID',
+    () async {
+      const name = 'wan.json';
+      final raw = <String, dynamic>{
+        '1': {
+          'class_type': 'LoadImage',
+          'inputs': {'image': 'old.png'},
+        },
+        '2': {
+          'class_type': 'CLIPTextEncode',
+          'inputs': {'text': 'hello'},
+        },
+        '3': {
+          'class_type': 'WanImageToVideo',
+          'inputs': {
+            'start_image': ['1', 0],
+            'positive': ['2', 0],
+            'width': 640,
+            'height': 640,
+            'length': 41,
+          },
+        },
+        '4': {
+          'class_type': 'KSampler',
+          'inputs': {
+            'latent_image': ['3', 0],
+            'noise_seed': 12,
+          },
+        },
+        '5': {
+          'class_type': 'VHS_VideoCombine',
+          'inputs': {
+            'frame_rate': 16,
+            'images': ['4', 0],
+          },
+        },
+      };
+      final graph = ComfyGraph(raw, {});
+      provider = provider.copyWith(
+        type: 'comfyui',
+        apiKey: '',
+        baseUrl: 'http://local.test:8188',
+        videoModels: [name],
+        config: Value(AiProviderConfig(workflows: {name: graph.inferred})),
+      );
+      await db.aiProviderDao.upsert(provider);
+      final file = File('${root.path}/media/hero.png')
+        ..createSync(recursive: true)
+        ..writeAsBytesSync([1, 2, 3, 4]);
+      await db
+          .into(db.assets)
+          .insert(
+            AssetsCompanion.insert(
+              id: 'hero',
+              type: 'image',
+              purpose: 'production_output',
+              path: const Value('media/hero.png'),
+              deletedAt: Value(notDeletedSentinel),
+            ),
+          );
+      final calls = <String>[];
+      Map? graphSent;
+      final tasks = make(
+        respond: (r) async {
+          calls.add(r.url.path);
+          expect(r.headers.containsKey('Authorization'), isFalse);
+          if (r.url.path.startsWith('/api/userdata/')) {
+            return http.Response(jsonEncode(raw), 200);
+          }
+          if (r.url.path == '/api/object_info') {
+            return http.Response('{}', 200);
+          }
+          if (r.url.path == '/api/upload/image') {
+            expect(r.headers['content-type'], contains('multipart/form-data'));
+            return http.Response(
+              '{"name":"server.png","subfolder":"reveric"}',
+              200,
+            );
+          }
+          graphSent = jsonDecode(r.body)['prompt'] as Map;
+          return http.Response('{"prompt_id":"job"}', 200);
+        },
+      );
+      final id = await tasks.create(
+        providerId: provider.id,
+        novelId: 'work',
+        sourceType: 'production_clip',
+        sourceId: 'clip',
+        request: const VideoRequest(
+          modelId: name,
+          prompt: 'bird',
+          mode: VideoMode.first_frame,
+          resolution: '720p',
+          ratio: '16:9',
+        ),
+        inputs: [
+          VideoSourceInput(
+            file: file,
+            assetId: 'hero',
+            role: VideoInputRole.first_frame,
+            mimeType: 'image/png',
+          ),
+        ],
+      );
+      final before = (await tasks.getTask(id))!;
+      final seed = before.requestJson
+          .toJson()['requestDefaults']['comfySeeds']['4.noise_seed'];
+      await tasks.submit(id, acknowledgeReferenceUpload: true);
+      expect(uploads, isEmpty);
+      expect(calls.last, '/api/prompt');
+      expect(graphSent!['1']['inputs']['image'], 'reveric/server.png');
+      expect(graphSent!['2']['inputs']['text'], 'bird');
+      expect(graphSent!['3']['inputs']['length'], 81);
+      expect(graphSent!['3']['inputs']['width'], 1280);
+      expect(graphSent!['4']['inputs']['noise_seed'], seed);
+      tasks.dispose();
+      final recovered = make(
+        respond: (r) async {
+          expect(r.url.path, '/api/history/job');
+          return http.Response(
+            '{"job":{"outputs":{"5":{"gifs":[{"filename":"out.mp4"}]}}}}',
+            200,
+          );
+        },
+        download: (r) async {
+          expect(r.url.path, '/api/view');
+          expect(r.url.queryParameters['filename'], 'out.mp4');
+          return http.Response.bytes([1, 2, 3, 4], 200);
+        },
+      );
+      await recovered.refresh(id);
+      expect(
+        (await recovered.getTask(id))!.status,
+        GenerationTaskStatus.completed,
+      );
+      expect(posts, 2);
+    },
+  );
+
+  test(
+    'video rejection reports an issue without a second attempt after resume',
     () async {
       SharedPreferences.setMockInitialValues({'device_id': 'test-device'});
       final sent = <Map<String, dynamic>>[];
@@ -206,12 +348,12 @@ void main() {
         ),
       );
       await expectLater(tasks.submit(id), rejection);
-      expect(
-        (await tasks.getTask(id))!.status,
-        GenerationTaskStatus.action_required,
-      );
+      expect((await tasks.getTask(id))!.status, GenerationTaskStatus.failed);
       await outbox.flush();
-      final event = sent.single;
+      expect(sent, hasLength(2));
+      final event = sent.firstWhere(
+        (event) => event['event_type'] == 'media_generation_attempted',
+      );
       expect(event['event_type'], 'media_generation_attempted');
       expect(event['model'], request.modelId);
       expect(event['event_id'], event['session_id']);
@@ -219,11 +361,64 @@ void main() {
         'media_kind': 'video',
         'provider_type': provider.type,
       });
+      final issue = sent.firstWhere(
+        (event) => event['event_type'] == 'media_generation_issue',
+      );
+      expect(issue['session_id'], event['session_id']);
+      expect(jsonDecode(issue['message'] as String), {
+        'media_kind': 'video',
+        'provider_type': provider.type,
+        'outcome': 'submit_rejected',
+      });
 
-      await expectLater(tasks.resumeAfterConfigurationFixed(id), rejection);
+      final pausedId = await tasks.create(
+        providerId: provider.id,
+        novelId: 'work',
+        sourceType: 'production_clip',
+        sourceId: 'clip',
+        request: request,
+      );
+      db.generationTaskDao.afterUploading = () async {
+        await db.aiProviderDao.upsert(provider.copyWith(apiKey: 'replacement'));
+      };
+      await tasks.submit(pausedId);
+      db.generationTaskDao.afterUploading = null;
+      await outbox.flush();
+      expect(sent, hasLength(3));
+
+      await expectLater(
+        tasks.resumeAfterConfigurationFixed(pausedId),
+        rejection,
+      );
       expect(posts, 2);
       await outbox.flush();
-      expect(sent, hasLength(1));
+      expect(sent, hasLength(4));
+      expect(sent.last['event_type'], 'media_generation_issue');
+
+      final comfy = (await tasks.getTask(id))!.copyWith(
+        id: 'other',
+        providerType: 'comfyui',
+        modelId: 'private/project.json',
+      );
+      for (final event in [
+        MediaGenerationEvent.attempted,
+        MediaGenerationEvent.submit_unknown,
+        MediaGenerationEvent.submit_unknown,
+        MediaGenerationEvent.query_interrupted,
+      ]) {
+        await reporter.onMediaGenerationEvent(comfy, event);
+      }
+      await outbox.flush();
+      final comfyEvents = sent.where((event) => event['model'] == 'comfyui');
+      expect(comfyEvents, hasLength(3));
+      expect(
+        comfyEvents.map((event) => event['session_id']).toSet(),
+        hasLength(1),
+      );
+      expect(
+        jsonEncode(comfyEvents.toList()),
+        isNot(contains('private/project')),
+      );
     },
   );
 
@@ -331,6 +526,64 @@ void main() {
   );
 
   test(
+    'stop waiting frees the clip before a pending query returns and survives restart',
+    () async {
+      final entered = Completer<void>();
+      final pending = Completer<http.Response>();
+      final issues = <MediaGenerationEvent>[];
+      final service = make(
+        respond: (r) async {
+          if (r.method == 'POST') {
+            return http.Response('{"id":"original"}', 200);
+          }
+          entered.complete();
+          return pending.future;
+        },
+      );
+      final id = await service.create(
+        providerId: provider.id,
+        novelId: 'work',
+        sourceType: 'production_clip',
+        sourceId: 'clip',
+        request: request,
+      );
+      final results = ProductionResultService(
+        db,
+        (_) async => null,
+        onGenerationEvent: (_, event) async => issues.add(event),
+      );
+      await service.submit(id);
+      final polling = service.refresh(id);
+      await entered.future;
+      try {
+        expect(await results.stopVideoWait(id), isTrue);
+        expect(await results.stopVideoWait(id), isFalse);
+        expect(issues, [MediaGenerationEvent.query_interrupted]);
+        final stopped = (await service.getTask(id))!;
+        expect(GenerationTaskDao.blocksSource(stopped), isFalse);
+        expect(stopped.cancelRequestedAt, isNotNull);
+        expect(stopped.nextPollAt, isNull);
+      } finally {
+        pending.complete(http.Response('{"status":"running"}', 200));
+        await polling;
+      }
+      service.dispose();
+      final restarted = make();
+      await restarted.start();
+      final stopped = (await restarted.getTask(id))!;
+      expect(stopped.status, GenerationTaskStatus.action_required);
+      expect(stopped.errorCode, 'local_wait_cancelled');
+      expect(stopped.providerTaskId, 'original');
+      expect(queries, 1);
+      await restarted.resumeAfterConfigurationFixed(id);
+      final completed = (await restarted.getTask(id))!;
+      expect(completed.status, GenerationTaskStatus.completed);
+      expect(completed.cancelRequestedAt, isNull);
+      expect(posts, 1);
+    },
+  );
+
+  test(
     'video download rejects cancellation and still registers its result',
     () async {
       final entered = Completer<void>();
@@ -356,6 +609,8 @@ void main() {
           (await service.getTask(id))!.status,
           GenerationTaskStatus.saving,
         );
+        final results = ProductionResultService(db, (_) async => null);
+        expect(await results.stopVideoWait(id), isFalse);
         expect(await db.generationTaskDao.requestCancellation(id), isFalse);
         expect((await service.getTask(id))!.cancelRequestedAt, isNull);
       } finally {
@@ -1554,7 +1809,7 @@ void main() {
 
   for (final status in [400, 401, 409, 429]) {
     test(
-      'retry after HTTP $status rejection submits without confirmation',
+      'HTTP $status rejection marks task failed and allows creating a new task',
       () async {
         var reject = true;
         final service = make(
@@ -1573,26 +1828,26 @@ void main() {
           request: request,
         );
         await expectLater(service.submit(id), throwsA(isA<VideoException>()));
-        expect(
-          (await service.getTask(id))!.status,
-          GenerationTaskStatus.action_required,
-        );
+        final failed = (await service.getTask(id))!;
+        expect(failed.status, GenerationTaskStatus.failed);
+        expect(failed.providerTaskId, isNull);
+        expect(GenerationTaskDao.blocksSource(failed), isFalse);
         expect(posts, 1);
 
         reject = false;
-        await Future.wait([
-          service.resumeAfterConfigurationFixed(id),
-          service.resumeAfterConfigurationFixed(id),
-        ]);
-        final task = (await service.getTask(id))!;
+        final nextId = await service.create(
+          novelId: 'test-novel',
+          sourceType: 'storyboard_shot',
+          sourceId: 'test-shot',
+          providerId: provider.id,
+          request: request,
+        );
+        await service.submit(nextId);
+        final task = (await service.getTask(nextId))!;
         expect(task.status, GenerationTaskStatus.running);
         expect(task.providerTaskId, 'retried');
         expect(task.errorCode, isNull);
-        expect(
-          posts,
-          2,
-          reason: 'one explicit retry must create only one new request',
-        );
+        expect(posts, 2);
       },
     );
   }
@@ -1635,7 +1890,9 @@ void main() {
   for (final anomaly in ['{"status":"succeeded"}', '{"status":"UNKNOWN"}']) {
     test('explicit refresh reconciles original ID after $anomaly', () async {
       var anomalous = true;
+      final events = <MediaGenerationEvent>[];
       final service = make(
+        onGenerationEvent: (_, event) async => events.add(event),
         respond: (r) async {
           if (r.method == 'POST') {
             return http.Response('{"id":"original"}', 200);
@@ -1674,6 +1931,13 @@ void main() {
       expect((await service.getTask(id))!.providerTaskId, 'original');
       expect(posts, 1);
       expect(queries, 2);
+      expect(events, [
+        MediaGenerationEvent.attempted,
+        MediaGenerationEvent.accepted,
+        MediaGenerationEvent.query_interrupted,
+        MediaGenerationEvent.succeeded,
+        MediaGenerationEvent.saved,
+      ]);
     });
   }
 
@@ -1847,9 +2111,11 @@ void main() {
         }
       };
       addTearDown(() => debugPrint = originalDebugPrint);
+      final events = <MediaGenerationEvent>[];
       final service = make(
         respond: (_) async =>
             http.Response('{"error":{"message":"No available channel"}}', 503),
+        onGenerationEvent: (_, event) async => events.add(event),
       );
       final id = await service.create(
         novelId: 'test-novel',
@@ -1862,6 +2128,10 @@ void main() {
       final task = (await service.getTask(id))!;
       expect(task.status, GenerationTaskStatus.failed);
       expect(task.errorCode, 'unavailable');
+      expect(events, [
+        MediaGenerationEvent.attempted,
+        MediaGenerationEvent.submit_unknown,
+      ]);
       expect(
         lines.where(
           (line) =>
@@ -2164,10 +2434,11 @@ void main() {
     },
   );
   test(
-    'only action_required tasks that may exist upstream block the source',
+    'paused and unconfirmed video tasks never block new generation on the same source',
     () async {
       Future<bool> blocks(
         String id, {
+        GenerationTaskStatus status = GenerationTaskStatus.action_required,
         String? providerTaskId,
         String? errorCode,
       }) async {
@@ -2180,7 +2451,7 @@ void main() {
             providerId: provider.id,
             providerType: provider.type,
             modelId: request.modelId,
-            status: GenerationTaskStatus.action_required,
+            status: status,
             requestJson: VideoGenerationRequest(request, inputs: []),
             kind: GenerationKind.video,
             providerTaskId: Value(providerTaskId),
@@ -2192,12 +2463,50 @@ void main() {
         );
       }
 
-      expect(await blocks('unsent', errorCode: 'unavailable'), false);
+      expect(await blocks('unsent', errorCode: 'unavailable'), isFalse);
       expect(
         await blocks('in-flight', errorCode: 'provider_configuration_changed'),
-        true,
+        isFalse,
       );
-      expect(await blocks('submitted', providerTaskId: 'original'), true);
+      expect(
+        await blocks(
+          'stopped-wait',
+          providerTaskId: 'original',
+          errorCode: 'local_wait_cancelled',
+        ),
+        isFalse,
+      );
+      expect(
+        await blocks(
+          'reconcile',
+          status: GenerationTaskStatus.reconciliation_required,
+          providerTaskId: 'original',
+          errorCode: 'upstream_unknown',
+        ),
+        isFalse,
+      );
+      expect(
+        await blocks('running-task', status: GenerationTaskStatus.running),
+        isTrue,
+      );
+
+      final service = make();
+      final replacement = await service.create(
+        novelId: 'test-novel',
+        sourceType: 'storyboard_shot',
+        sourceId: 'stopped-wait',
+        id: 'replacement',
+        providerId: provider.id,
+        request: request,
+      );
+      expect(
+        (await service.getTask(replacement))!.status,
+        GenerationTaskStatus.prepared,
+      );
+      expect(
+        (await service.getTask('stopped-wait'))!.status,
+        GenerationTaskStatus.action_required,
+      );
     },
   );
   test(
@@ -2277,7 +2586,9 @@ void main() {
   test(
     'interrupted download leaves saving; explicit retry never submits',
     () async {
+      final events = <MediaGenerationEvent>[];
       final service = make(
+        onGenerationEvent: (_, event) async => events.add(event),
         download: (_) => throw const SocketException('interrupted'),
       );
       final id = await service.create(
@@ -2290,6 +2601,7 @@ void main() {
       );
       await service.submit(id);
       await service.refresh(id);
+      expect(events.last, MediaGenerationEvent.download_network);
       expect((await service.getTask(id))!.status, GenerationTaskStatus.saving);
       expect(
         await File(
@@ -2313,6 +2625,100 @@ void main() {
       expect(posts, 1);
     },
   );
+  test(
+    'stalled download times out and remains retrievable without a new submission',
+    () async {
+      final events = <MediaGenerationEvent>[];
+      final stalled = Completer<http.Response>();
+      final service = make(
+        onGenerationEvent: (_, event) async => events.add(event),
+        download: (_) => stalled.future,
+      );
+      final id = await service.create(
+        novelId: 'work',
+        sourceType: 'production_clip',
+        sourceId: 'clip',
+        providerId: provider.id,
+        request: request,
+      );
+      await service.submit(id);
+      // 只加速等待响应的两分钟计时器，保留真实文件和数据库 I/O。
+      await runZoned(
+        () => service.refresh(id),
+        zoneSpecification: ZoneSpecification(
+          createTimer: (self, parent, zone, duration, callback) =>
+              parent.createTimer(
+                zone,
+                duration == const Duration(minutes: 2)
+                    ? Duration.zero
+                    : duration,
+                callback,
+              ),
+        ),
+      ).timeout(const Duration(seconds: 5));
+      expect(events.last, MediaGenerationEvent.download_idle);
+      expect((await service.getTask(id))!.status, GenerationTaskStatus.saving);
+      stalled.complete(http.Response('late', 200));
+      service.dispose();
+      final restored = make();
+      await restored.retryDownload(id);
+      expect(
+        (await restored.getTask(id))!.status,
+        GenerationTaskStatus.completed,
+      );
+      expect(posts, 1);
+    },
+  );
+
+  test(
+    'startup skips a failed local result and recovers the next video',
+    () async {
+      final events = <MediaGenerationEvent>[];
+      final service = make(
+        onGenerationEvent: (_, event) async => events.add(event),
+      );
+      for (final id in ['broken', 'healthy']) {
+        await service.create(
+          id: id,
+          novelId: 'work',
+          sourceType: 'production_clip',
+          sourceId: id,
+          providerId: provider.id,
+          request: request,
+        );
+        await db.generationTaskDao.transition(
+          id,
+          {GenerationTaskStatus.prepared},
+          const GenerationTasksCompanion(
+            status: Value(GenerationTaskStatus.saving),
+            providerTaskId: Value('remote'),
+          ),
+        );
+        final file = File('${root.path}/file_workspaces/work/videos/$id.mp4');
+        await file.parent.create(recursive: true);
+        await file.writeAsBytes([1, 2, 3, 4]);
+      }
+      db.generationTaskDao.failResultStateOnce = 'broken';
+      await service.start();
+      expect(
+        (await service.getTask('broken'))!.status,
+        GenerationTaskStatus.saving,
+      );
+      expect(
+        (await service.getTask('healthy'))!.status,
+        GenerationTaskStatus.completed,
+      );
+      expect(events, contains(MediaGenerationEvent.result_state_failed));
+      await service.refreshDue();
+      expect(
+        (await service.getTask('broken'))!.status,
+        GenerationTaskStatus.completed,
+      );
+      expect(posts, 0);
+      expect(queries, 0);
+    },
+  );
+
   test('database failure during creation leaves nothing to recover', () async {
     final service = make();
     db.generationTaskDao.failCreateOnce = true;
@@ -2499,13 +2905,21 @@ void main() {
         'provider_type': provider.type,
         'outcome': 'succeeded',
       });
+      expect(jsonDecode(payloads[3]['message'] as String), {
+        'media_kind': 'video',
+        'provider_type': provider.type,
+        'outcome': 'probe_failed',
+      });
     },
   );
 
   test(
     'result registration rolls back atomically and recovers offline after restart',
     () async {
-      final service = make();
+      final events = <MediaGenerationEvent>[];
+      final service = make(
+        onGenerationEvent: (_, event) async => events.add(event),
+      );
       final id = await service.create(
         id: 'registration',
         providerId: provider.id,
@@ -2517,6 +2931,7 @@ void main() {
       db.assetDao.failAfterInsert = true;
       await service.submit(id);
       await service.refresh(id);
+      expect(events.last, MediaGenerationEvent.asset_registration_failed);
       final pending = (await service.getTask(id))!;
       expect(pending.status, GenerationTaskStatus.action_required);
       expect(pending.path, isNotNull);
@@ -2529,17 +2944,7 @@ void main() {
         3,
         4,
       ]);
-      await expectLater(
-        service.create(
-          id: 'too-early',
-          providerId: provider.id,
-          novelId: 'work',
-          sourceType: 'storyboard_shot',
-          sourceId: 'shot',
-          request: request,
-        ),
-        throwsA(isA<VideoException>()),
-      );
+      expect(GenerationTaskDao.blocksSource(pending), isFalse);
       await service.shutdown();
       await db.close();
       db = _RecoveryDatabase(NativeDatabase(File('${root.path}/app.sqlite')));
@@ -2636,6 +3041,7 @@ class _RecoveryDatabase extends AppDatabase {
 class _RecoveryDao extends GenerationTaskDao {
   _RecoveryDao(super.db);
   Future<void> Function()? afterUploading;
+  String? failResultStateOnce;
   bool failRecoveryOnce = false;
   bool failCreateOnce = false;
 
@@ -2665,6 +3071,10 @@ class _RecoveryDao extends GenerationTaskDao {
     Set<GenerationTaskStatus> expected,
     GenerationTasksCompanion values,
   ) async {
+    if (id == failResultStateOnce && values.outputHash.present) {
+      failResultStateOnce = null;
+      throw StateError('simulated local result state failure');
+    }
     final changed = await super.transition(id, expected, values);
     if (changed &&
         values.status.present &&

@@ -1,6 +1,7 @@
 // 职责: 为移动关系列表、详情与证据跳转提供弹层和页面导航外壳。
 // 关联文件:
-//   lib/shared/services/entity_relations_service.dart
+//   lib/shared/providers/novel_providers.dart
+//   lib/shared/providers/screenplay_providers.dart
 //   lib/shared/widgets/relation/providers.dart
 //   lib/shared/localization/locale_keys.dart
 //   assets/translations/en/relation.json
@@ -19,7 +20,10 @@ import '../../shared/components/reveric_button.dart';
 import '../../shared/entity_graph/entity_list_section.dart';
 import '../../shared/localization/app_localization.dart';
 import '../../shared/localization/locale_keys.dart';
+import '../../shared/logger/app_logger.dart';
+import '../../shared/models/work_ref.dart';
 import '../../shared/providers/novel_providers.dart';
+import '../../shared/providers/screenplay_providers.dart';
 import '../../shared/theme/theme.dart';
 import '../../shared/widgets/relation/detail.dart';
 import '../../shared/widgets/relation/list_region.dart';
@@ -27,13 +31,15 @@ import '../features/screenplay/scene_editor.dart';
 import '../pages/chapter_editor_page.dart';
 import 'sheet.dart';
 
+final _log = AppLogger.forModule('MobileRelationPanel');
+
 class RelationEntityPickerButton extends StatelessWidget {
   const RelationEntityPickerButton({
     super.key,
-    required this.databasePath,
+    required this.work,
     required this.onSelected,
   });
-  final String databasePath;
+  final WorkRef work;
   final ValueChanged<String> onSelected;
   @override
   Widget build(BuildContext context) => RevericButton.text(
@@ -47,7 +53,7 @@ class RelationEntityPickerButton extends StatelessWidget {
           onClose: () => Navigator.of(sheetContext).pop(),
         ),
         child: _EntityPickerContent(
-          databasePath: databasePath,
+          work: work,
           onSelected: (id) {
             Navigator.of(sheetContext).pop();
             onSelected(id);
@@ -59,27 +65,21 @@ class RelationEntityPickerButton extends StatelessWidget {
 }
 
 class _EntityPickerContent extends ConsumerWidget {
-  const _EntityPickerContent({
-    required this.databasePath,
-    required this.onSelected,
-  });
-  final String databasePath;
+  const _EntityPickerContent({required this.work, required this.onSelected});
+  final WorkRef work;
   final ValueChanged<String> onSelected;
   @override
   Widget build(BuildContext context, WidgetRef ref) => EntityListSection(
-    characters:
-        ref.watch(characterProfilesProvider(databasePath)).value ?? const [],
+    characters: ref.watch(characterProfilesProvider(work)).value ?? const [],
     factions:
-        ref.watch(itemsProvider(path: databasePath, type: 'faction')).value ??
+        ref.watch(itemsProvider((work: work, type: 'faction'))).value ??
         const [],
     skills:
-        ref.watch(itemsProvider(path: databasePath, type: 'skill')).value ??
-        const [],
+        ref.watch(itemsProvider((work: work, type: 'skill'))).value ?? const [],
     items:
-        ref.watch(itemsProvider(path: databasePath, type: 'item')).value ??
-        const [],
+        ref.watch(itemsProvider((work: work, type: 'item'))).value ?? const [],
     creatures:
-        ref.watch(itemsProvider(path: databasePath, type: 'creature')).value ??
+        ref.watch(itemsProvider((work: work, type: 'creature'))).value ??
         const [],
     selectedEntityKey: null,
     onEntitySelected: onSelected,
@@ -88,35 +88,28 @@ class _EntityPickerContent extends ConsumerWidget {
 
 Future<void> showRelationListSheet(
   BuildContext context,
-  String databasePath,
+  WorkRef work,
   String entityKey,
-  Map<String, String> names, {
-  required String novelId,
-}) => showMobileSheet<void>(
+  Map<String, String> names,
+) => showMobileSheet<void>(
   context: context,
-  builder: (_) => _RelationSheet(
-    novelId: novelId,
-    databasePath: databasePath,
-    entityKey: entityKey,
-    names: names,
-  ),
+  builder: (_) =>
+      _RelationSheet(work: work, entityKey: entityKey, names: names),
 );
 
 class _RelationSheet extends ConsumerWidget {
   const _RelationSheet({
-    required this.novelId,
-    required this.databasePath,
+    required this.work,
     required this.entityKey,
     required this.names,
   });
-  final String novelId;
-  final String databasePath;
+  final WorkRef work;
   final String entityKey;
   final Map<String, String> names;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     void evidence(String kind, String id) =>
-        _openEvidence(context, ref, novelId, databasePath, kind, id);
+        _openEvidence(context, ref, work, kind, id);
     return MobileSheetScaffold(
       expand: true,
       header: MobileSheetHeader.closable(
@@ -129,7 +122,7 @@ class _RelationSheet extends ConsumerWidget {
         onClose: () => Navigator.of(context).pop(),
       ),
       child: RelationListRegion(
-        databasePath: databasePath,
+        work: work,
         entityKey: entityKey,
         names: names,
         onOpenEvidence: evidence,
@@ -144,7 +137,7 @@ class _RelationSheet extends ConsumerWidget {
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(RevericSpacing.lg),
               child: RelationDetail(
-                databasePath: databasePath,
+                work: work,
                 relationId: id,
                 names: names,
                 onOpenEvidence: evidence,
@@ -160,41 +153,69 @@ class _RelationSheet extends ConsumerWidget {
 Future<void> _openEvidence(
   BuildContext context,
   WidgetRef ref,
-  String novelId,
-  String path,
+  WorkRef work,
   String kind,
   String id,
 ) async {
-  final novel = await ref.read(appDatabaseProvider).novelDao.get(novelId);
-  if (!context.mounted) {
-    return;
-  }
-  if (novel == null) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(context.t(LocaleKeys.relationNotFound))),
-    );
-    return;
-  }
-  final db = ref.read(novelContentDatabaseProvider(path));
   Widget? page;
-  if (kind == 'chapter') {
-    if (await db.chapterDao.getById(id) != null) {
-      page = MobileChapterEditorPage(
-        novel: novel,
-        databasePath: path,
-        initialChapterId: id,
-      );
+  try {
+    if (work.source != localSource) {
+      throw StateError('workspace.source_unavailable');
     }
-  } else {
-    final row = await db.screenplayDao.getScene(id);
-    if (row != null) {
-      final scene = (await db.screenplayDao.watchScenes(row.episodeId).first)
-          .where((s) => s.id == id)
-          .firstOrNull;
-      if (scene != null) {
-        page = MobileScreenplaySceneEditorPage(novel: novel, scene: scene);
+    final novel = await ref
+        .read(novelQueriesProvider(work.source))
+        .getWork(work);
+    if (!context.mounted) {
+      return;
+    }
+    if (novel == null || novel.id != work.workId) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.t(LocaleKeys.relationNotFound))),
+      );
+      return;
+    }
+    if (kind == 'chapter') {
+      final queries = await ref.read(chapterQueriesProvider(work).future);
+      final chapter = await queries.getChapterById((work: work, chapterId: id));
+      final path = novel.contentDatabasePath;
+      if (path == null || path.isEmpty) {
+        throw StateError('workspace.work_unavailable');
+      }
+      if (chapter?.isChapter == true) {
+        page = MobileChapterEditorPage(
+          novel: novel,
+          databasePath: path,
+          initialChapterId: id,
+        );
+      }
+    } else if (kind == 'scene') {
+      final (structure, scenes) = await (
+        ref.read(screenplayQueriesProvider(work).future),
+        ref.read(screenplaySceneQueriesProvider(work).future),
+      ).wait;
+      final location = await structure.getSceneLocation(work, id);
+      if (location != null) {
+        final episode = (work: work, episodeId: location.episodeId);
+        final scene = (await scenes.watchScenes(episode).first)
+            .where((s) => s.id == id)
+            .firstOrNull;
+        if (scene != null) {
+          page = MobileScreenplaySceneEditorPage(novel: novel, scene: scene);
+        }
       }
     }
+  } catch (error, stackTrace) {
+    _log.error(
+      'Failed to open evidence work=${work.workId} kind=$kind id=$id',
+      error: error,
+      stackTrace: stackTrace,
+    );
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.t(LocaleKeys.commonLoadFailed))),
+      );
+    }
+    return;
   }
   if (!context.mounted) {
     return;

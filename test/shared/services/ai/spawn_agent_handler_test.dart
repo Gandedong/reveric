@@ -37,9 +37,12 @@ import 'package:reveric/shared/models/ai_session_mode.dart';
 import 'package:reveric/shared/models/ai_run_failure.dart';
 import 'package:reveric/shared/models/subagent.dart';
 import 'package:reveric/shared/models/content_kind.dart';
+import 'package:reveric/shared/providers/novel_providers.dart';
 import 'package:reveric/shared/providers/spawn_agent_run_providers.dart';
+import 'package:reveric/shared/providers/subagent_providers.dart';
+import 'package:reveric/shared/services/initialization/agent_seeds.dart';
+import 'package:reveric/shared/services/ai/prompts/ai_prompt_service.dart';
 import 'package:reveric/shared/services/novel_content.dart';
-import 'package:reveric/shared/services/novel_actions.dart';
 import 'package:reveric/shared/services/working_overlay.dart';
 import 'package:reveric/shared/services/ai/prompt_template.dart';
 import 'package:reveric/shared/services/ai/chat_agent_tool_dispatcher.dart';
@@ -53,6 +56,7 @@ import 'package:reveric/shared/services/ai/tools.dart';
 import 'package:reveric/shared/services/ai/trace_reporter_service.dart';
 import 'package:reveric/shared/services/anonymous_outbox_service.dart';
 import 'package:reveric/shared/services/device_id_service.dart';
+import '../../../helpers/novel_write_fixture.dart';
 
 typedef _ClientResolver =
     Future<ProviderClient?> Function({
@@ -234,7 +238,8 @@ void main() {
       workingOverlayService: WorkingOverlayService(
         novelDb,
         content,
-        novelActionsService: NovelActionsService(appDb),
+        novelWriteService: buildNovelWriteService(appDb),
+        readNovel: appDb.novelDao.get,
       ),
     )..registerAllTools();
   }
@@ -1146,7 +1151,83 @@ void main() {
     }
   }
 
-  for (final slug in ['chronicler', 'writer']) {
+  test(
+    'general shares the orchestrator template without delegation or interactive tools',
+    () async {
+      await seedDefaultGlobalAgents(appDb);
+      final container = ProviderContainer(
+        overrides: [appDatabaseProvider.overrideWithValue(appDb)],
+      );
+      addTearDown(container.dispose);
+      final agents = await container.read(globalSubAgentsProvider.future);
+      final general = agents.singleWhere((agent) => agent.slug == 'general');
+      expect(
+        general.prompt,
+        AiPromptService.fromInitializedTemplates().chatPanel
+            .orchestratorInstruction(),
+      );
+      final client = FakeProviderClient(
+        responses: const [FakeProviderClientResponse.text('完成')],
+      );
+      final handler = buildHandler(
+        client,
+        availableSubAgents: agents,
+        workContext: const AiSessionContext(
+          username: '小明',
+          workId: novelId,
+          contentKind: contentKindScreenplay,
+        ),
+        toolManager: workTools(contentKindScreenplay),
+      );
+      final bySlug = await handler.run(
+        input: {'agent': 'general', 'name': '鲁迅', 'task': '整理剧本'},
+      );
+      expect(bySlug['ok'], isFalse);
+      expect(client.capturedStreamRequests, isEmpty);
+      final result = await handler.run(
+        input: {'agent': '通用助手', 'name': '鲁迅', 'task': '整理剧本'},
+      );
+      expect(result['ok'], isTrue);
+      final request = client.capturedStreamRequests.single;
+      final system = request.messages
+          .firstWhere((m) => m.role == AgentMessageRole.system)
+          .content;
+      expect(system, contains('小明'));
+      expect(
+        system,
+        contains(
+          PromptTemplateService.instance.rawAsset(
+            PromptFragmentPaths.coreRules,
+          ),
+        ),
+      );
+      expect(
+        system,
+        contains(
+          PromptTemplateService.instance.rawAsset(
+            PromptFragmentPaths.screenplayCraft,
+          ),
+        ),
+      );
+      expect(system, isNot(contains('{{')));
+      expect(system, isNot(contains('<available_subagents>')));
+      final tools = request.tools!.map((tool) => tool.name);
+      expect(tools, containsAll(['Read', 'Run']));
+      for (final name in [
+        'SpawnAgent',
+        'ForkAgent',
+        'SendAgentMessage',
+        'StopAgent',
+        'AskUser',
+        'SuggestNextAction',
+      ]) {
+        expect(tools, isNot(contains(name)));
+        expect(system, isNot(contains(name)));
+      }
+    },
+  );
+
+  for (final slug in ['chronicler', 'writer', 'general']) {
     test('screenplay preserves custom $slug instructions', () async {
       final custom = chronicler.copyWith(
         slug: slug,
@@ -2736,7 +2817,8 @@ void main() {
         workingOverlayService: WorkingOverlayService(
           novelDb,
           content,
-          novelActionsService: NovelActionsService(appDb),
+          novelWriteService: buildNovelWriteService(appDb),
+          readNovel: appDb.novelDao.get,
         ),
       )..registerAllTools();
       final client = FakeProviderClient(

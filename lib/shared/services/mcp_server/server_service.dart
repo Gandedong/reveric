@@ -1,4 +1,4 @@
-// 职责: 管理桌面本地 MCP 监听、会话计数、配置串行切换与调用收尾。
+// 职责: 管理桌面本地 MCP 监听、请求鉴权、会话计数、配置切换与调用收尾。
 // 关联文件:
 //   lib/shared/models/mcp_server/config.dart
 //   lib/shared/models/mcp_server/runtime_state.dart
@@ -14,45 +14,58 @@ import '../../models/agent_skill.dart';
 import '../../models/mcp_server/config.dart';
 import '../../models/mcp_server/runtime_state.dart';
 import '../ai/tools.dart';
-import '../novel_actions.dart';
+import '../novel_write.dart';
+import 'run.dart';
+import 'run_bindings.dart';
 import 'tool_bridge.dart';
 import 'work_access.dart';
 
 class McpServerService {
   McpServerService({
     required this.workAccess,
-    required NovelActionsService novelActions,
+    required McpRunBindings runBindings,
+    required NovelWriteService novelWriteService,
     required SkillLoaderCallback skillLoader,
     required List<AgentSkillSummary> Function() availableSkills,
     Future<List<String>> Function()? readLanAddresses,
     this._lanRefreshInterval = const Duration(seconds: 5),
-  }) : _readLanAddresses = readLanAddresses ?? _listLanAddresses {
+  }) : _readLanAddresses = readLanAddresses ?? _listLanAddresses,
+       _run = McpRun(workAccess, runBindings) {
     _tools =
         AiToolManager(
             null,
             allowCrossWorkMutation: true,
             crossWorkAccess: workAccess,
+            crossWorkProductionBuilder: runBindings.production,
             skillLoader: skillLoader,
             skillNamesProvider: () =>
                 availableSkills().map((skill) => skill.name).toList(),
           )
-          ..workCreationService = novelActions
+          ..workCreationService = novelWriteService
           ..registerAllTools();
     _availableSkills = availableSkills;
   }
 
   static final _log = AppLogger.forModule('McpServer');
+  static final _bearer = RegExp(
+    r'^Bearer +([a-zA-Z0-9_-]+)$',
+    caseSensitive: false,
+  );
 
   final McpWorkAccess workAccess;
+  // 监听器可随配置重建，只有服务容器销毁时才释放作品的任务。
+  final McpRun _run;
   late final AiToolManager _tools;
   late final List<AgentSkillSummary> Function() _availableSkills;
   final Future<List<String>> Function() _readLanAddresses;
   final Duration _lanRefreshInterval;
   final _changes = StreamController<McpServerRuntimeState>.broadcast();
   final _sessions = <String>{};
+  int _sessionSequence = 0;
   Future<void> _transition = Future.value();
   Future<void>? _closing;
   sdk.StreamableMcpServer? _server;
+  McpServerAuthorization _authorization = const McpServerAuthorization();
   McpToolBridge? _bridge;
   Timer? _lanRefresh;
   List<String> _lanAddresses = const [];
@@ -102,6 +115,17 @@ class McpServerService {
     if (settings.enabled &&
         _server?.host == host &&
         _server?.port == settings.port) {
+      final previous = _authorization;
+      final next = settings.authorization;
+      _authorization = next;
+      final revoked =
+          next.enabled &&
+          (!previous.enabled ||
+              previous.type != next.type ||
+              previous.apiKey != next.apiKey);
+      if (revoked) {
+        await _server?.closeSessions();
+      }
       return;
     }
 
@@ -116,13 +140,20 @@ class McpServerService {
     }
 
     const localHosts = {'localhost', '127.0.0.1'};
-    final bridge = McpToolBridge(_tools, availableSkills: _availableSkills);
+    final bridge = McpToolBridge(
+      _tools,
+      _run,
+      availableSkills: _availableSkills,
+    );
+    // Windows 图形应用可能没有有效的 stderr，服务诊断统一走 AppLogger。
+    sdk.silenceMcpLogs();
     final server = sdk.StreamableMcpServer(
       host: host,
       port: settings.port,
       path: '/mcp',
       protocol: sdk.McpProtocol.stable,
       enableJsonResponse: true,
+      authenticator: (request) => _authenticate(request as HttpRequest),
       enableDnsRebindingProtection: !settings.allowLanAccess,
       allowedHosts: settings.allowLanAccess ? null : localHosts,
       allowedOrigins: settings.allowLanAccess
@@ -130,6 +161,7 @@ class McpServerService {
           : {for (final host in localHosts) 'http://$host:${settings.port}'},
       serverFactory: (sessionId) => _createSessionServer(sessionId, bridge),
     );
+    _authorization = settings.authorization;
     await server.start();
     _bridge = bridge;
     _server = server;
@@ -137,6 +169,49 @@ class McpServerService {
     if (settings.allowLanAccess && _closing == null) {
       unawaited(_refreshLanAddresses(server));
     }
+  }
+
+  bool _authenticate(HttpRequest request) {
+    final authorization = _authorization;
+    if (!authorization.enabled) {
+      return true;
+    }
+    return switch (authorization.type) {
+      McpServerAuthorizationType.api_key => _matchesApiKey(
+        request,
+        authorization.apiKey,
+      ),
+    };
+  }
+
+  bool _matchesApiKey(HttpRequest request, String? apiKey) {
+    if (apiKey == null || apiKey.isEmpty) {
+      return false;
+    }
+    final headers = request.headers[HttpHeaders.authorizationHeader];
+    final String? suppliedKey;
+    if (headers != null) {
+      suppliedKey = headers.length == 1
+          ? _bearer.firstMatch(headers.single)?.group(1)
+          : null;
+    } else {
+      try {
+        final keys = request
+            .uri
+            .queryParametersAll[McpServerAuthorization.apiKeyQueryParameter];
+        suppliedKey = keys != null && keys.length == 1 ? keys.single : null;
+      } on FormatException {
+        return false;
+      }
+    }
+    if (suppliedKey == null || suppliedKey.length != apiKey.length) {
+      return false;
+    }
+    var difference = 0;
+    for (var index = 0; index < apiKey.length; index++) {
+      difference |= suppliedKey.codeUnitAt(index) ^ apiKey.codeUnitAt(index);
+    }
+    return difference == 0;
   }
 
   static Future<List<String>> _listLanAddresses() async {
@@ -183,11 +258,20 @@ class McpServerService {
         instructions: bridge.instructions,
       ),
     );
-    bridge.register(server, sessionId);
+    final sessionLabel = sessionId.isEmpty
+        ? 'stateless'
+        : '${++_sessionSequence}';
+    bridge.register(server, sessionId, sessionLabel: sessionLabel);
     if (sessionId.isNotEmpty) {
       _sessions.add(sessionId);
+      _log.info(
+        'Session opened session=$sessionLabel activeSessions=${_sessions.length}',
+      );
       server.server.onclose = () {
         if (_sessions.remove(sessionId)) {
+          _log.info(
+            'Session closed session=$sessionLabel activeSessions=${_sessions.length}',
+          );
           _publishRunning();
         }
       };
@@ -221,6 +305,7 @@ class McpServerService {
     _lanAddresses = const [];
     final server = _server;
     final bridge = _bridge;
+    final sessionsAtStop = _sessions.length;
     _server = null;
     _bridge = null;
     bridge?.stopAccepting();
@@ -229,6 +314,12 @@ class McpServerService {
     } finally {
       await bridge?.drain();
       _sessions.clear();
+      _authorization = const McpServerAuthorization();
+    }
+    if (server != null) {
+      _log.info(
+        'Server stopped sessionsAtStop=$sessionsAtStop activeSessions=0',
+      );
     }
   }
 
@@ -237,7 +328,7 @@ class McpServerService {
     _bridge?.stopAccepting();
     return _closing ??= _transition.then((_) async {
       try {
-        await _stop();
+        await Future.wait([_stop(), _run.close()]);
       } finally {
         _tools.dispose();
         _publish(const McpServerRuntimeState());

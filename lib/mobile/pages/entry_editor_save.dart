@@ -20,9 +20,11 @@ class EntryEditorSaveController extends ChangeNotifier {
   }) : _draft = initialValues,
        _saved = initialValues;
 
-  Future<void> Function(String title, String content, String category) onSave;
+  Future<void> Function(EntryEditorValues previous, EntryEditorValues draft)
+  onSave;
   EntryEditorValues _draft;
   EntryEditorValues _saved;
+  EntryEditorValues? _writing;
   Timer? _timer;
   Future<bool>? _pending;
   bool _disposed = false;
@@ -30,6 +32,39 @@ class EntryEditorSaveController extends ChangeNotifier {
   DateTime? savedAt;
   bool get isDirty => _draft != _saved;
   bool get isSaving => _pending != null;
+
+  /// 接受其他入口更新的未编辑字段，保留尚未提交的输入及其原始基线。
+  EntryEditorValues acceptExternal({
+    String? title,
+    String? content,
+    String? category,
+  }) {
+    if (_disposed) {
+      return _draft;
+    }
+    final writing = _writing;
+    final titleChanged =
+        _draft.title != _saved.title ||
+        (writing != null && writing.title != _saved.title);
+    final contentChanged =
+        _draft.content != _saved.content ||
+        (writing != null && writing.content != _saved.content);
+    final categoryChanged =
+        _draft.category != _saved.category ||
+        (writing != null && writing.category != _saved.category);
+    EntryEditorValues merge(EntryEditorValues values) => (
+      title: titleChanged ? values.title : title ?? values.title,
+      content: contentChanged ? values.content : content ?? values.content,
+      category: categoryChanged ? values.category : category ?? values.category,
+    );
+    _saved = merge(_saved);
+    _draft = merge(_draft);
+    // 写入只提交改过的字段，完成时也要保留等待期间收到了的新基线。
+    if (writing != null) {
+      _writing = merge(writing);
+    }
+    return _draft;
+  }
 
   void update(EntryEditorValues draft) {
     if (_disposed || draft == _draft) {
@@ -76,17 +111,20 @@ class EntryEditorSaveController extends ChangeNotifier {
   Future<bool> _saveLatest() async {
     while (isDirty) {
       final saving = _draft;
+      _writing = saving;
       try {
-        await onSave(saving.title, saving.content, saving.category);
-        _saved = saving;
+        await onSave(_saved, saving);
+        _saved = _writing!;
         savedAt = DateTime.now();
       } catch (error, stackTrace) {
         _log.error('Entry save failed', error: error, stackTrace: stackTrace);
-        if (_draft != saving) {
+        if (_draft != _writing) {
           continue;
         }
         failed = true;
         return false;
+      } finally {
+        _writing = null;
       }
     }
     return true;

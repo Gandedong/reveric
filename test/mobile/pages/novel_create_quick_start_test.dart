@@ -17,6 +17,7 @@ import 'package:reveric/mobile/pages/novel_create_page.dart';
 import 'package:reveric/shared/database/app_database.dart';
 import 'package:reveric/shared/localization/merging_asset_loader.dart';
 import 'package:reveric/shared/models/content_kind.dart';
+import 'package:reveric/shared/models/work_ref.dart';
 import 'package:reveric/shared/providers/dictionary_providers.dart';
 import 'package:reveric/shared/providers/novel_providers.dart';
 import 'package:reveric/shared/theme/theme.dart';
@@ -38,7 +39,9 @@ void main() {
       overrides: [
         novelCategoriesProvider.overrideWith((ref) async => const <String>[]),
         novelTagsProvider.overrideWith((ref) async => const <String>[]),
-        novelsProvider.overrideWith((ref) => Stream.value(const <Novel>[])),
+        novelsProvider(
+          localSource,
+        ).overrideWith((ref) => Stream.value(const <Novel>[])),
       ],
       child: EasyLocalization(
         supportedLocales: const [Locale('en')],
@@ -74,7 +77,7 @@ void main() {
     expect(find.text('New Screenplay'), findsOneWidget);
     expect(find.text('Novel'), findsNothing);
 
-    // 小说入口：横幅是快速开书，没有剧本专属字段，也不能切到剧本。
+    // 小说入口：不再显示快速开书横幅，没有剧本专属字段，也不能切到剧本。
     await tester.pumpWidget(
       app(
         const MobileNovelCreatePage(
@@ -85,7 +88,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Planned episodes'), findsNothing);
-    expect(find.text('Quick Start'), findsOneWidget);
+    expect(find.text('Quick Start'), findsNothing);
     expect(find.text('New Novel'), findsOneWidget);
     expect(find.text('Screenplay'), findsNothing);
     expect(tester.takeException(), isNull);

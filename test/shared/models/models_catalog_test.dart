@@ -37,6 +37,55 @@ final _reasoningProvider = AiProvider(
 
 void main() {
   test(
+    'native audio requires both a catalog modality and matching transport',
+    () {
+      const astra = 'OPENAI/GPT-6.3-ASTRA-20261213:free';
+      const gemini = 'google/gemini-4-argon-preview:free';
+      bool supports(String type, String model) => supportsNativeAudioInput(
+        _reasoningProvider.copyWith(type: type),
+        model,
+      );
+
+      expect(lookupCatalogAudioInput(astra), isTrue);
+      expect(lookupCatalogLimit(astra)?.context, 640000);
+      expect(lookupCatalogLimit(astra)?.output, 128000);
+      expect(lookupCatalogReasoningEfforts(astra), [
+        'low',
+        'medium',
+        'high',
+        'xhigh',
+        'max',
+      ]);
+      for (final model in [
+        'gpt-6.2-sol',
+        'gpt-6-astra',
+        'gpt-6.5',
+        'gemini-4-unknown',
+      ]) {
+        expect(lookupCatalogAudioInput(model), isFalse, reason: model);
+      }
+      for (final type in ['openai', 'codex', 'api88']) {
+        expect(supports(type, astra), isTrue, reason: type);
+      }
+      for (final model in [gemini, 'gemini-3.8-flash', 'gemini-2.5-pro']) {
+        expect(supports('gemini', model), isTrue, reason: model);
+        expect(supports('api88', model), isTrue, reason: model);
+        expect(supports('openai', model), isFalse, reason: model);
+      }
+      expect(supports('gemini', astra), isFalse);
+      expect(supports('openai_compatible', astra), isFalse);
+      expect(supports('plugin:unknown', astra), isFalse);
+      expect(lookupCatalogAudioInput('mimo-v2.6-flash'), isTrue);
+      expect(supports('mimo', 'mimo-v2.6-flash'), isFalse);
+      expect(codexPresetModels, contains('gpt-6.3-astra'));
+      expect(
+        aiProviderBuiltinDefaults.firstWhere((p) => p.id == 'openai').models,
+        contains('gpt-6.3-astra'),
+      );
+    },
+  );
+
+  test(
     'retired chat models have no catalog capabilities or temperature rules',
     () {
       final matcher = ModelCatalogMatcher(modelsCatalog);
@@ -66,42 +115,86 @@ void main() {
     },
   );
 
-  test('Gemini 4 shares limits and modalities while Hydrogen and Neon add xhigh', () {
-    final matcher = ModelCatalogMatcher(modelsCatalog);
-    final carbon = matcher.lookup('gemini-4-carbon')!;
-    final hydrogen = matcher.lookup('gemini-4-hydrogen')!;
-    expect(matcher.lookup('google/gemini-4-argon-preview:free'), same(carbon));
-    expect(matcher.lookup('google/gemini-4-neon-preview:free'), same(hydrogen));
-    for (final id in [
-      'gemini-4-hydrogen',
-      'GOOGLE/GEMINI-4-HYDROGEN-PREVIEW:free',
-      'gemini-4-neon',
+  test(
+    'Gemini 4 shares limits and modalities while Hydrogen and Neon add xhigh',
+    () {
+      final matcher = ModelCatalogMatcher(modelsCatalog);
+      final carbon = matcher.lookup('gemini-4-carbon')!;
+      final hydrogen = matcher.lookup('gemini-4-hydrogen')!;
+      expect(
+        matcher.lookup('google/gemini-4-argon-preview:free'),
+        same(carbon),
+      );
+      expect(
+        matcher.lookup('google/gemini-4-neon-preview:free'),
+        same(hydrogen),
+      );
+      for (final id in [
+        'gemini-4-hydrogen',
+        'GOOGLE/GEMINI-4-HYDROGEN-PREVIEW:free',
+        'gemini-4-neon',
+      ]) {
+        final hydrogen = matcher.lookup(id)!;
+        expect(hydrogen.limit, same(carbon.limit));
+        expect(hydrogen.modalities, same(carbon.modalities));
+        expect(lookupCatalogReasoningEfforts(id), [
+          'low',
+          'medium',
+          'high',
+          'xhigh',
+        ]);
+        expect(useThinkingLevel(id), isTrue);
+        expect(supportsMultimodalToolResults(id), isTrue);
+        expect(resolveReasoningBudget(id, 'high'), isNull);
+        expect(resolveAgentMaxTokens(id), 48000);
+      }
+      expect(carbon.reasoningEfforts, ['low', 'medium', 'high']);
+      expect(useThinkingLevel('gemini-3.8-flash'), isTrue);
+      expect(useThinkingLevel('gemini-2.5-pro'), isFalse);
+      expect(supportsMultimodalToolResults('gemini-3.8-flash'), isTrue);
+      expect(supportsMultimodalToolResults('gemini-2.5-pro'), isFalse);
+      expect(useThinkingLevel('claude-fable-5'), isFalse);
+      expect(lookupCatalogReasoningEfforts('gemini-4-unknown'), isNull);
+      expect(
+        aiProviderBuiltinDefaults.firstWhere((p) => p.id == 'gemini').models,
+        containsAll(['gemini-4-hydrogen', 'gemini-4-neon']),
+      );
+    },
+  );
+
+  test('GPT-6 及后续型号共用五档推理和 Responses developer 消息', () {
+    for (final model in [
+      'gpt-6',
+      'gpt-6-astra',
+      'gpt-6-sol',
+      'gpt-6-luna',
+      'gpt-6.1-sol-20261125',
+      'gpt-6.1-terra',
+      'gpt-6.2-sol',
+      'openai/GPT-6.2-ASTRA-20261117:free',
+      'gpt-6.3-astra-20261211',
+      'gpt-6.10-next',
+      'gpt-7',
+      'openai/GPT-10.1-NEXT:free',
     ]) {
-      final hydrogen = matcher.lookup(id)!;
-      expect(hydrogen.limit, same(carbon.limit));
-      expect(hydrogen.modalities, same(carbon.modalities));
-      expect(lookupCatalogReasoningEfforts(id), [
+      expect(useResponsesDeveloperMessage(model), isTrue, reason: model);
+      expect(lookupCatalogReasoningEfforts(model), [
         'low',
         'medium',
         'high',
         'xhigh',
-      ]);
-      expect(useThinkingLevel(id), isTrue);
-      expect(supportsMultimodalToolResults(id), isTrue);
-      expect(resolveReasoningBudget(id, 'high'), isNull);
-      expect(resolveAgentMaxTokens(id), 48000);
+        'max',
+      ], reason: model);
     }
-    expect(carbon.reasoningEfforts, ['low', 'medium', 'high']);
-    expect(useThinkingLevel('gemini-3.8-flash'), isTrue);
-    expect(useThinkingLevel('gemini-2.5-pro'), isFalse);
-    expect(supportsMultimodalToolResults('gemini-3.8-flash'), isTrue);
-    expect(supportsMultimodalToolResults('gemini-2.5-pro'), isFalse);
-    expect(useThinkingLevel('claude-fable-5'), isFalse);
-    expect(lookupCatalogReasoningEfforts('gemini-4-unknown'), isNull);
-    expect(
-      aiProviderBuiltinDefaults.firstWhere((p) => p.id == 'gemini').models,
-      containsAll(['gemini-4-hydrogen', 'gemini-4-neon']),
-    );
+    for (final model in [
+      null,
+      'gpt-5.6-sol',
+      'gpt-60ish',
+      'custom-gpt-6.2',
+      'other-6.3',
+    ]) {
+      expect(useResponsesDeveloperMessage(model), isFalse, reason: model);
+    }
   });
 
   group('ModelCatalogMatcher', () {
@@ -183,13 +276,14 @@ void main() {
       for (final id in [
         'gpt-6-next',
         'gpt-6.2-next',
+        'gpt-6.1-sol-20261125',
         'openai/GPT-6.2-NEXT:free',
       ]) {
         expect(matcher.lookup(id), same(modelsCatalog['gpt-6']), reason: id);
       }
       expect(
-        matcher.lookup('gpt-6.1-sol-20261125'),
-        same(modelsCatalog['gpt-6-astra']),
+        matcher.lookup('gpt-6.3-astra-20261211'),
+        same(modelsCatalog['gpt-6.3-astra']),
       );
       expect(matcher.lookup('gpt-60.2-next'), isNull);
     });
@@ -368,14 +462,19 @@ void main() {
     test(
       'unknown chat models offer all efforts and use the provider default',
       () {
-        const unknownIds = ['custom-chat', 'openai/GPT-6.2-NEXT:free'];
+        const unknownIds = ['custom-chat', 'custom-gpt-6.2'];
+        const gptIds = [
+          'gpt-6.2-sol',
+          'openai/GPT-6.2-NEXT:free',
+          'gpt-7-next',
+        ];
         final settings = AiSettings(
           providers: [
             _reasoningProvider.copyWith(
               type: 'openai',
               models: [
                 ...unknownIds,
-                'gpt-6.2-sol',
+                ...gptIds,
                 'grok-4.20-non-reasoning',
                 'deepseek-v4-flash-free',
                 'kimi-k2.5',
@@ -418,17 +517,20 @@ void main() {
           );
         }
 
-        expect(options['gpt-6.2-sol']!.reasoningEfforts, [
-          'low',
-          'medium',
-          'high',
-          'xhigh',
-          'max',
-        ]);
-        expect(
-          reasoningEffortForOption(options['gpt-6.2-sol'], null),
-          'medium',
-        );
+        for (final id in gptIds) {
+          final option = options[id]!;
+          expect(option.reasoningEfforts, [
+            'low',
+            'medium',
+            'high',
+            'xhigh',
+            'max',
+          ], reason: id);
+          expect(reasoningEffortForOption(option, null), 'medium');
+          expect(reasoningEffortForOption(option, 'none'), 'medium');
+          expect(reasoningEffortForOption(option, 'minimal'), 'medium');
+          expect(reasoningEffortForOption(option, 'max'), 'max');
+        }
         expect(options['grok-4.20-non-reasoning']!.reasoningEfforts, isNull);
         expect(options['deepseek-v4-flash-free']!.reasoningEfforts, isNull);
         expect(options['kimi-k2.5']!.reasoningEfforts, ['none', 'on']);
@@ -510,42 +612,86 @@ void main() {
     expect(moonshot.models, contains('kimi-k3'));
   });
 
-  test(
-    'GPT-5.6 and GPT-6+ share 560K defaults while older GPT-5 stays at 256K',
-    () {
-      for (final model in [
-        'gpt-5.6',
-        'gpt-5.6-sol',
-        'gpt-6-astra',
-        'gpt-6.1-sol',
-        'gpt-6-sol',
-        'gpt-6-luna',
-        'gpt-6-next',
-        'openai/gpt-7:free',
-        'gpt-10.1-next',
-      ]) {
-        expect(lookupCatalogLimit(model)?.context, 560000, reason: model);
-        expect(lookupCatalogLimit(model)?.output, 128000, reason: model);
-      }
-      for (final model in ['gpt-5', 'gpt-5.4', 'gpt-5.5']) {
-        expect(lookupCatalogLimit(model)?.context, 256000, reason: model);
-      }
-      expect(lookupCatalogLimit('gpt-4'), isNull);
-      expect(lookupCatalogLimit('gpt-60ish'), isNull);
-    },
-  );
+  test('GPT-6 and later share 640K while GPT-5 keeps its own limits', () {
+    for (final model in [
+      'gpt-6',
+      'gpt-6-astra',
+      'gpt-6.1-sol',
+      'gpt-6-sol',
+      'gpt-6-luna',
+      'gpt-6-next',
+      'gpt-6.2-sol',
+      'openai/GPT-6.3-ASTRA-20261211:free',
+      'gpt-6.5-next',
+      'openai/gpt-7:free',
+      'gpt-10.1-next',
+    ]) {
+      expect(lookupCatalogLimit(model)?.context, 640000, reason: model);
+      expect(lookupCatalogLimit(model)?.output, 128000, reason: model);
+    }
+    for (final model in ['gpt-5.6', 'gpt-5.6-sol']) {
+      expect(lookupCatalogLimit(model)?.context, 560000, reason: model);
+      expect(lookupCatalogLimit(model)?.output, 128000, reason: model);
+    }
+    for (final model in ['gpt-5', 'gpt-5.4', 'gpt-5.5']) {
+      expect(lookupCatalogLimit(model)?.context, 256000, reason: model);
+    }
+    expect(lookupCatalogLimit('gpt-4'), isNull);
+    expect(lookupCatalogLimit('gpt-60ish'), isNull);
+  });
+
+  test('Claude 按版本推算思考参数，保留目录中明确声明的能力', () {
+    for (final id in [
+      'claude-sonnet-5-5',
+      'anthropic/CLAUDE-OPUS-4.7:fast',
+      'opus-4-10',
+      'claude-haiku-6',
+      'sonnet-10.2-preview',
+      'claude-next-7-1',
+      'claude-6-sonnet',
+    ]) {
+      expect(useAdaptiveThinking(id), isTrue, reason: id);
+      expect(lookupCatalogReasoningEfforts(id), [
+        'low',
+        'medium',
+        'high',
+        'xhigh',
+        'max',
+      ], reason: id);
+      expect(
+        lookupTemperatureSupport(id),
+        ModelTemperatureSupport.fixed,
+        reason: id,
+      );
+    }
+    expect(lookupCatalogLimit('claude-sonnet-5-5')?.context, 1000000);
+    expect(lookupCatalogLimit('claude-next-7-1'), isNull);
+    for (final id in [
+      'claude-3-5-sonnet',
+      'claude-opus-4-20250514',
+      'claude-instant-20250514',
+      'claude-opus-4-6',
+      'claude-sonnet-4-5',
+      'claude-sonnet-5ish',
+      'my-claude-sonnet-6',
+      'custom-6',
+      'gpt-6.2-sol',
+    ]) {
+      expect(useAdaptiveThinking(id), isFalse, reason: id);
+    }
+  });
 
   test('new model entries have rounded limits and supported effort levels', () {
     const cases = [
       (
         'gpt-6-astra',
-        560000,
+        640000,
         128000,
         ['low', 'medium', 'high', 'xhigh', 'max'],
       ),
       (
         'openai/GPT-6.2-SOL-preview:free',
-        1050000,
+        640000,
         128000,
         ['low', 'medium', 'high', 'xhigh', 'max'],
       ),

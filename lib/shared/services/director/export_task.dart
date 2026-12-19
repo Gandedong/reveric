@@ -127,6 +127,7 @@ class ExportTaskOrchestrator extends ChangeNotifier {
             : singleFrame + 1;
     total = end - start;
     final frames = <Json>[];
+    Directory? stagingDirectory;
     try {
       choice(cameraMode, 'camera_mode', ['sequence', 'fixed']);
       if (cameraMode == 'fixed'
@@ -161,7 +162,20 @@ class ExportTaskOrchestrator extends ChangeNotifier {
           throw StateError('storage_full');
         }
       }
-      animationPlan(document).audit();
+      // 即使只导出一帧也校验整个冻结版本。预检期间定期让出事件队列，
+      // 在任何渲染和写帧操作前响应暂停或取消。
+      final plan = animationPlan(document);
+      final slice = Stopwatch()..start();
+      await _checkpoint();
+      for (var frame = 0; frame <= plan.lastChange; frame++) {
+        plan.auditFrame(frame);
+        if (slice.elapsedMilliseconds >= 8) {
+          await Future<void>.delayed(Duration.zero);
+          await _checkpoint();
+          slice.reset();
+        }
+      }
+      await _checkpoint();
       state = OutputState.rendering;
       notifyListeners();
       for (var index = written; index < total; index++) {
@@ -227,6 +241,7 @@ class ExportTaskOrchestrator extends ChangeNotifier {
       final completed = Directory('${workspace.root.path}/completed');
       await completed.create(recursive: true);
       final staging = Directory('${completed.path}/$id.staging');
+      stagingDirectory = staging;
       await staging.create(recursive: true);
       for (final entity in temp.listSync().whereType<File>()) {
         await _checkpoint();
@@ -270,15 +285,21 @@ class ExportTaskOrchestrator extends ChangeNotifier {
         OutputState.cancelled,
         OutputState.failed,
       ].contains(state)) {
-        try {
-          if (await temp.exists()) {
-            await temp.delete(recursive: true);
+        for (final directory in [
+          temp,
+          if (state != OutputState.completed) ...[?stagingDirectory, ?result],
+        ]) {
+          try {
+            if (await directory.exists()) {
+              await directory.delete(recursive: true);
+            }
+          } catch (cleanupError) {
+            debugPrint(
+              'director temporary cleanup failed: ${cleanupError.runtimeType}',
+            );
           }
-        } catch (cleanupError) {
-          debugPrint(
-            'director temporary cleanup failed: ${cleanupError.runtimeType}',
-          );
         }
+        if (state != OutputState.completed) result = null;
       }
       notifyListeners();
     }

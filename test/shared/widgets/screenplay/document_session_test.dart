@@ -11,12 +11,14 @@ import 'package:reveric/shared/database/app_database.dart';
 import 'package:reveric/shared/database/novel_content_database.dart';
 import 'package:reveric/shared/models/screenplay_document.dart';
 import 'package:reveric/shared/models/screenplay_element.dart';
+import 'package:reveric/shared/models/work_ref.dart';
+import 'package:reveric/shared/services/screenplay_edit_orchestrator.dart';
 import 'package:reveric/shared/services/screenplay_service.dart';
 import 'package:reveric/shared/services/working_overlay.dart';
 import 'package:reveric/shared/services/novel_content.dart';
-import 'package:reveric/shared/services/novel_actions.dart';
 import 'package:reveric/shared/widgets/screenplay/document_session.dart';
 import 'package:reveric/shared/utils/short_entity_id.dart';
+import '../../../helpers/novel_write_fixture.dart';
 
 class _DelayedService extends ScreenplayService {
   _DelayedService(super.database, {super.idBuilder});
@@ -80,14 +82,21 @@ void main() {
     final overlay = WorkingOverlayService(
       db,
       NovelContentService(db),
-      novelActionsService: NovelActionsService(app),
+      novelWriteService: buildNovelWriteService(app),
+      readNovel: app.novelDao.get,
     );
     final baseline = await regular.readDocument(initial.episodeId);
     final session = ScreenplayDocumentSession(
       baseline,
-      database: db,
-      service: service,
-      overlay: overlay,
+      episode: (work: localWorkRef('test'), episodeId: initial.episodeId),
+      read: () => service.readDocument(initial.episodeId),
+      save: (baseline, target) => ScreenplayEditOrchestrator().save(
+        database: db,
+        service: service,
+        overlay: overlay,
+        baseline: baseline,
+        target: target,
+      ),
     );
     addTearDown(session.dispose);
     final draft = baseline.split(
@@ -206,13 +215,20 @@ void main() {
       final overlay = WorkingOverlayService(
         db,
         NovelContentService(db),
-        novelActionsService: NovelActionsService(app),
+        novelWriteService: buildNovelWriteService(app),
+        readNovel: app.novelDao.get,
       );
       final session = ScreenplayDocumentSession(
         await service.readDocument(initial.episodeId),
-        database: db,
-        service: service,
-        overlay: overlay,
+        episode: (work: localWorkRef('test'), episodeId: initial.episodeId),
+        read: () => service.readDocument(initial.episodeId),
+        save: (baseline, target) => ScreenplayEditOrchestrator().save(
+          database: db,
+          service: service,
+          overlay: overlay,
+          baseline: baseline,
+          target: target,
+        ),
       );
       final c = session.controller;
       await regular.writeElements(

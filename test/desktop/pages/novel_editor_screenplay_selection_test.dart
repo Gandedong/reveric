@@ -13,6 +13,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/native.dart';
+import 'package:reveric/shared/models/work_ref.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -231,8 +232,7 @@ void main() {
           _workId,
         );
         final screenplayProvider = screenplayWorkspaceStateControllerProvider(
-          _workId,
-          _path,
+          localWorkRef(_workId),
         );
         if (isProduction) {
           final beforeWorkspace = container.read(screenplayProvider);
@@ -359,6 +359,40 @@ void main() {
         expect(afterPump, (newItemId, newItemId));
         await tester.pumpAndSettle();
         expect(selections(), (newItemId, newItemId));
+        if (section == NovelWorkspaceSection.screenplay_script) {
+          final linkedScene = await service.createScene(
+            screenplayId: root.id,
+            episodeId: episodeB,
+          );
+          void openEvidence(WorkRef work, String id) {
+            container
+                .read(workspaceNavigationProvider.notifier)
+                .request(
+                  WorkspaceNavigationRequest(
+                    work: work,
+                    section: NovelWorkspaceSection.screenplay_script,
+                    itemId: id,
+                  ),
+                );
+          }
+
+          openEvidence(localWorkRef('other-work'), linkedScene);
+          await tester.pumpAndSettle();
+          expect(selections(), (sceneB, sceneB));
+          openEvidence(localWorkRef(_workId), linkedScene);
+          await tester.pumpAndSettle();
+          expect(container.read(screenplayProvider).episodeId, episodeB);
+          expect(selections(), (linkedScene, linkedScene));
+
+          openEvidence(localWorkRef(_workId), 'deleted-scene');
+          await tester.pumpAndSettle();
+          expect(
+            find.text(tr(LocaleKeys.relationEvidenceDeleted)),
+            findsOneWidget,
+          );
+          expect(container.read(screenplayProvider).episodeId, episodeB);
+          expect(selections(), (linkedScene, linkedScene));
+        }
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pumpAndSettle();

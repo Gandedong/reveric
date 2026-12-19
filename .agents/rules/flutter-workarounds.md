@@ -20,6 +20,14 @@
 - **位置。** [StableSelectionArea](../../lib/shared/widgets/stable_selection_area.dart)
 - **复核。** 在流式回复中执行选区相关操作，检查内容增长期间及结束后的选择行为。[选区回归测试](../../test/shared/widgets/stable_selection_area_test.dart)
 
+## Flutter #13238：iOS 解除横屏锁后界面不跟随设备方向
+
+- **问题。** 画布等横屏工作台退出时，`SystemChrome.setPreferredOrientations([])` 在 iOS 16+ 会把方向掩码恢复成全部允许，再调用 `requestGeometryUpdate`。新掩码仍包含当前横屏，系统不旋转。手机已经竖过来时，作品列表会停在横屏布局里。
+- **上游。** [问题 #13238](https://github.com/flutter/flutter/issues/13238)。引擎在 `FlutterViewController.performOrientationUpdate` 里按整份掩码请求几何更新，锁定的 Flutter SDK（`.fvmrc`）仍是这个实现。
+- **规避。** 偏好恢复之后，iOS 再通过 `reveric/system_ui` 的 `snapToDeviceOrientation` 按 `UIDevice` 方向请求一次单一方向的几何更新。iPhone 不支持倒置竖屏，读到倒置时回落到正竖屏。Android 的 `SCREEN_ORIENTATION_UNSPECIFIED` 会按传感器回正，不走这条路径。
+- **位置。** [SystemUiService](../../lib/shared/services/system_ui_service.dart)、[AppDelegate](../../ios/Runner/AppDelegate.swift)
+- **复核。** iPhone 竖持打开画布再返回，作品列表应转回竖屏；手机仍横持时保持横屏，转回竖持后跟随。模拟器需完整重启才能加载原生通道。[横屏锁测试](../../test/shared/components/landscape_scope_test.dart)确认 iOS 在清空方向偏好之后才请求这次对齐，Android 和 macOS 不请求。
+
 ## Flutter #103811 / #105014：Windows 下 CJK 回退字体飘移与 `w600` 按钮命中第三方字体
 
 - **问题。** Windows 默认 `Segoe UI` 无中文字形，微软雅黑仅提供 `w300` / `w400` / `w700` 字重；当按钮主题（`FilledButton`、`OutlinedButton` 等）或局部 `DefaultTextStyle` 传入 `fontFamily == null` 且字重为 `w500` / `w600` 的 `TextStyle` 时，会覆盖外层 `DefaultTextStyle`，使 Skia/DirectWrite 在用户本机全部字体中自由回退，出现异体字、字重不均，甚至命中第三方「简转繁」字体把简体文案渲染成繁体。
@@ -27,3 +35,18 @@
 - **规避。** Windows 桌面端在 `RevericTypography.desktopWindows`、`RevericThemeData.toThemeData()` 及 `RevericTheme.typographyOf()` 中统一为标题与 UI 文本（含 5 个按钮主题）固定 `fontFamily: 'Segoe UI'` 和 `fontFamilyFallback: ['Microsoft YaHei UI', 'Microsoft YaHei']`；同时所有平台的按钮主题都从平台默认字体或显式 `fontFamily` 继承字体族，不再传入裸 `fontFamily: null`。
 - **位置。** [RevericTypography](../../lib/shared/theme/reveric_typography.dart)、[RevericThemeData](../../lib/shared/theme/reveric_theme.dart)
 - **复核。** 在安装第三方繁化字体（如经典繁系列）的 Windows 环境下检查首页按钮（导入 TXT、蒸馏小说、新建小说、快速开书、继续写作）及分段控件、弹窗按钮是否全部按微软雅黑简体渲染。[主题回归测试](../../test/shared/theme/reveric_theme_test.dart)覆盖 Windows 字体回退链与按钮主题解析。
+
+## Flutter #194199：macOS 开启无障碍语义时 IME 首键中断、`Build scheduled during frame` 与 `clearClient` 残留 `_client`
+
+- **问题。** 开启 macOS 无障碍语义（任一 AX 客户端访问窗口即可触发，如 VoiceOver、Raycast、窗口管理工具、`cua-driver`）后，锁定引擎存在两处联动缺陷：
+  1. `AccessibilityBridgeMac` 忽略 `FOCUS_CHANGED`，直到首个按键触发 `VALUE_CHANGED` / `DOCUMENT_SELECTION_CHANGED` 才在 `FlutterView.updateSemantics` 帧内同步调用 `-[FlutterTextField startEditing]` → `[self selectText:self]`。AppKit 随即回调 `-[FlutterTextInputPlugin unmarkText]`，强行提交正在组词的拼音（如首字母 `f`）并中断 IME 候选框；同步重入 Dart 的 `EditableTextState.updateEditingValue` 在 Debug 下抛出 `Build scheduled during frame.` 且跳过 `ensureVisualUpdate()` 导致画面停住。
+  2. `-[FlutterTextInputPlugin resignAndRemoveFromSuperview]`（由 `hide` / `clearClient` 调用）把插件从视图树摘除，却未清空弱引用 `_client`。下次 `show` 见 `_client != nil` 跳过 `addSubview`，对 `nil` 窗口执行 `makeFirstResponder:` 静默失败却仍置 `_shown = TRUE`，输入框彻底无法输入。
+- **上游。** [问题 #194199](https://github.com/flutter/flutter/issues/194199) · [已未合并关闭的 PR #194220](https://github.com/flutter/flutter/pull/194220)
+- **规避。**
+  1. 原生层在 [MainFlutterWindow.installTextInputSemanticsWorkaround](../../macos/Runner/MainFlutterWindow.swift) 为 `FlutterTextField` 与 `FlutterTextInputPlugin` 补防：
+     - VoiceOver 未开启（`!NSWorkspace.shared.isVoiceOverEnabled`）时直接跳过 `FlutterTextField.startEditing`，让 `FlutterTextInputPlugin` 保持直接挂在 `FlutterViewController.view` 下（不借调为 `NSTextField` field editor，彻底避免 `selectText:` 引发 `resignFirstResponder`/`unmarkText` 及 `FlutterTextField` 卸载带走 `firstResponder`）。
+     - VoiceOver 开启时，在离窗或 `fieldEditor.hasMarkedText()` 时跳过 `startEditing`，其余情况推迟到下一轮主队列且校验 `window.firstResponder === editor` 后再执行；并在 `FlutterTextField.removeFromSuperview` 前把仍活跃的 `editor` 救回父视图并恢复 `firstResponder`。
+     - 在 `FlutterTextInputPlugin.resignAndRemoveFromSuperview` 收尾将弱引用 `client` 置为 `nil`。
+  2. Dart 层在 [useTextInputConnectionRecovery](../../lib/shared/hooks/use_text_input_recovery.dart) 限定仅 macOS 生效且 `SemanticsBinding.instance.semanticsEnabled` 为 `true` 时跳过主动 `unfocus`/`requestFocus`；在 [AiChatPanel](../../lib/desktop/widgets/ai/chat/panel.dart) 加载 `runtimeState` 期间保持 `ChatComposer` 挂载；在 [ChatComposer](../../lib/desktop/widgets/ai/chat/composer.dart) 与 [HomeStartComposer](../../lib/shared/widgets/home/start_composer.dart) 合成期跳过发送按钮和 slash 建议重建，且外层按键监听 `Focus` 设为 `canRequestFocus: false, skipTraversal: true`。
+- **位置。** [MainFlutterWindow](../../macos/Runner/MainFlutterWindow.swift)、[useTextInputConnectionRecovery](../../lib/shared/hooks/use_text_input_recovery.dart)、[AiChatPanel](../../lib/desktop/widgets/ai/chat/panel.dart)、[ChatComposer](../../lib/desktop/widgets/ai/chat/composer.dart)、[HomeStartComposer](../../lib/shared/widgets/home/start_composer.dart)
+- **复核。** 在 macOS 开启无障碍语义，使用中文输入法在首页输入框、聊天框、章节编辑器反复打字、切换窗口并切回，确认首键不再提前上屏、无 `Build scheduled during frame.` 日志且切换窗口/会话后仍可正常输入。[macOS RunnerTests](../../macos/RunnerTests/RunnerTests.swift)、[use_text_input_recovery_test.dart](../../test/shared/hooks/use_text_input_recovery_test.dart) 与 [composer_test.dart](../../test/desktop/widgets/ai/chat/composer_test.dart) 覆盖两层规避边界。

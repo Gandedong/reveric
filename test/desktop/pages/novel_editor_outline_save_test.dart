@@ -32,7 +32,11 @@ import 'package:reveric/shared/database/app_database.dart';
 import 'package:reveric/shared/database/novel_content_database.dart';
 import 'package:reveric/shared/localization/merging_asset_loader.dart';
 import 'package:reveric/shared/models/outline.dart';
+import 'package:reveric/shared/models/optional.dart';
+import 'package:reveric/shared/models/outline_edit.dart';
 import 'package:reveric/shared/models/novel_workspace.dart';
+import 'package:reveric/shared/models/work_ref.dart';
+import 'package:reveric/shared/providers/workspace_navigation_provider.dart';
 import 'package:reveric/shared/models/novel_workspace_state.dart';
 import 'package:reveric/shared/providers/novel_workspace_state_provider.dart';
 import 'package:reveric/shared/providers/novel_providers.dart';
@@ -172,31 +176,69 @@ void main() {
   }
 
   testWidgets(
-    'chapter deletion finishes after the editor is unmounted',
+    'relation evidence opens the exact chapter and ignores a volume or missing chapter',
     (tester) async {
-      final chapterId = await service.createChapter(
-        title: 'Delete me',
-        siblingOrder: 0,
+      final volume = await service.createVolume(title: 'Volume');
+      await service.createChapter(title: 'First', parentId: volume);
+      final chapter = await service.createChapter(
+        title: 'Linked',
+        parentId: volume,
       );
       await mount(tester);
-      service.deleteGate = Completer<void>();
-      final pending = tester
-          .widget<LeftSidebar>(find.byType(LeftSidebar))
-          .onDeleteChapter!(chapterId);
-      // Observe failure immediately so the old callback cannot escape the test zone.
-      Object? failure;
-      final observed = pending.catchError((Object error) {
-        failure = error;
-      });
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pumpAndSettle();
-      service.deleteGate!.complete();
-      await observed;
-      expect(await service.getChapterById(chapterId), isNull);
-      expect(failure, isNull);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(NovelEditorPage)),
+      );
+      final workspace = novelWorkspaceStateControllerProvider('novel');
+      Future<void> openEvidence(String id) async {
+        container
+            .read(workspaceNavigationProvider.notifier)
+            .request(
+              WorkspaceNavigationRequest(
+                work: localWorkRef('novel'),
+                section: NovelWorkspaceSection.chapters,
+                itemId: id,
+              ),
+            );
+        await tester.pumpAndSettle();
+      }
+
+      await openEvidence(volume);
+      expect(container.read(workspace).selection.itemId, 'main');
+      await openEvidence(chapter);
+      final selected = container.read(workspace).selection;
+      expect(selected.section, NovelWorkspaceSection.chapters);
+      expect(selected.itemId, chapter);
+      await openEvidence('deleted-chapter');
+      expect(container.read(workspace).selection, selected);
+      expect(tester.takeException(), isNull);
     },
     timeout: const Timeout(Duration(seconds: 60)),
   );
+
+  testWidgets('chapter deletion finishes after the editor is unmounted', (
+    tester,
+  ) async {
+    final chapterId = await service.createChapter(
+      title: 'Delete me',
+      siblingOrder: 0,
+    );
+    await mount(tester);
+    service.deleteGate = Completer<void>();
+    final pending = tester
+        .widget<LeftSidebar>(find.byType(LeftSidebar))
+        .onDeleteChapter!(chapterId);
+    // Observe failure immediately so the old callback cannot escape the test zone.
+    Object? failure;
+    final observed = pending.catchError((Object error) {
+      failure = error;
+    });
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    service.deleteGate!.complete();
+    await observed;
+    expect(await service.getChapterById(chapterId), isNull);
+    expect(failure, isNull);
+  }, timeout: const Timeout(Duration(seconds: 60)));
 
   testWidgets(
     'dialog changes, cancellation, reorder, delete, rapid queue and resource switches persist identities',
@@ -206,7 +248,7 @@ void main() {
         find.byType(OutlineTimelineStrip),
       );
       Future<OutlineDraft> stored() async =>
-          (await service.outlineService.getByDocumentId('main'))!;
+          (await service.outlineReader.getByDocumentId('main'))!;
       Future<void> settle() async {
         await tester.pump();
         await tester.pumpAndSettle();
@@ -415,7 +457,7 @@ void main() {
       );
       await tester.pump(const Duration(seconds: 3));
       await tester.pumpAndSettle();
-      final saved = (await service.outlineService.getByDocumentId('main'))!;
+      final saved = (await service.outlineReader.getByDocumentId('main'))!;
       expect(saved.title, 'Other (2)');
       final afterSave = tester
           .widget<OutlineEditor>(find.byType(OutlineEditor))
@@ -423,13 +465,15 @@ void main() {
       debugPrint(
         'B4 title ack: persisted=${saved.title} local=${afterSave.title}',
       );
-      await service.outlineService.saveOutline(
-        saved.copyWith(
-          content: 'external overview',
-          beats: [
-            saved.beats.first.copyWith(content: 'external beat'),
-            ...saved.beats.skip(1),
-          ],
+      await service.outlineService.updateOutline(
+        saved.documentId,
+        OutlineEdit(
+          content: const Optional.present('external overview'),
+          beatEdits: {
+            saved.beats.first.id: const OutlineBeatEdit(
+              content: Optional.present('external beat'),
+            ),
+          },
         ),
       );
       await tester.pumpAndSettle();
@@ -443,7 +487,7 @@ void main() {
       // be re-saved over the subsequent external edit.
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
-      final afterExit = (await service.outlineService.getByDocumentId('main'))!;
+      final afterExit = (await service.outlineReader.getByDocumentId('main'))!;
       debugPrint(
         'B4 exit: persisted=${afterExit.title} content=${afterExit.content} beatCount=${afterExit.beats.length}',
       );
@@ -472,13 +516,13 @@ class _ControlledOutlineService extends OutlineService {
   Completer<void>? _nextSave;
   Completer<void> pauseNextSave() => _nextSave = Completer<void>();
   @override
-  Future<void> saveOutline(OutlineDraft draft) async {
+  Future<OutlineDraft> updateOutline(String id, OutlineEdit edit) async {
     final gate = _nextSave;
     _nextSave = null;
     if (gate != null) {
       await gate.future;
     }
-    await super.saveOutline(draft);
+    return super.updateOutline(id, edit);
   }
 }
 

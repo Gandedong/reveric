@@ -18,11 +18,15 @@ import 'package:flutter_hooks/flutter_hooks.dart';
 import '../../components/reveric_button.dart';
 import '../../components/reveric_icon_button.dart';
 import '../../components/reveric_select.dart';
+import '../../models/director/document.dart';
 import '../../services/director/session.dart';
 import '../../theme/theme.dart';
+import 'brush.dart';
 import 'camera_preview.dart';
+import 'caption.dart';
 import 'history_panel.dart';
 import 'orientation.dart';
+import 'panels/common.dart';
 import 'strings.dart';
 import 'viewport.dart';
 
@@ -34,6 +38,7 @@ class DirectorStage extends HookWidget {
     this.viewportBuilder,
     this.showPreview = true,
     this.showViewMode = true,
+    this.touchLayout = false,
   });
   final DirectorSession session;
   final ViewState view;
@@ -43,6 +48,7 @@ class DirectorStage extends HookWidget {
 
   /// 没有顶栏承载视角下拉时，悬浮在视口顶部居中。
   final bool showViewMode;
+  final bool touchLayout;
   final Widget Function(DirectorSession, ViewState)? viewportBuilder;
 
   @override
@@ -52,6 +58,9 @@ class DirectorStage extends HookWidget {
       session,
       () => (
         session.tool,
+        session.brush,
+        session.brushSpacing,
+        session.redrawId,
         session.history.canUndo,
         session.history.canRedo,
         session.hasPendingInput,
@@ -63,6 +72,8 @@ class DirectorStage extends HookWidget {
     final historyOpen = useState(false);
     final measured = useRef<(DirectorSession, Size)?>(null);
     final colors = RevericTheme.colorsOf(context);
+    final touch =
+        touchLayout || Theme.of(context).platform == TargetPlatform.android;
     Widget stage(Size size) => ColoredBox(
       color: colors.canvas,
       child: Stack(
@@ -74,6 +85,32 @@ class DirectorStage extends HookWidget {
                   DirectorViewport(session: session, view: view),
             ),
           ),
+          if (view.output && session.cameraMode == 'sequence')
+            Positioned(
+              left: RevericSpacing.lg,
+              right: RevericSpacing.lg,
+              bottom: session.readOnly
+                  ? RevericSpacing.lg
+                  : 2 * RevericSpacing.lg +
+                        (touch
+                            ? kMinInteractiveDimension + 2 * RevericSpacing.xxs
+                            : RevericSizes.directorDockHeight),
+              child: DirectorCaption(session: session),
+            ),
+          if (!view.output && !session.readOnly && session.brush != null)
+            Positioned.fill(
+              child: DirectorBrush(
+                key: ValueKey((
+                  session.history.document,
+                  session.brush,
+                  session.redrawId,
+                  session.brushSpacing,
+                )),
+                session: session,
+                view: view,
+                kind: session.brush!,
+              ),
+            ),
           if (showViewMode)
             Positioned(
               top: RevericSpacing.lg,
@@ -103,7 +140,17 @@ class DirectorStage extends HookWidget {
                 viewportBuilder: viewportBuilder,
               ),
             ),
-          if (!view.output)
+          if (!view.output && touch)
+            Positioned(
+              right: RevericSpacing.sm,
+              top: RevericSpacing.sm,
+              child: RevericIconButton(
+                icon: RevericIcons.arrow_counter_clockwise,
+                tooltip: tr(context, 'reset_view'),
+                onPressed: view.home,
+              ),
+            ),
+          if (!view.output && !touch)
             Positioned(
               right: RevericSpacing.lg,
               bottom: RevericSpacing.lg,
@@ -137,11 +184,21 @@ class DirectorStage extends HookWidget {
                     ),
                     const SizedBox(height: RevericSpacing.sm),
                   ],
+                  if (!view.output && session.brush != null) ...[
+                    Center(
+                      child: _BrushStatusBar(
+                        session: session,
+                        touch: touch,
+                        compact: size.width < 460,
+                      ),
+                    ),
+                    const SizedBox(height: RevericSpacing.sm),
+                  ],
                   Center(
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        _Dock(session: session),
+                        _Dock(session: session, touch: touch),
                         if (session.versions != null) ...[
                           const SizedBox(width: RevericSpacing.sm),
                           _RoundButton(
@@ -180,14 +237,17 @@ class DirectorStage extends HookWidget {
 }
 
 class _Dock extends StatelessWidget {
-  const _Dock({required this.session});
+  const _Dock({required this.session, required this.touch});
   final DirectorSession session;
+  final bool touch;
 
   @override
   Widget build(BuildContext context) {
     final colors = RevericTheme.colorsOf(context);
     return Container(
-      height: RevericSizes.directorDockHeight,
+      height: touch
+          ? kMinInteractiveDimension + 2 * RevericSpacing.xxs
+          : RevericSizes.directorDockHeight,
       padding: const EdgeInsets.all(RevericSpacing.xxs),
       decoration: BoxDecoration(
         color: colors.surface,
@@ -219,28 +279,142 @@ class _Dock extends StatelessWidget {
             endIndent: RevericSpacing.xs,
             color: colors.borderSubtle,
           ),
-          for (final tool in [
-            ('select', RevericIcons.cursor),
-            ('rotate', RevericIcons.arrows_clockwise),
-          ])
-            Semantics(
-              selected: session.tool == tool.$1,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: session.tool == tool.$1
-                      ? colors.selected
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(RevericRadius.x2l),
-                ),
-                child: RevericIconButton(
-                  key: ValueKey('director-tool:${tool.$1}'),
-                  icon: tool.$2,
-                  tooltip: tr(context, tool.$1),
-                  onPressed: () => session.setTool(tool.$1),
+          if (session.brush != null)
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: colors.selected,
+                borderRadius: BorderRadius.circular(RevericRadius.x2l),
+              ),
+              child: RevericIconButton(
+                key: const ValueKey('director-brush-done'),
+                icon: RevericIcons.check,
+                tooltip: tr(context, 'done'),
+                onPressed: () => session.setTool('select'),
+              ),
+            )
+          else ...[
+            for (final tool in [
+              ('select', RevericIcons.cursor),
+              ('rotate', RevericIcons.arrows_clockwise),
+            ])
+              Semantics(
+                selected: session.tool == tool.$1,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: session.tool == tool.$1
+                        ? colors.selected
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(RevericRadius.x2l),
+                  ),
+                  child: RevericIconButton(
+                    key: ValueKey('director-tool:${tool.$1}'),
+                    icon: tool.$2,
+                    tooltip: tr(context, tool.$1),
+                    onPressed: () => session.setTool(tool.$1),
+                  ),
                 ),
               ),
+            RevericIconButton(
+              key: const ValueKey('director-tool:brush'),
+              icon: RevericIcons.brush_outlined,
+              tooltip: tr(context, 'world_brush'),
+              onPressed: session.hasPendingInput || session.pathEditor.active
+                  ? null
+                  : () {
+                      session.setPanel('world');
+                      session.startBrush(session.lastBrushKind ?? 'house');
+                    },
             ),
+          ],
         ],
+      ),
+    );
+  }
+}
+
+class _BrushStatusBar extends StatelessWidget {
+  const _BrushStatusBar({
+    required this.session,
+    required this.touch,
+    required this.compact,
+  });
+  final DirectorSession session;
+  final bool touch;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final brush = session.brush;
+    if (brush == null) {
+      return const SizedBox.shrink();
+    }
+    final colors = RevericTheme.colorsOf(context);
+    final typo = RevericTheme.typographyOf(context);
+    final badge = session.redrawId != null
+        ? tr(context, 'world_redraw')
+        : session.brushSpacing != null && !worldPathKinds.contains(brush)
+        ? trArgs(context, 'world_row_badge', {
+            'spacing': session.brushSpacing!.toStringAsFixed(1),
+          })
+        : null;
+    return IgnorePointer(
+      child: Container(
+        key: const ValueKey('director-brush-status'),
+        padding: const EdgeInsets.symmetric(
+          horizontal: RevericSpacing.md,
+          vertical: RevericSpacing.xs,
+        ),
+        decoration: BoxDecoration(
+          color: colors.surface.withValues(alpha: 0.94),
+          border: Border.all(color: colors.accentWarm.withValues(alpha: 0.55)),
+          borderRadius: BorderRadius.circular(RevericRadius.full),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            RevericIcon(
+              worldKindIcon(brush),
+              size: RevericSizes.buttonIconSize,
+              color: colors.accentWarm,
+            ),
+            const SizedBox(width: RevericSpacing.xs),
+            Text(
+              tr(context, 'brush_$brush'),
+              style: typo.uiSmallSemibold.copyWith(color: colors.textPrimary),
+            ),
+            if (badge != null) ...[
+              const SizedBox(width: RevericSpacing.xs),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: RevericSpacing.xs,
+                  vertical: 2,
+                ),
+                decoration: BoxDecoration(
+                  color: colors.selected,
+                  borderRadius: BorderRadius.circular(RevericRadius.small),
+                ),
+                child: Text(
+                  badge,
+                  style: typo.uiTiny.copyWith(color: colors.accentWarm),
+                ),
+              ),
+            ],
+            if (!compact) ...[
+              const SizedBox(width: RevericSpacing.sm),
+              Flexible(
+                child: Text(
+                  tr(
+                    context,
+                    touch ? 'brush_active_hint_touch' : 'brush_active_hint',
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: typo.uiTiny.copyWith(color: colors.textMuted),
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
@@ -318,6 +492,9 @@ class DirectorViewModeSelect extends StatelessWidget {
         ],
         onChanged: (next) {
           if (next != _director) {
+            if (session.brush != null) {
+              session.setTool('select');
+            }
             session.viewCamera(next == _sequence ? null : next);
           }
           view.update(() => view.output = next != _director);

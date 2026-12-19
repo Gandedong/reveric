@@ -72,6 +72,47 @@ CodexClient _make(
 
 void main() {
   test(
+    'Astra Codex captures the original audio in the streamed request',
+    () async {
+      final requests = <http.Request>[];
+      final client = CodexClient(
+        model: 'gpt-6.3-astra',
+        credentials: () async => _auth,
+        streamHttpClientFactory: () => _SseClient(
+          _event(_text('ok')) + _event(_terminal()),
+          inspect: requests.add,
+        ),
+      );
+      await client.chat(
+        messages: [
+          AgentMessage.system(id: 's', content: 'Transcribe'),
+          AgentMessage.user(
+            id: 'u',
+            content: 'Listen',
+            blocks: const [
+              AudioBlock(
+                data: 'UklGRg==',
+                mimeType: 'audio/wav',
+                durationMs: 1000,
+              ),
+            ],
+          ),
+        ],
+      );
+      final body = jsonDecode(requests.single.body) as Map;
+      expect(body['model'], 'gpt-6.3-astra');
+      expect(body['instructions'], '');
+      expect(body['input'][0]['role'], 'developer');
+      expect(body['input'][0]['content'].single['text'], 'Transcribe');
+      expect(body['input'][1]['role'], 'user');
+      expect(body['input'][1]['content'][1], {
+        'type': 'input_audio',
+        'audio_url': 'data:audio/wav;base64,UklGRg==',
+      });
+    },
+  );
+
+  test(
     'chat uses one SSE request with Codex auth and allowed parameters',
     () async {
       var requests = 0;

@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-title Reveric Windows Development (0.11.2)
+title Reveric Windows Development (0.13.0)
 
 pushd "%~dp0" || (
     echo Could not open the Reveric project folder.
@@ -20,19 +20,7 @@ if errorlevel 1 (
     goto failed
 )
 
-if not exist "build\depth-native\product-windows\bin\reveric-depth-native.exe" (
-    echo Preparing the Windows depth runtime...
-    call :prepare_depth
-    if errorlevel 1 goto failed
-)
-
-call fvm flutter run -d windows
-if errorlevel 1 goto failed
-
-popd
-exit /b 0
-
-:prepare_depth
+rem The 0.13 CMake configure step prepares Depth on every Windows build.
 set "cmake_dir="
 where cmake >nul 2>&1
 if errorlevel 1 (
@@ -42,10 +30,14 @@ if defined cmake_dir set "PATH=%cmake_dir%;%PATH%"
 where cmake >nul 2>&1
 if errorlevel 1 (
     echo CMake was not found. Install the Visual Studio C++ CMake tools or add CMake to PATH.
-    exit /b 1
+    goto failed
 )
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "third\depth-native\prepare-product-windows.ps1"
-exit /b %errorlevel%
+
+call fvm flutter run -d windows
+if errorlevel 1 goto failed
+
+popd
+exit /b 0
 
 :failed
 set "exit_code=%errorlevel%"

@@ -9,6 +9,7 @@ import 'dart:math' as math;
 import 'bake.dart';
 import 'control_edit.dart';
 import '../../models/director/pose.dart';
+import '../../models/director/local_prop.dart';
 import '../../models/director/properties.dart';
 
 import 'package:flutter/foundation.dart';
@@ -232,22 +233,34 @@ class CommandHistory extends ChangeNotifier {
     return document.objects.last['id'];
   }
 
-  void addObject(String geometry, String name, {String? catalogId}) {
+  void addLocalProp(LocalProp prop) =>
+      _addObject(prop.geometry, prop.name, localSize: prop.size);
+
+  void addObject(String geometry, String name, {String? catalogId}) =>
+      _addObject(geometry, name, catalogId: catalogId);
+
+  void _addObject(
+    String geometry,
+    String name, {
+    String? catalogId,
+    List<double>? localSize,
+  }) {
     execute((j) {
       final actor = actorGeometries.contains(geometry);
-      final prop = propPresets.where((p) => p.geometry == geometry).firstOrNull;
+      final prop = propByGeometry(geometry);
       (j['objects'] as List).add({
         'id': const Uuid().v4(),
         'kind': actor ? 'actor' : 'prop',
         'name': name,
         'catalog_id': ?catalogId,
         'geometry_key': geometry,
+        'local_size_m': ?localSize,
         'position': prop?.defaultPosition ?? [0, 0, 0],
         'rotation': [0, 0, 0, 1],
         'scale': [1, 1, 1],
         'color': actor
             ? '#4477AA'
-            : propModelAssets.containsKey(geometry)
+            : localSize != null || propModelAssets.containsKey(geometry)
             ? '#FFFFFF'
             : '#999999',
         'pose': actor ? ActorPose.standing().toJson() : 'none',
@@ -689,7 +702,53 @@ class CommandHistory extends ChangeNotifier {
   bool timelineVisible = true;
   bool autoKey = false;
 
+  Json _prop(Json document, String id) {
+    final object = (document['objects'] as List)
+        .where((o) => o['id'] == id)
+        .firstOrNull;
+    if (object == null || object['kind'] != 'prop') {
+      invalid('prop_id', 'prop_required');
+    }
+    return object;
+  }
+
+  /// 起始帧标识一段挂载；同帧修改挂点或局部变换不会生成额外片段。
+  void attachProp(String id, Json link) => execute((j) {
+    final prop = _prop(j, id);
+    final links = (prop['attachments'] ??= <Json>[]) as List;
+    final start = number(
+      link['start_frame'],
+      'start_frame',
+      0,
+      document.durationFrames,
+      integer: true,
+    );
+    links.removeWhere((a) => a['start_frame'] == start);
+    links.add(link);
+    links.sort((a, b) => (a['start_frame'] as int).compareTo(b['start_frame']));
+  });
+
+  void detachProp(String id, int frame) => execute((j) {
+    final prop = _prop(j, id);
+    final links = prop['attachments'] as List?;
+    final link = links?.where((a) => _activeAt(a, frame)).firstOrNull;
+    if (link == null || links == null) {
+      invalid('frame', 'not_attached');
+    }
+    if (frame == link['start_frame']) {
+      links.remove(link);
+      if (links.isEmpty) {
+        prop.remove('attachments');
+      }
+    } else {
+      link['end_frame'] = frame;
+    }
+  });
+
   Iterable<Json> _controlsFor(String id, String property) sync* {
+    if (property == 'position' || property == 'rotation') {
+      yield* document.attachmentsFor(id);
+    }
     yield* document.paths.where(
       (p) =>
           p['target_id'] == id &&
@@ -710,19 +769,26 @@ class CommandHistory extends ChangeNotifier {
   }
 
   static bool _activeAt(Json control, int frame) =>
-      frame >= control['start_frame'] && frame < control['end_frame'];
+      frame >= control['start_frame'] &&
+      (control['end_frame'] == null || frame < control['end_frame']);
 
   bool controlled(String id, String property, int frame) =>
       _controlsFor(id, property).any((c) => _activeAt(c, frame));
 
   String? editBlock(String id, String property, int frame) {
     final controls = _controlsFor(id, property).toList();
-    if (controls.any((c) => _activeAt(c, frame))) {
-      return 'controlled_channel';
+    for (final control in controls) {
+      if (_activeAt(control, frame)) {
+        return control.containsKey('bone')
+            ? 'attachment_controlled'
+            : 'controlled_channel';
+      }
     }
     final track = _track(document.toJson(), id, property);
     final animated = track != null || controls.isNotEmpty;
-    final heldControl = controls.any((c) => c['end_frame'] <= frame);
+    final heldControl = controls.any(
+      (c) => c['end_frame'] != null && c['end_frame'] <= frame,
+    );
     if (timelineVisible && !autoKey && track == null && heldControl) {
       return 'add_key_first';
     }
@@ -805,12 +871,13 @@ class CommandHistory extends ChangeNotifier {
   void removePath(String id) => execute(
     (j) => (j['motion_paths'] as List).removeWhere((p) => p['id'] == id),
   );
-  void setCut(int frame, String cameraId) => execute((j) {
+  void setCut(int frame, String cameraId, {String? caption}) => execute((j) {
     final cuts = j['camera_cuts'] as List;
     final prior = cuts.where((c) => c['frame'] == frame).firstOrNull;
     cuts.removeWhere((c) => c['frame'] == frame);
     cuts.add({
       'id': prior?['id'] ?? const Uuid().v4(),
+      'caption': ?(caption ?? prior?['caption']),
       'frame': frame,
       'camera_id': cameraId,
     });

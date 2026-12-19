@@ -98,19 +98,15 @@ extension _StoryboardTools on _AiToolManagerScreenplayMixin {
           await service.requireEpisode(episodeId);
           rows.addAll(await service.episodeClips(episodeId));
         } else {
-          final root = await service.database.screenplayDao.getRoot();
+          final root = await _screenplayQueries.getRoot(_work);
           if (root == null) {
             throw const StoryboardException('source_missing');
           }
-          for (final season in await service.database.screenplayDao.getSeasons(
-            root.id,
-          )) {
-            for (final episode
-                in await service.database.screenplayDao.getEpisodes(
-                  season.id,
-                )) {
-              rows.addAll(await service.episodeClips(episode.id));
-            }
+          for (final episode
+              in await _screenplayQueries.getEpisodesOfScreenplay(
+                _screenplayRef(root.id),
+              )) {
+            rows.addAll(await service.episodeClips(episode.id));
           }
         }
         final filtered = _applyListingFilters(
@@ -160,7 +156,9 @@ extension _StoryboardTools on _AiToolManagerScreenplayMixin {
       }
 
       Future<ProductionToolHost> productionHost() async {
-        final build = operationHost?.production;
+        final build =
+            _currentResourceCallContext?.production ??
+            operationHost?.production;
         if (build == null) {
           throw const ToolOperationException(
             'unavailable',

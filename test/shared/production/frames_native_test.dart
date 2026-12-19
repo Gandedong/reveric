@@ -18,6 +18,9 @@ import 'package:reveric/shared/models/production/asset_content.dart';
 import 'package:reveric/shared/models/editing/document.dart';
 import 'package:reveric/shared/models/production/media.dart';
 import 'package:reveric/shared/services/ai/ffmpeg/command.dart';
+import 'package:reveric/shared/services/ai/media/audio.dart';
+import 'package:reveric/shared/agent/message.dart';
+import 'package:reveric/shared/services/ai/files/attachments.dart';
 import 'package:reveric/shared/services/ai/ffmpeg/arguments.dart';
 import 'package:reveric/shared/services/ai/files/session_files.dart';
 import 'package:reveric/shared/services/editing/render_service.dart';
@@ -84,6 +87,59 @@ class _NativeRunner extends FfmpegRunner {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'editing exports 2K and 4K MP4s in the timeline orientation',
+    () async {
+      final root = await Directory.systemTemp.createTemp('editing-resolution-');
+      final app = AppDatabase.forTest(NativeDatabase.memory());
+      final db = NovelContentDatabase.forTest(NativeDatabase.memory());
+      final runner = _NativeRunner();
+      final library = MediaLibraryService(app, MediaService(runner), root);
+      final renderer = EditingRenderService(
+        EditingService(db, library),
+        runner,
+      );
+      addTearDown(() async {
+        await renderer.dispose();
+        await db.close();
+        await app.close();
+        await root.delete(recursive: true);
+      });
+      for (final (ratio, resolution, width, height) in [
+        ('16:9', '1440p', 2560, 1440),
+        ('9:16', '1440p', 1440, 2560),
+        ('16:9', '2160p', 3840, 2160),
+        ('9:16', '2160p', 2160, 3840),
+      ]) {
+        final doc = EditingDocument.empty(ratio).copyWith(
+          clips: const [
+            EditingClip(
+              id: 'caption',
+              trackId: 'T1',
+              startFrame: 0,
+              durationFrames: 6,
+              content: EditingTextContent(text: '剪辑'),
+            ),
+          ],
+        );
+        final output = await renderer.render(
+          doc,
+          resolution: resolution,
+          cancellation: MediaCancellation(),
+          progress: (_, _) {},
+        );
+        try {
+          expect((output.info.width, output.info.height), (width, height));
+        } finally {
+          await output.dispose();
+        }
+      }
+    },
+    skip: _binary.isEmpty
+        ? 'Set FFMPEG_TEST_BIN for native editing checks.'
+        : false,
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
   test(
     'inspect_audio measures a one-frame cut over music without writing session files',
     () async {
@@ -202,6 +258,54 @@ void main() {
         renderer.inspectAudio(doc, 2, 9, cancellation: MediaCancellation()),
         throwsFormatException,
       );
+      final listen = await command.audioContent(
+        'chat',
+        'audio/tone.wav',
+        {'start_ms': 400, 'end_ms': 700},
+        MediaCancellation(),
+        listen: true,
+      );
+      final wave = await (await files.resolve(
+        listen['file_path'],
+      )).readAsBytes();
+      expect(wave.length, 44 + 300 * 96);
+      final modelContent = await assembleToolResultContent(
+        commandFileResult(listen, files),
+        root: root.path,
+        strictAudio: true,
+      );
+      final clip = modelContent.whereType<AudioBlock>().single;
+      expect(clip.durationMs, 300);
+      expect(base64Decode(clip.data), wave);
+      final data = Int16List.sublistView(wave, 44);
+      expect(data[1000], 0);
+      expect(data[8000].abs(), greaterThan(1000));
+      final solo = await editingAudioContent(
+        files,
+        'chat',
+        renderer,
+        doc,
+        2,
+        7,
+        MediaCancellation(),
+        listen: true,
+        soloClipId: 'burst',
+      );
+      final soloWave = await (await files.resolve(
+        solo['file_path'],
+      )).readAsBytes();
+      final soloData = Int16List.sublistView(soloWave, 44);
+      expect(soloData.length, 5 * 2000);
+      expect(soloData[1000], 0);
+      expect(soloData[5000].abs(), greaterThan(1000));
+      expect(soloData[9000], 0);
+      final mixed = await renderer.previewAudio(
+        doc,
+        2,
+        7,
+        cancellation: MediaCancellation(),
+      );
+      expect(Int16List.sublistView(mixed)[1000].abs(), greaterThan(100));
     },
     skip: _binary.isEmpty
         ? 'Set FFMPEG_TEST_BIN for native audio checks.'
@@ -446,6 +550,16 @@ void main() {
           ],
         );
         const positions = [0, 7, 22, 23, 24, 25, 47];
+        final chatFrame = img.decodePng(
+          await renderer.frameAt(doc, 24, cancellation: MediaCancellation()),
+        )!;
+        expect(chatFrame.width, 1280);
+        expect(chatFrame.getPixel(640, 360).b, greaterThan(230));
+        expect(
+          chatFrame.any((pixel) => pixel.r > 200 && pixel.g > 200),
+          isTrue,
+          reason: 'The frame at the cut must include the subtitle.',
+        );
         final sheet = await renderer.frames(
           doc,
           positions,

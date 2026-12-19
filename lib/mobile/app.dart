@@ -1,4 +1,4 @@
-// 职责: 移动端应用壳 — 底部 Tab 导航（小说/剧本/助手/设置），PageView 切换动效 + KeepAlive 保活各 Tab。
+// 职责: 移动端应用壳 — 底部 Tab 导航，PageView 切换动效 + KeepAlive 保活各 Tab。
 // 关联文件:
 //   lib/mobile/widgets/tab_bar.dart
 //   lib/mobile/providers/tab_providers.dart
@@ -24,7 +24,8 @@ import '../shared/widgets/guide/tour.dart';
 import '../shared/widgets/guide/trigger.dart';
 import 'features/agent_skills/global_skill_setup_page.dart';
 import 'pages/ai_providers_settings_page.dart';
-import 'pages/library_page.dart';
+import 'pages/home_page.dart';
+import 'pages/works_page.dart';
 import 'pages/chat_page.dart';
 import 'pages/settings_page.dart';
 import 'pages/subagent_manage_page.dart';
@@ -41,36 +42,65 @@ class MobileApp extends HookConsumerWidget {
     final colors = RevericTheme.colorsOf(context);
     final index = ref.watch(mobileTabIndexProvider);
     final pageController = usePageController(initialPage: index);
-    final tabKeys = useMemoized(() => List.generate(4, (_) => GlobalKey()));
+    final tabKeys = useMemoized(
+      () => List.generate(mobileTabItems.length, (_) => GlobalKey()),
+    );
+    final worksSubTabKeys = useMemoized(
+      () => {
+        contentKindNovel: GlobalKey(),
+        contentKindScreenplay: GlobalKey(),
+        contentKindCanvas: GlobalKey(),
+      },
+    );
     useAutoGuideTour(
       ref: ref,
       tourId: GuideTourId.home,
       buildSteps: (ctx) => [
         GuideStep(
           id: 'mobile_home_novel',
-          targetKey: tabKeys[0],
+          targetKey: worksSubTabKeys[contentKindNovel],
           icon: RevericIcons.menu_book_rounded,
           title: ctx.t(LocaleKeys.onboardingGuideHomeNovelTitle),
           description: ctx.t(LocaleKeys.onboardingGuideHomeNovelBody),
-          onBeforeEnter: () => ref.read(mobileTabIndexProvider.notifier).set(0),
+          onBeforeEnter: () {
+            ref.read(mobileTabIndexProvider.notifier).set(MobileTab.works);
+            ref.read(mobileWorksKindProvider.notifier).set(contentKindNovel);
+          },
         ),
         GuideStep(
           id: 'mobile_home_screenplay',
-          targetKey: tabKeys[1],
+          targetKey: worksSubTabKeys[contentKindScreenplay],
           icon: RevericIcons.movie_outlined,
           title: ctx.t(LocaleKeys.onboardingGuideHomeScreenplayTitle),
           description: ctx.t(
             LocaleKeys.onboardingGuideHomeMobileScreenplayBody,
           ),
-          onBeforeEnter: () => ref.read(mobileTabIndexProvider.notifier).set(1),
+          onBeforeEnter: () {
+            ref.read(mobileTabIndexProvider.notifier).set(MobileTab.works);
+            ref
+                .read(mobileWorksKindProvider.notifier)
+                .set(contentKindScreenplay);
+          },
+        ),
+        GuideStep(
+          id: 'mobile_home_canvas',
+          targetKey: worksSubTabKeys[contentKindCanvas],
+          icon: RevericIcons.flow_arrow,
+          title: ctx.t(LocaleKeys.onboardingGuideHomeCanvasTitle),
+          description: ctx.t(LocaleKeys.onboardingGuideHomeCanvasBody),
+          onBeforeEnter: () {
+            ref.read(mobileTabIndexProvider.notifier).set(MobileTab.works);
+            ref.read(mobileWorksKindProvider.notifier).set(contentKindCanvas);
+          },
         ),
         GuideStep(
           id: 'mobile_home_assistant',
-          targetKey: tabKeys[2],
+          targetKey: tabKeys[MobileTab.assistant],
           icon: RevericIcons.auto_awesome,
           title: ctx.t(LocaleKeys.onboardingGuideHomeMobileAssistantTitle),
           description: ctx.t(LocaleKeys.onboardingGuideHomeMobileAssistantBody),
-          onBeforeEnter: () => ref.read(mobileTabIndexProvider.notifier).set(2),
+          onBeforeEnter: () =>
+              ref.read(mobileTabIndexProvider.notifier).set(MobileTab.assistant),
           childTours: const [
             GuideTourId.aiProviders,
             GuideTourId.skills,
@@ -79,18 +109,19 @@ class MobileApp extends HookConsumerWidget {
         ),
         GuideStep(
           id: 'mobile_home_settings',
-          targetKey: tabKeys[3],
+          targetKey: tabKeys[MobileTab.settings],
           icon: RevericIcons.settings_outlined,
           title: ctx.t(LocaleKeys.onboardingGuideHomeMobileSettingsTitle),
           description: ctx.t(LocaleKeys.onboardingGuideHomeMobileSettingsBody),
-          onBeforeEnter: () => ref.read(mobileTabIndexProvider.notifier).set(3),
+          onBeforeEnter: () =>
+              ref.read(mobileTabIndexProvider.notifier).set(MobileTab.settings),
         ),
       ],
       onClosed: (completed) {
         if (!completed) {
           return;
         }
-        ref.read(mobileTabIndexProvider.notifier).set(0);
+        ref.read(mobileTabIndexProvider.notifier).set(MobileTab.home);
       },
     );
     final followUpRoute = useRef<Route<void>?>(null);
@@ -157,15 +188,11 @@ class MobileApp extends HookConsumerWidget {
       body: PageView(
         controller: pageController,
         physics: const NeverScrollableScrollPhysics(),
-        children: const [
-          _KeepAliveTab(
-            child: MobileLibraryPage(contentKind: contentKindNovel),
-          ),
-          _KeepAliveTab(
-            child: MobileLibraryPage(contentKind: contentKindScreenplay),
-          ),
-          _KeepAliveTab(child: MobileChatPage()),
-          _KeepAliveTab(child: SettingsPage()),
+        children: [
+          const _KeepAliveTab(child: MobileHomePage()),
+          _KeepAliveTab(child: MobileWorksPage(subTabKeys: worksSubTabKeys)),
+          const _KeepAliveTab(child: MobileChatPage()),
+          const _KeepAliveTab(child: SettingsPage()),
         ],
       ),
       bottomNavigationBar: MobileTabBar(

@@ -4,7 +4,7 @@
 //   lib/desktop/features/canvas/widgets/canvas_flow_adapter.dart
 //   lib/desktop/features/canvas/widgets/canvas_sticky_editor.dart
 //   lib/desktop/features/canvas/edit_session.dart
-//   lib/desktop/features/canvas/canvas_palette.dart
+//   lib/shared/widgets/canvas/canvas_palette.dart
 //   lib/shared/localization/locale_keys.dart
 //   assets/translations/en/canvas.json
 //   assets/translations/zh-CN/canvas.json
@@ -24,12 +24,13 @@ import 'package:flutter_mobx/flutter_mobx.dart';
 import '../../../../shared/components/reveric_context_menu.dart';
 import '../../../../shared/components/reveric_more_menu_button.dart';
 import '../../../../shared/components/reveric_text_field.dart';
+import '../../../../shared/models/work_ref.dart';
 import '../../../../shared/database/novel_content_database.dart';
 import '../../../../shared/localization/app_localization.dart';
 import '../../../../shared/localization/locale_keys.dart';
 import '../../../../shared/theme/theme.dart';
 import '../../../../third/flow/vyuh_node_flow.dart' as flow;
-import '../canvas_palette.dart';
+import '../../../../shared/widgets/canvas/canvas_palette.dart';
 import '../scene_reference.dart';
 import '../edit_session.dart';
 import '../../../../shared/utils/text_input_composing.dart';
@@ -113,7 +114,7 @@ class CanvasDetailLayer {
   /// 在画布根 Stack 中构建；不能放入 [flow.NodeFlowEditor] 的内部 Stack。
   Widget buildOverlay(
     CanvasFlowController controller, {
-    String? databasePath,
+    WorkRef? work,
     bool ignoreInput = false,
   }) {
     final callbacks = this.callbacks;
@@ -128,7 +129,7 @@ class CanvasDetailLayer {
           callbacks: callbacks,
           content: content,
           pendingEdge: pendingEdge,
-          databasePath: databasePath,
+          work: work,
         ),
       ),
     );
@@ -141,14 +142,14 @@ class _CanvasDetailOverlay extends StatelessWidget {
     required this.callbacks,
     required this.content,
     required this.pendingEdge,
-    this.databasePath,
+    this.work,
   });
 
   final CanvasFlowController controller;
   final CanvasDetailCallbacks callbacks;
   final ({List<CanvasNode> nodes, List<CanvasEdge> edges}) content;
   final CanvasPendingEdge? pendingEdge;
-  final String? databasePath;
+  final WorkRef? work;
 
   /// 连线编辑器宽度。
   static const double _edgeEditorWidth = 248;
@@ -192,7 +193,7 @@ class _CanvasDetailOverlay extends StatelessWidget {
                   isInvalid: flowNode.data.isInvalid,
                   content: content,
                   callbacks: callbacks,
-                  databasePath: databasePath,
+                  work: work,
                 ),
               ),
             );
@@ -277,14 +278,14 @@ class _NodeDetailPanel extends StatelessWidget {
     required this.isInvalid,
     required this.content,
     required this.callbacks,
-    this.databasePath,
+    this.work,
   });
 
   final CanvasNode node;
   final bool isInvalid;
   final ({List<CanvasNode> nodes, List<CanvasEdge> edges}) content;
   final CanvasDetailCallbacks callbacks;
-  final String? databasePath;
+  final WorkRef? work;
 
   @override
   Widget build(BuildContext context) {
@@ -352,9 +353,9 @@ class _NodeDetailPanel extends StatelessWidget {
               ),
               if (node.refType == canvasNodeRefTypeScreenplayScene &&
                   node.refId != null &&
-                  databasePath != null)
+                  work != null)
                 CanvasSceneReferenceDetails(
-                  databasePath: databasePath!,
+                  work: work!,
                   sceneId: node.refId!,
                   onOpen: callbacks.onOpenScene,
                 ),

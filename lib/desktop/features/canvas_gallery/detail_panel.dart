@@ -4,8 +4,8 @@
 //   lib/desktop/features/canvas_gallery/gallery_frame.dart
 //   lib/desktop/widgets/ai/chat/header.dart
 //   lib/desktop/widgets/ai/chat/composer.dart
-//   lib/desktop/features/production/composer_toolbar.dart
-//   lib/desktop/features/production/input_preview.dart
+//   lib/shared/widgets/production/composer_toolbar.dart
+//   lib/shared/widgets/production/input_preview.dart
 //   lib/shared/localization/locale_keys.dart
 //   assets/translations/en/common.json
 //   assets/translations/zh-CN/common.json
@@ -36,7 +36,7 @@ import '../../../shared/localization/locale_keys.dart';
 import '../../../shared/models/audio/settings.dart';
 import '../../../shared/models/video/request.dart';
 import '../../../shared/providers/ai_providers.dart'
-    show AiChatRuntimeState, AiChatSessionState;
+    show AiChatSessionState;
 import '../../../shared/services/production/canvas_package.dart';
 import '../../../shared/services/production/canvas_service.dart';
 import '../../../shared/theme/theme.dart';
@@ -46,18 +46,18 @@ import '../../../shared/widgets/ai/chat/ui_message.dart';
 import '../../../shared/widgets/app_background.dart';
 import '../../widgets/ai/chat/header.dart';
 import '../../widgets/ai/chat/session_switcher.dart';
-import '../canvas/widgets/glass.dart';
-import '../editing/canvas_shell.dart' show CanvasEditingScope;
-import '../production/composer_toolbar.dart';
-import '../production/editing_node.dart' show previewProductionEditing;
-import '../production/input_preview.dart';
-import '../production/popover.dart';
-import '../production/prompt_controller.dart';
-import '../production/prompt_field.dart';
-import '../production/spec_panel.dart';
-import '../production/style_button.dart';
-import '../production/support.dart';
-import '../production/view/panorama_actions.dart';
+import '../../../shared/widgets/canvas/glass.dart';
+import '../../../shared/widgets/editing/canvas_shell.dart' show CanvasEditingScope;
+import '../../../shared/widgets/production/composer_toolbar.dart';
+import '../../../shared/widgets/production/editing_node.dart' show previewProductionEditing;
+import '../../../shared/widgets/production/input_preview.dart';
+import '../../../shared/widgets/production/popover.dart';
+import '../../../shared/widgets/production/prompt_controller.dart';
+import '../../../shared/widgets/production/prompt_field.dart';
+import '../../../shared/widgets/production/spec_panel.dart';
+import '../../../shared/widgets/production/style_button.dart';
+import '../../../shared/widgets/production/support.dart';
+import '../../../shared/widgets/production/view/panorama_actions.dart';
 import 'gallery_frame.dart';
 
 /// 复用普通画布聊天外观的只读对话面板，放进 `FloatingAiChat(readOnly: true)`。
@@ -127,7 +127,7 @@ class GalleryFloatingChatPanel extends HookConsumerWidget {
               model: summary.model,
               agentSlug: summary.agentSlug,
             ),
-            runtimeState: const AiChatRuntimeState(),
+            runtimeState: null,
             readOnly: true,
             readOnlySessions: switcherItems,
             activeSessionId: summary.id,

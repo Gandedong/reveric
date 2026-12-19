@@ -2,6 +2,7 @@
 // 关联文件:
 //   lib/shared/widgets/stable_selection_area.dart
 //   lib/shared/widgets/ai/chat/chat_message_parts.dart
+//   lib/shared/widgets/ai/chat/inline_image.dart
 //   lib/shared/widgets/ai/council/message_card.dart
 //   lib/shared/widgets/ai/council/summary_card.dart
 //   lib/shared/localization/locale_keys.dart
@@ -18,7 +19,10 @@ import '../../localization/locale_keys.dart';
 import '../../logger/app_logger.dart';
 import '../../theme/theme.dart';
 import '../stable_selection_area.dart';
+import 'chat/inline_image.dart';
 import 'markdown_code_block.dart';
+
+export 'chat/inline_image.dart' show ChatImageScope;
 
 final _log = AppLogger.forModule('AiMarkdown');
 
@@ -63,6 +67,7 @@ class AiMarkdownText extends StatelessWidget {
     required this.style,
     this.selectable = true,
     this.loadInlineImages = true,
+    this.imageScope,
     this.maxLines,
     this.overflow,
   });
@@ -73,6 +78,7 @@ class AiMarkdownText extends StatelessWidget {
   /// false 时内容不可选中：内容仍在流式增长，框架选区索引会失稳崩溃。
   final bool selectable;
   final bool loadInlineImages;
+  final ChatImageScope? imageScope;
   final int? maxLines;
   final TextOverflow? overflow;
 
@@ -81,18 +87,23 @@ class AiMarkdownText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scope = imageScope;
     final markdown = GptMarkdownTheme(
-      gptThemeData: _buildMarkdownTheme(context, style),
+      gptThemeData: buildMarkdownTheme(context, style),
       child: GptMarkdown(
         _normalizeFullwidthDigits(content.trim()),
+        // Markdown 缓存不比较 imageBuilder，切换会话或只读模式时需重建图片。
+        key: ValueKey((loadInlineImages, scope)),
         textDirection: Directionality.of(context),
         style: style,
         maxLines: maxLines,
         overflow: overflow,
         codeBuilder: buildMarkdownCodeBlock,
-        imageBuilder: loadInlineImages
+        imageBuilder: !loadInlineImages
+            ? (_, _, _, _) => const SizedBox.shrink()
+            : scope == null
             ? null
-            : (_, _, _, _) => const SizedBox.shrink(),
+            : chatImageBuilder(scope),
         onLinkTap: (url, _) => unawaited(_openWebLink(context, url)),
       ),
     );
@@ -104,7 +115,7 @@ class AiMarkdownText extends StatelessWidget {
   ///    headlineLarge 在窄聊天气泡里比例失调；
   /// 2. 表格表头底色、边框与文字显式绑定主题色，避免深色主题下退化为浅底白字，
   ///    并通过列宽上限让长文本折行而非横向硬截断。
-  static GptMarkdownThemeData _buildMarkdownTheme(
+  static GptMarkdownThemeData buildMarkdownTheme(
     BuildContext context,
     TextStyle bodyStyle,
   ) {

@@ -23,6 +23,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../../shared/localization/app_localization.dart';
 import '../../shared/localization/locale_keys.dart';
+import '../../shared/models/work_ref.dart';
 import '../../shared/providers/novel_providers.dart';
 import '../../shared/theme/theme.dart';
 import '../pages/entry_editor_page.dart';
@@ -42,14 +43,12 @@ class _Entry {
 class MobileSectionPanel extends ConsumerWidget {
   const MobileSectionPanel({
     super.key,
-    required this.databasePath,
     required this.novelId,
     required this.section,
     required this.onCreate,
     this.onRegisterDocumentCreate,
   });
 
-  final String databasePath;
   final String novelId;
   final MobileEditorSection section;
 
@@ -63,15 +62,15 @@ class MobileSectionPanel extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     if (section.isDocument) {
       return MobileDocumentFolderBrowser(
+        key: ValueKey((localWorkRef(novelId), section)),
         novelId: novelId,
-        databasePath: databasePath,
         section: section,
         onRegisterCreate: onRegisterDocumentCreate,
       );
     }
 
     final async = ref.watch(
-      itemsProvider(path: databasePath, type: section.typeValue),
+      itemsProvider((work: localWorkRef(novelId), type: section.typeValue)),
     );
     final entries = async.asData?.value
         .map(
@@ -89,7 +88,6 @@ class MobileSectionPanel extends ConsumerWidget {
         MaterialPageRoute<void>(
           builder: (_) => MobileEntryEditorPage(
             novelId: novelId,
-            databasePath: databasePath,
             section: section,
             entryId: entry.id,
           ),
@@ -102,11 +100,12 @@ class MobileSectionPanel extends ConsumerWidget {
         context,
         title: entry.title,
       );
-      if (!confirmed) {
+      if (!confirmed || !context.mounted) {
         return;
       }
-      final service = ref.read(novelContentServiceProvider(databasePath));
-      await service.deleteItem(entry.id);
+      final work = localWorkRef(novelId);
+      final commands = await ref.read(itemCommandsProvider(work).future);
+      await commands.deleteItem((work: work, itemId: entry.id));
     }
 
     return MobileSectionListScaffold(

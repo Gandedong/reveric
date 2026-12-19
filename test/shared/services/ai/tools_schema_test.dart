@@ -8,7 +8,6 @@ import 'package:reveric/shared/app_config.dart';
 import 'package:drift/native.dart';
 import 'package:reveric/shared/database/app_database.dart';
 import 'package:reveric/shared/services/working_overlay.dart';
-import 'package:reveric/shared/services/novel_actions.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reveric/shared/database/novel_content_database.dart';
 import 'package:reveric/shared/models/canvas_layout.dart'
@@ -17,6 +16,7 @@ import 'package:reveric/shared/services/ai/tools.dart';
 import 'package:reveric/shared/services/novel_content.dart';
 
 import '../../../helpers/resource_contract.dart';
+import '../../../helpers/novel_write_fixture.dart';
 
 void main() {
   test(
@@ -985,7 +985,7 @@ AiToolManager _manager(
 }) {
   final app = AppDatabase.forTest(NativeDatabase.memory());
   addTearDown(app.close);
-  final service = NovelContentService(db);
+  final service = NovelContentService(db, novelId: 'test-work');
   return AiToolManager(
     service,
     contentKind: kind,
@@ -993,7 +993,8 @@ AiToolManager _manager(
     workingOverlayService: WorkingOverlayService(
       db,
       service,
-      novelActionsService: NovelActionsService(app),
+      novelWriteService: buildNovelWriteService(app),
+      readNovel: app.novelDao.get,
     ),
   )..registerAllTools();
 }

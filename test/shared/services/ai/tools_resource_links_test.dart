@@ -12,11 +12,11 @@ import 'package:reveric/shared/database/app_database.dart';
 import 'package:reveric/shared/database/novel_content_database.dart';
 import 'package:reveric/shared/services/ai/prompts/prompt_fragments.dart';
 import 'package:reveric/shared/services/ai/tools.dart';
-import 'package:reveric/shared/services/novel_actions.dart';
 import 'package:reveric/shared/services/novel_content.dart';
 import 'package:reveric/shared/services/working_overlay.dart';
 
 import '../../../helpers/resource_contract.dart';
+import '../../../helpers/novel_write_fixture.dart';
 
 void main() {
   group('AI result path contract', () {
@@ -29,11 +29,12 @@ void main() {
     setUp(() {
       db = NovelContentDatabase.forTest(NativeDatabase.memory());
       appDb = AppDatabase.forTest(NativeDatabase.memory());
-      contentService = NovelContentService(db);
+      contentService = NovelContentService(db, novelId: 'current');
       overlay = WorkingOverlayService(
         db,
         contentService,
-        novelActionsService: NovelActionsService(appDb),
+        novelWriteService: buildNovelWriteService(appDb),
+        readNovel: appDb.novelDao.get,
       );
       toolManager = AiToolManager(
         contentService,
@@ -256,9 +257,7 @@ void main() {
             },
           );
           expect(written['updated'], isTrue, reason: '$written');
-          final stored = (await contentService.documentsService.getDocumentById(
-            id,
-          ))!;
+          final stored = (await db.documentDao.getById(id))!;
           expect(stored.title, '新名');
           expect(stored.content, '新正文');
           expect(stored.category, '新分类');
@@ -293,8 +292,7 @@ void main() {
             await overlay.rollbackCommit(commitId: commitId!),
             RestoreResourceResult.restored,
           );
-          final restored = (await contentService.documentsService
-              .getDocumentById(id))!;
+          final restored = (await db.documentDao.getById(id))!;
           expect(restored.title, '旧名');
           expect(restored.content, '旧正文');
           expect(restored.category, '旧分类');
@@ -527,14 +525,14 @@ void main() {
         name: 'Read',
         input: {
           'path':
-              'outlines/主线/beats/${(await contentService.outlineService.getByTitle('主线'))!.beats.first.id}',
+              'outlines/主线/beats/${(await contentService.outlineReader.getByTitle('主线'))!.beats.first.id}',
         },
         callId: 'call_read_beat_field_tool_links',
       );
 
       expect(
         result['path'],
-        'outlines/主线/beats/${(await contentService.outlineService.getByTitle('主线'))!.beats.first.id}',
+        'outlines/主线/beats/${(await contentService.outlineReader.getByTitle('主线'))!.beats.first.id}',
       );
       expect(result.containsKey('_links'), isFalse);
     });
@@ -553,14 +551,14 @@ void main() {
         name: 'Read',
         input: {
           'path':
-              'outlines/主线/beats/${(await contentService.outlineService.getByTitle('主线'))!.beats.first.id}/status',
+              'outlines/主线/beats/${(await contentService.outlineReader.getByTitle('主线'))!.beats.first.id}/status',
         },
         callId: 'call_read_beat_status_field_tool_links',
       );
 
       expect(
         result['path'],
-        'outlines/主线/beats/${(await contentService.outlineService.getByTitle('主线'))!.beats.first.id}/status',
+        'outlines/主线/beats/${(await contentService.outlineReader.getByTitle('主线'))!.beats.first.id}/status',
       );
       expect(result.containsKey('_links'), isFalse);
     });

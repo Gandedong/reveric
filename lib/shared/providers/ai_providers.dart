@@ -24,9 +24,9 @@ import '../agent/agent.dart';
 import '../agent/client.dart';
 import '../agent/client/trace_headers_http_client.dart'
     show buildTraceSessionHeaders;
-import '../database/novel_content_database.dart';
 import '../models/ai_chat_models.dart';
 import '../models/ai_chat_session_id.dart';
+import '../models/optional.dart';
 import '../models/queued_chat_message.dart';
 import '../models/ai_provider.dart';
 import '../models/ai_session_mode.dart';
@@ -42,7 +42,6 @@ import '../agent/tool_approval.dart';
 import '../services/ai/tools.dart';
 import 'ai_mode_processing.dart';
 import 'canvas_providers.dart';
-import 'maps_providers.dart';
 import 'novel_providers.dart';
 import 'settings_providers.dart';
 import 'plugin_providers.dart';
@@ -283,7 +282,7 @@ class AiChatRuntimeState {
     this.isRequestInFlight = false,
     this.requestSequence = 0,
     this.activeToolExecutions = 0,
-    this.hasPendingNextTurnMessage = false,
+    this.queuedMessage,
     this.isSessionMutationInFlight = false,
     this.isPreparingQueuedMessage = false,
     this.subAgents = const SpawnAgentSessionState(),
@@ -293,7 +292,8 @@ class AiChatRuntimeState {
   final bool isRequestInFlight;
   final int requestSequence;
   final int activeToolExecutions;
-  final bool hasPendingNextTurnMessage;
+  final QueuedChatMessage? queuedMessage;
+  bool get hasPendingNextTurnMessage => queuedMessage?.sendOnNextTurn == true;
   final bool isSessionMutationInFlight;
 
   /// 排队消息的附件正在处理，尚未写入队列；UI 据此禁用发送。
@@ -312,7 +312,7 @@ class AiChatRuntimeState {
     bool? isRequestInFlight,
     int? requestSequence,
     int? activeToolExecutions,
-    bool? hasPendingNextTurnMessage,
+    Optional<QueuedChatMessage?> queuedMessage = const Optional.absent(),
     bool? isSessionMutationInFlight,
     bool? isPreparingQueuedMessage,
     SpawnAgentSessionState? subAgents,
@@ -322,8 +322,7 @@ class AiChatRuntimeState {
       isRequestInFlight: isRequestInFlight ?? this.isRequestInFlight,
       requestSequence: requestSequence ?? this.requestSequence,
       activeToolExecutions: activeToolExecutions ?? this.activeToolExecutions,
-      hasPendingNextTurnMessage:
-          hasPendingNextTurnMessage ?? this.hasPendingNextTurnMessage,
+      queuedMessage: queuedMessage.orElse(this.queuedMessage),
       isSessionMutationInFlight:
           isSessionMutationInFlight ?? this.isSessionMutationInFlight,
       isPreparingQueuedMessage:
@@ -343,34 +342,64 @@ class AiChatRuntime extends _$AiChatRuntime {
   /// 快速开书草稿的 novel_draft remind 每会话仅投递一次的已发标记。
   bool novelDraftRemindSent = false;
 
-  /// 界面离开时 staged 到当前 in-flight agent 下一轮的完整排队消息。
-  ///
-  /// 存在 runtime（processing 期间 keepAlive）而非 panel-scoped store，使得
-  /// 离开 / 折叠聊天界面后，仍存活的 turn 能在下一轮消费它，避免排队内容随
-  /// 面板卸载而静默丢失。
-  QueuedChatMessage? _pendingNextTurnMessage;
+  /// 普通排队与已交给 Agent 下一轮的输入共用一个位置。
+  QueuedChatMessage? get queuedMessage => state.queuedMessage;
+  String? _preparingInputId;
+  void Function(QueuedChatMessage, bool)? _onQueueRemoved;
 
-  /// 供重建后的聊天面板恢复「下一轮发送」横幅；消费仍只允许走 take 方法。
-  QueuedChatMessage? get pendingNextTurnMessage => _pendingNextTurnMessage;
-
-  /// 普通排队消息随会话保留，自动唤醒或离页面后的收尾也能接力。
-  QueuedChatMessage? queuedMessage;
-  bool get isPreparingQueuedMessage => state.isPreparingQueuedMessage;
-  set isPreparingQueuedMessage(bool value) {
-    if (!_disposed && state.isPreparingQueuedMessage != value) {
-      state = state.copyWith(isPreparingQueuedMessage: value);
+  bool reserveQueuedInput(String inputId) {
+    if (queuedMessage != null || _preparingInputId != null) {
+      return false;
     }
+    _preparingInputId = inputId;
+    state = state.copyWith(isPreparingQueuedMessage: true);
+    return true;
   }
 
-  void Function()? onQueuedMessageTaken;
+  /// 清队列或停止可能发生在读取附件期间，旧准备任务不能占用新输入的位置。
+  bool releaseQueuedInput(String inputId) {
+    if (_preparingInputId != inputId) {
+      return false;
+    }
+    _preparingInputId = null;
+    state = state.copyWith(isPreparingQueuedMessage: false);
+    return true;
+  }
 
-  QueuedChatMessage? takeQueuedMessage() {
+  void enqueueMessage(
+    QueuedChatMessage message, {
+    void Function(QueuedChatMessage, bool)? onRemoved,
+  }) {
+    if (queuedMessage != null ||
+        _preparingInputId != null ||
+        message.sessionId != sessionId) {
+      throw StateError('Invalid chat queue insertion');
+    }
+    _onQueueRemoved = onRemoved;
+    state = state.copyWith(queuedMessage: Optional.present(message));
+  }
+
+  QueuedChatMessage? takeQueuedMessage({bool restore = false}) {
     final message = queuedMessage;
-    queuedMessage = null;
-    final onTaken = onQueuedMessageTaken;
-    onQueuedMessageTaken = null;
-    onTaken?.call();
+    if (message == null) {
+      return null;
+    }
+    final onRemoved = _onQueueRemoved;
+    _onQueueRemoved = null;
+    state = state.copyWith(queuedMessage: const Optional.present(null));
+    onRemoved?.call(message, restore);
     return message;
+  }
+
+  QueuedChatMessage? clearQueuedMessage({bool restore = false}) {
+    final preparing = _preparingInputId;
+    if (preparing != null) {
+      releaseQueuedInput(preparing);
+    }
+    if (state.hasPendingNextTurnMessage) {
+      agent?.stageNextTurn('queued_chat', null);
+    }
+    return takeQueuedMessage(restore: restore);
   }
 
   /// 本 runtime 借用的主 client http.Client 租约池。
@@ -386,6 +415,9 @@ class AiChatRuntime extends _$AiChatRuntime {
       <int, Completer<void>>{};
   final Map<String, PendingAskUser> pendingAskUserRequests =
       <String, PendingAskUser>{};
+  final _answered = <(int, String, String), bool>{};
+  bool? questionExpired(int run, String instance, String call) =>
+      _answered[(run, instance, call)];
   KeepAliveLink? _processingKeepAliveLink;
   KeepAliveLink? _sessionMutationKeepAliveLink;
   late SpawnAgentSessionRuns subAgents;
@@ -713,8 +745,7 @@ class AiChatRuntime extends _$AiChatRuntime {
       operations.state.runs.map((run) => run.sourceTurnId).toSet(),
     );
     try {
-      takeQueuedMessage();
-      clearPendingNextTurnMessage();
+      clearQueuedMessage();
       cancelRequest(state.requestSequence, source: source);
       await Future.wait<void>([children, operationCleanup, ...requests]);
     } finally {
@@ -755,6 +786,12 @@ class AiChatRuntime extends _$AiChatRuntime {
         if (_disposed) {
           return;
         }
+        _answered[(pending.runId, pending.instanceId, request.callId)] =
+            result.resolution != null || result.cancelled;
+        if (_answered.length > 64) {
+          _answered.remove(_answered.keys.first);
+        }
+        state = state.copyWith();
         sessionNotifier.patchAskUserBlockByCallId(
           request.callId,
           blockId: pending.blockId,
@@ -766,6 +803,7 @@ class AiChatRuntime extends _$AiChatRuntime {
       },
     );
     pendingAskUserRequests[request.callId] = pending;
+    state = state.copyWith();
     sessionNotifier.addAskUserBlock(
       AiAskUserBlock(
         id: pending.blockId,
@@ -815,28 +853,19 @@ class AiChatRuntime extends _$AiChatRuntime {
     novelDraftRemindSent = true;
   }
 
-  /// 记录 staged 的下一轮完整消息（配合 agent.stageNextTurn 使用）。
-  void stagePendingNextTurnMessage(QueuedChatMessage message) {
-    _pendingNextTurnMessage = message;
-    state = state.copyWith(hasPendingNextTurnMessage: true);
+  /// 只改变当前排队输入的交付方式，不产生第二份待消费消息。
+  void stagePendingNextTurnMessage() {
+    final message = queuedMessage;
+    if (message == null || message.sendOnNextTurn) {
+      return;
+    }
+    state = state.copyWith(
+      queuedMessage: Optional.present(message.copyWith(sendOnNextTurn: true)),
+    );
   }
 
-  /// 取出并清空 staged 的下一轮完整消息；未 staged 时返回 null。
-  QueuedChatMessage? takePendingNextTurnMessage() {
-    final message = _pendingNextTurnMessage;
-    _pendingNextTurnMessage = null;
-    if (state.hasPendingNextTurnMessage) {
-      state = state.copyWith(hasPendingNextTurnMessage: false);
-    }
-    return message;
-  }
-
-  void clearPendingNextTurnMessage() {
-    _pendingNextTurnMessage = null;
-    if (state.hasPendingNextTurnMessage) {
-      state = state.copyWith(hasPendingNextTurnMessage: false);
-    }
-  }
+  QueuedChatMessage? takePendingNextTurnMessage() =>
+      state.hasPendingNextTurnMessage ? takeQueuedMessage() : null;
 
   void clearAiService(AiClient service) {
     if (activeAiService == service) {
@@ -1021,10 +1050,10 @@ class AiChatRuntime extends _$AiChatRuntime {
     activeAiService = null;
     agentAiService = null;
     novelDraftRemindSent = false;
-    _pendingNextTurnMessage = null;
+    _preparingInputId = null;
+    _answered.clear();
     cancelledRequestIds.clear();
-    queuedMessage = null;
-    onQueuedMessageTaken = null;
+    _onQueueRemoved = null;
     // agent / activeAiService 已销毁，其借用的 client 不会再被使用，归还全部租约。
     // 从未跑过 turn 时 pool 为 null，无需（也不能在 dispose 里）建。
     _httpLeasePool?.dispose();
@@ -2222,9 +2251,6 @@ AiClient? aiService(Ref ref, String? sessionId) {
             novelId: currentWorkId,
           )),
         );
-  final locationsService = novelContentPath == null || novelContentPath.isEmpty
-      ? null
-      : ref.watch(locationsServiceProvider(novelContentPath));
   final imageCallback = currentWorkId == null || currentWorkId.isEmpty
       ? null
       : ref.watch(imageGenerationCallbackProvider(currentWorkId));
@@ -2265,21 +2291,9 @@ AiClient? aiService(Ref ref, String? sessionId) {
       sessionId: sessionTrace.sessionId ?? sessionId,
       sessionMode: sessionTrace.sessionMode.value,
     ),
-    createLocationCallback: locationsService == null
+    createLocationCallback: contentService == null || workingOverlay == null
         ? null
-        : ({
-            required String name,
-            String? description,
-            String? type,
-            String? parentId,
-          }) {
-            return locationsService.createLocation(
-              name: name,
-              description: description ?? '',
-              type: type == null || type.isEmpty ? locationTypeGeneric : type,
-              parentId: parentId,
-            );
-          },
+        : bindLocationCreation(contentService, workingOverlay),
     canvasActivityReporter: (activity) =>
         ref.read(canvasAiActivityProvider.notifier).report(activity),
   );
@@ -2341,9 +2355,6 @@ Future<AiClient?> aiServiceAsync(Ref ref, String? sessionId) async {
             novelId: currentWorkId,
           )),
         );
-  final locationsService = novelContentPath == null || novelContentPath.isEmpty
-      ? null
-      : ref.watch(locationsServiceProvider(novelContentPath));
   final imageCallback = currentWorkId == null || currentWorkId.isEmpty
       ? null
       : ref.watch(imageGenerationCallbackProvider(currentWorkId));
@@ -2384,21 +2395,9 @@ Future<AiClient?> aiServiceAsync(Ref ref, String? sessionId) async {
       sessionId: sessionTrace.sessionId ?? sessionId,
       sessionMode: sessionTrace.sessionMode.value,
     ),
-    createLocationCallback: locationsService == null
+    createLocationCallback: contentService == null || workingOverlay == null
         ? null
-        : ({
-            required String name,
-            String? description,
-            String? type,
-            String? parentId,
-          }) {
-            return locationsService.createLocation(
-              name: name,
-              description: description ?? '',
-              type: type == null || type.isEmpty ? locationTypeGeneric : type,
-              parentId: parentId,
-            );
-          },
+        : bindLocationCreation(contentService, workingOverlay),
     canvasActivityReporter: (activity) =>
         ref.read(canvasAiActivityProvider.notifier).report(activity),
   );

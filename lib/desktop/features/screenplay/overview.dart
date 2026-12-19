@@ -1,7 +1,7 @@
 // 职责: 桌面剧本概览区域 — 组合页头、继续写作、故事简介与分集看板或各季摘要。
 // 关联文件:
 //   lib/desktop/widgets/workspace/novel_workspace_panel.dart
-//   lib/desktop/features/screenplay/chrome.dart
+//   lib/shared/widgets/screenplay/chrome.dart
 //   lib/shared/providers/screenplay_providers.dart
 //   lib/shared/providers/screenplay_workspace_state_provider.dart
 //   lib/shared/localization/locale_keys.dart
@@ -24,11 +24,12 @@ import '../../../shared/database/novel_content_database.dart'
     show ScreenplayEpisodeRow, ScreenplaySeasonRow;
 import '../../../shared/localization/app_localization.dart';
 import '../../../shared/localization/locale_keys.dart';
+import '../../../shared/models/work_ref.dart';
 import '../../../shared/providers/screenplay_providers.dart';
 import '../../../shared/providers/screenplay_workspace_state_provider.dart';
 import '../../../shared/theme/theme.dart';
 import 'chips.dart';
-import 'chrome.dart';
+import '../../../shared/widgets/screenplay/chrome.dart';
 import 'overview_cards.dart';
 import 'support.dart';
 
@@ -50,14 +51,12 @@ class ScreenplayOverviewRegion extends HookConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final path = novel.contentDatabasePath!;
+    final work = localWorkRef(novel.id);
     final scope = useState(_OverviewScope.season);
-    final stateProvider = screenplayWorkspaceStateControllerProvider(
-      novel.id,
-      path,
-    );
+    final stateProvider = screenplayWorkspaceStateControllerProvider(work);
     final workspace = ref.watch(stateProvider);
     final seasons =
-        ref.watch(screenplaySeasonsProvider(path, screenplayId)).value ??
+        ref.watch(screenplaySeasonsProvider(work, screenplayId)).value ??
         const <ScreenplaySeasonRow>[];
     final multiSeason = seasons.length > 1;
     final currentSeason = _currentSeason(seasons, workspace.seasonId);
@@ -65,7 +64,7 @@ class ScreenplayOverviewRegion extends HookConsumerWidget {
     final overview = ref
         .watch(
           screenplayOverviewProvider(
-            path,
+            work,
             screenplayId,
             seasonId: scoped ? currentSeason?.id : null,
           ),
@@ -74,7 +73,7 @@ class ScreenplayOverviewRegion extends HookConsumerWidget {
     final episodesBySeason = <String, List<ScreenplayEpisodeRow>>{
       for (final season in seasons)
         season.id:
-            ref.watch(screenplayEpisodesProvider(path, season.id)).value ??
+            ref.watch(screenplayEpisodesProvider(work, season.id)).value ??
             const <ScreenplayEpisodeRow>[],
     };
     final scopedEpisodes = scoped
@@ -113,7 +112,6 @@ class ScreenplayOverviewRegion extends HookConsumerWidget {
                 const SizedBox(height: RevericSpacing.x3l),
                 ScreenplayContinueCard(
                   novelId: novel.id,
-                  path: path,
                   episode: currentEpisode,
                 ),
               ],
@@ -148,7 +146,7 @@ class ScreenplayOverviewRegion extends HookConsumerWidget {
               const SizedBox(height: RevericSpacing.x3l),
               if (multiSeason && !scoped)
                 _SeasonSummaryCard(
-                  path: path,
+                  work: work,
                   screenplayId: screenplayId,
                   seasons: seasons,
                   episodesBySeason: episodesBySeason,
@@ -297,7 +295,7 @@ class _OverviewHeader extends StatelessWidget {
 /// 各季摘要 —— 只在多季 + 看整部剧集时出现，每一行都能直接进那一季。
 class _SeasonSummaryCard extends ConsumerWidget {
   const _SeasonSummaryCard({
-    required this.path,
+    required this.work,
     required this.screenplayId,
     required this.seasons,
     required this.episodesBySeason,
@@ -305,7 +303,7 @@ class _SeasonSummaryCard extends ConsumerWidget {
     required this.onSelectSeason,
   });
 
-  final String path;
+  final WorkRef work;
   final String screenplayId;
   final List<ScreenplaySeasonRow> seasons;
   final Map<String, List<ScreenplayEpisodeRow>> episodesBySeason;
@@ -330,7 +328,7 @@ class _SeasonSummaryCard extends ConsumerWidget {
         children: [
           for (final season in seasons)
             _SeasonSummaryRow(
-              path: path,
+              work: work,
               screenplayId: screenplayId,
               season: season,
               episodeCount: episodesBySeason[season.id]?.length ?? 0,
@@ -346,7 +344,7 @@ class _SeasonSummaryCard extends ConsumerWidget {
 
 class _SeasonSummaryRow extends ConsumerWidget {
   const _SeasonSummaryRow({
-    required this.path,
+    required this.work,
     required this.screenplayId,
     required this.season,
     required this.episodeCount,
@@ -355,7 +353,7 @@ class _SeasonSummaryRow extends ConsumerWidget {
     required this.onTap,
   });
 
-  final String path;
+  final WorkRef work;
   final String screenplayId;
   final ScreenplaySeasonRow season;
   final int episodeCount;
@@ -369,7 +367,7 @@ class _SeasonSummaryRow extends ConsumerWidget {
     final typo = RevericTheme.typographyOf(context);
     final stats = ref
         .watch(
-          screenplayOverviewProvider(path, screenplayId, seasonId: season.id),
+          screenplayOverviewProvider(work, screenplayId, seasonId: season.id),
         )
         .value;
     return InkWell(

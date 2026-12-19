@@ -19,6 +19,7 @@
 //   .agents/rules/i18n.md
 
 import 'package:drift/native.dart';
+import 'package:reveric/shared/models/work_ref.dart';
 import 'package:reveric/shared/services/initialization/collection_seeds.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
@@ -63,7 +64,9 @@ void main() {
           ProviderScope(
             overrides: [
               appDatabaseProvider.overrideWithValue(db),
-              novelsProvider.overrideWith((ref) => Stream.value([_novel()])),
+              novelsProvider(
+                localSource,
+              ).overrideWith((ref) => Stream.value([_novel()])),
             ],
             child: const MobileLibraryPage(contentKind: contentKindNovel),
           ),
@@ -103,9 +106,9 @@ void main() {
         ProviderScope(
           overrides: [
             appDatabaseProvider.overrideWithValue(db),
-            novelsProvider.overrideWith(
-              (ref) => Stream.value([_novel(wordCount: 37000)]),
-            ),
+            novelsProvider(
+              localSource,
+            ).overrideWith((ref) => Stream.value([_novel(wordCount: 37000)])),
           ],
           child: const MobileLibraryPage(contentKind: contentKindNovel),
         ),
@@ -194,19 +197,20 @@ void main() {
       _wrap(
         ProviderScope(
           overrides: [
-            novelCollectionsProvider.overrideWith((ref) => Stream.value([])),
+            novelCollectionsProvider(
+              localSource,
+            ).overrideWith((ref) => Stream.value([])),
             chapterTreeProvider(
-              'reading_test_db',
+              localWorkRef('reading_test_novel'),
             ).overrideWith((ref) => Stream.value([_chapter()])),
-            chapterContentByIdProvider(
-              path: 'reading_test_db',
+            chapterContentByIdProvider((
+              work: localWorkRef('reading_test_novel'),
               chapterId: 'chapter_test',
-            ).overrideWith((ref) => Stream.value(_chapter())),
+            )).overrideWith((ref) => Stream.value(_chapter())),
           ],
           child: const MobileReadingPage(
             novelId: 'reading_test_novel',
             novelTitle: 'A long work title',
-            databasePath: 'reading_test_db',
           ),
         ),
       ),

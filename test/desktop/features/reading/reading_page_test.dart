@@ -12,6 +12,7 @@
 //   .agents/rules/desktop-window-frame.md
 //   .agents/rules/i18n.md
 
+import 'package:reveric/shared/models/work_ref.dart';
 import 'dart:async';
 
 import 'package:drift/native.dart';
@@ -213,26 +214,26 @@ Future<void> _pumpReadingPage(
           readingFontSizeProvider.overrideWithValue(30),
           readingMarginProvider.overrideWithValue(24),
           characterProfilesProvider(
-            'reading_test_db',
+            localWorkRef('reading_test_novel'),
           ).overrideWith((ref) => Stream.value(const [])),
-          chapterTreeProvider('reading_test_db').overrideWith(
+          chapterTreeProvider(localWorkRef('reading_test_novel')).overrideWith(
             // 章号只由章节树计算；正文详情直查原表，chapterNum 为空。
             (ref) => Stream.value([
               _chapter(content: '', chapterNum: 7),
               if (secondChapter != null) _secondChapter(),
             ]),
           ),
-          chapterContentByIdProvider(
-            path: 'reading_test_db',
+          chapterContentByIdProvider((
+            work: localWorkRef('reading_test_novel'),
             chapterId: 'chapter_test',
-          ).overrideWith(
+          )).overrideWith(
             (ref) => Stream.value(_chapter(content: 'Reader content')),
           ),
           if (secondChapter != null)
-            chapterContentByIdProvider(
-              path: 'reading_test_db',
+            chapterContentByIdProvider((
+              work: localWorkRef('reading_test_novel'),
               chapterId: 'chapter_two',
-            ).overrideWith((ref) => secondChapter),
+            )).overrideWith((ref) => secondChapter),
         ],
         child: DesktopReadingPage(
           novelId: 'reading_test_novel',

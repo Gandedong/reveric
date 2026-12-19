@@ -7,7 +7,7 @@
 //   lib/desktop/features/canvas/widgets/canvas_edge_flow_highlight.dart
 //   lib/desktop/features/canvas/widgets/canvas_ai_focus_layer.dart
 //   lib/desktop/features/canvas/canvas_ai_director.dart
-//   lib/desktop/features/canvas/canvas_palette.dart
+//   lib/shared/widgets/canvas/canvas_palette.dart
 //   lib/shared/services/canvas_service.dart
 //   lib/shared/providers/canvas_providers.dart
 //   lib/shared/widgets/app_background.dart
@@ -29,6 +29,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
+import '../../../../shared/models/work_ref.dart';
 import '../../../../shared/database/novel_content_database.dart';
 import '../../../../shared/localization/app_localization.dart';
 import '../../../../shared/localization/locale_keys.dart';
@@ -38,7 +39,7 @@ import '../../../../shared/theme/theme.dart';
 import '../../../../shared/widgets/app_background.dart';
 import '../../../../third/flow/vyuh_node_flow.dart' as flow;
 import '../canvas_ai_director.dart';
-import '../canvas_palette.dart';
+import '../../../../shared/widgets/canvas/canvas_palette.dart';
 import '../edit_session.dart';
 import '../layout_menu.dart';
 import 'canvas_ai_focus_layer.dart';
@@ -48,8 +49,8 @@ import 'canvas_edge_flow_highlight.dart';
 import 'canvas_edge_grow_effect.dart';
 import 'canvas_flow_adapter.dart';
 import 'canvas_node_widget.dart';
-import 'floating_cluster.dart';
-import 'zoom_control.dart';
+import '../../../../shared/widgets/canvas/floating_cluster.dart';
+import '../../../../shared/widgets/canvas/zoom_control.dart';
 
 /// 画布工作区：DB 是唯一真相源，flow Controller 是 UI 状态。
 ///
@@ -66,6 +67,7 @@ class CanvasBoard extends HookConsumerWidget {
   const CanvasBoard({
     super.key,
     required this.canvasId,
+    required this.work,
     required this.databasePath,
     required this.controller,
     required this.detailLayer,
@@ -84,6 +86,7 @@ class CanvasBoard extends HookConsumerWidget {
   });
 
   final String canvasId;
+  final WorkRef work;
   final String databasePath;
   final CanvasFlowController controller;
 
@@ -521,10 +524,10 @@ class CanvasBoard extends HookConsumerWidget {
             if (editSession case final session?) {
               session.writeInBackground(
                 'delete:${connection.id}',
-                () => service.hardDeleteEdge(connection.id),
+                () => service.softDeleteEdge(connection.id),
               );
             } else {
-              unawaited(service.hardDeleteEdge(connection.id));
+              unawaited(service.softDeleteEdge(connection.id));
             }
           },
           onBeforeComplete: (context) {
@@ -629,7 +632,7 @@ class CanvasBoard extends HookConsumerWidget {
             )
           : Future.sync(blocked),
       onDeleteEdge: (edgeId) => editable
-          ? background('delete:$edgeId', () => service.hardDeleteEdge(edgeId))
+          ? background('delete:$edgeId', () => service.softDeleteEdge(edgeId))
           : blocked(),
       onClearSelection: () => controller.clearSelection(),
       onPickPendingEdgeType: (type) {
@@ -698,7 +701,7 @@ class CanvasBoard extends HookConsumerWidget {
                 events: events,
                 nodeBuilder: (context, node) => CanvasNodeCard(
                   node: node,
-                  databasePath: databasePath,
+                  work: work,
                   // 仅新增节点在入场窗口内播放动画。
                   animateEntry: recentEntryNodeIds.value.contains(node.id),
                 ),
@@ -709,7 +712,7 @@ class CanvasBoard extends HookConsumerWidget {
           // 视为画布空白点击并清选中态，导致便签输入框刚点开就消失。
           detailLayer.buildOverlay(
             controller,
-            databasePath: databasePath,
+            work: work,
             ignoreInput: editSession?.editingLocked ?? false,
           ),
           // AI 状态条(顶部居中):把「AI 正在干什么」说成一句人话,并给回跟随开关。

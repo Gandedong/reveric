@@ -18,6 +18,7 @@
 //   .agents/rules/hooks.md
 //   .agents/rules/search-debounce.md
 
+import '../../../../shared/models/work_ref.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -58,6 +59,7 @@ class _ResourceItem {
 /// 设计参考 `designs/desktop/canvas/panels.jsx` 的 `CvResourcePopover`。
 Future<void> showCanvasResourcePicker({
   required BuildContext context,
+  required String novelId,
   required String databasePath,
   required String canvasId,
   required Offset viewportCenter,
@@ -72,6 +74,7 @@ Future<void> showCanvasResourcePicker({
         vertical: RevericSpacing.xl,
       ),
       child: _CanvasResourcePicker(
+        novelId: novelId,
         databasePath: databasePath,
         canvasId: canvasId,
         viewportCenter: viewportCenter,
@@ -83,12 +86,14 @@ Future<void> showCanvasResourcePicker({
 
 class _CanvasResourcePicker extends HookConsumerWidget {
   const _CanvasResourcePicker({
+    required this.novelId,
     required this.databasePath,
     required this.canvasId,
     required this.viewportCenter,
     this.editSession,
   });
 
+  final String novelId;
   final String databasePath;
   final String canvasId;
   final Offset viewportCenter;
@@ -263,35 +268,41 @@ class _CanvasResourcePicker extends HookConsumerWidget {
     }
 
     final characters =
-        ref.watch(characterProfilesProvider(databasePath)).asData?.value ??
+        ref
+            .watch(characterProfilesProvider(localWorkRef(novelId)))
+            .asData
+            ?.value ??
         const <CharacterProfile>[];
     for (final c in characters) {
       add(entityTypeCharacter, c.id, c.name);
     }
 
     final chapters =
-        ref.watch(chaptersProvider(databasePath)).asData?.value ??
+        ref.watch(chapterTreeProvider(localWorkRef(novelId))).asData?.value ??
         const <Chapter>[];
     for (final c in chapters) {
       add(entityTypeChapter, c.id, c.title ?? '');
     }
 
     final foreshadowings =
-        ref.watch(foreshadowingsProvider(databasePath)).asData?.value ??
+        ref
+            .watch(foreshadowingsProvider(localWorkRef(novelId)))
+            .asData
+            ?.value ??
         const <Foreshadowing>[];
     for (final f in foreshadowings) {
       add(entityTypeForeshadowing, f.id, f.title);
     }
 
     final outlines =
-        ref.watch(outlinesProvider(databasePath)).asData?.value ??
+        ref.watch(outlinesProvider(localWorkRef(novelId))).asData?.value ??
         const <OutlineDraft>[];
     for (final o in outlines) {
       add(canvasNodeRefTypeOutline, o.documentId, o.title);
     }
 
     final locations =
-        ref.watch(locationsProvider(databasePath)).asData?.value ??
+        ref.watch(locationsProvider(localWorkRef(novelId))).asData?.value ??
         const <Location>[];
     for (final l in locations) {
       add(entityTypeLocation, l.id, l.name);
@@ -306,7 +317,7 @@ class _CanvasResourcePicker extends HookConsumerWidget {
     ]) {
       final list =
           ref
-              .watch(itemsProvider(path: databasePath, type: type))
+              .watch(itemsProvider((work: localWorkRef(novelId), type: type)))
               .asData
               ?.value ??
           const <Item>[];
@@ -318,7 +329,10 @@ class _CanvasResourcePicker extends HookConsumerWidget {
     final documents =
         ref
             .watch(
-              documentsProvider(path: databasePath, type: documentTypeMaterial),
+              documentsProvider((
+                work: localWorkRef(novelId),
+                type: documentTypeMaterial,
+              )),
             )
             .asData
             ?.value ??
@@ -327,7 +341,9 @@ class _CanvasResourcePicker extends HookConsumerWidget {
       add(canvasNodeRefTypeDocument, d.id, d.title);
     }
 
-    final scenes = ref.watch(canvasSceneReferencesProvider(databasePath)).value;
+    final scenes = ref
+        .watch(canvasSceneReferencesProvider(localWorkRef(novelId)))
+        .value;
     if (scenes != null) {
       final ordered = scenes.values.toList()
         ..sort((a, b) {

@@ -6,6 +6,7 @@
 import 'dart:async';
 
 import 'package:drift/native.dart';
+import 'package:reveric/shared/models/work_ref.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
@@ -87,7 +88,11 @@ void main() {
             )).overrideWith((ref) => display.stream),
           ],
           child: _wrap(
-            CanvasRegion(canvasId: canvasId, databasePath: 'viewport_test'),
+            CanvasRegion(
+              workId: 'work',
+              canvasId: canvasId,
+              databasePath: 'viewport_test',
+            ),
           ),
         ),
       );
@@ -197,6 +202,7 @@ void main() {
             ValueListenableBuilder<int>(
               valueListenable: active,
               builder: (context, index, _) => CanvasBoard(
+                work: localWorkRef('work'),
                 canvasId: index == 0 ? 'first' : 'second',
                 databasePath: 'test_path',
                 controller: controllers[index],
@@ -281,6 +287,7 @@ void main() {
             )),
           ),
           canvasInvalidNodeIdsProvider((
+            work: localWorkRef('work'),
             canvasId: 'test_canvas',
             databasePath: 'test_path',
           )).overrideWith((ref) => const <String>{}),
@@ -290,6 +297,7 @@ void main() {
             width: 1000,
             height: 800,
             child: CanvasBoard(
+              work: localWorkRef('work'),
               canvasId: 'test_canvas',
               databasePath: 'test_path',
               controller: controller,

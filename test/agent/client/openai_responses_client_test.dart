@@ -36,62 +36,192 @@ String _responsesSseEvent(Map<String, dynamic> data) {
       'data: ${jsonEncode(data)}\n\n';
 }
 
+Future<Map<String, dynamic>> _requestBody({
+  required String model,
+  required bool streaming,
+  required List<AgentMessage> messages,
+  AgentConfig? options,
+}) async {
+  Map<String, dynamic>? body;
+  http.Client transport() => MockClient((request) async {
+    body = jsonDecode(request.body) as Map<String, dynamic>;
+    final response = {'id': 'resp_1', 'status': 'completed', 'output': []};
+    return http.Response(
+      streaming
+          ? _responsesSseEvent({
+              'type': 'response.completed',
+              'response': response,
+            })
+          : jsonEncode(response),
+      200,
+      headers: {
+        'content-type': streaming ? 'text/event-stream' : 'application/json',
+      },
+    );
+  });
+  final client = OpenAIResponsesClient(
+    apiKey: 'test',
+    baseUrl: 'https://example.invalid',
+    model: model,
+    httpClient: transport(),
+    streamHttpClientFactory: transport,
+  );
+  if (streaming) {
+    await client.chatStream(messages: messages, options: options).toList();
+  } else {
+    await client.chat(messages: messages, options: options);
+  }
+  return body!;
+}
+
 void main() {
+  test(
+    'Astra keeps input_audio in user content after all parallel tool outputs',
+    () {
+      final client = OpenAIResponsesClient(
+        apiKey: 'test',
+        baseUrl: 'https://example.invalid',
+        model: 'gpt-6.3-astra',
+      );
+      const clip = AudioBlock(
+        data: 'UklGRg==',
+        mimeType: 'audio/wav',
+        durationMs: 3000,
+      );
+      final input = client
+          .buildInputItems([
+            AgentMessage.user(
+              id: 'u1',
+              content: 'Compare',
+              blocks: const [clip],
+            ),
+            AgentMessage.assistant(
+              id: 'a1',
+              content: '',
+              blocks: const [
+                ToolCallBlock(callId: 'call_1', toolName: 'Run', arguments: {}),
+                ToolCallBlock(callId: 'call_2', toolName: 'Run', arguments: {}),
+              ],
+            ),
+            for (final id in ['call_1', 'call_2'])
+              AgentMessage.user(
+                id: id,
+                content: '',
+                type: AgentMessageType.tool_result,
+                blocks: [
+                  ToolResultBlock(
+                    toolCallId: id,
+                    toolName: 'Run',
+                    content: const [TextBlock('ok'), clip],
+                  ),
+                ],
+              ),
+            AgentMessage.user(id: 'u2', content: 'Again'),
+          ])
+          .map((item) => item.toJson())
+          .toList();
+      final expected = {
+        'type': 'input_audio',
+        'audio_url': 'data:audio/wav;base64,UklGRg==',
+      };
+      expect(input.first['content'][1], expected);
+      expect(or.InputContent.fromJson(expected).toJson(), expected);
+      expect(input.map((i) => i['type']), [
+        'message',
+        'function_call',
+        'function_call',
+        'function_call_output',
+        'function_call_output',
+        'message',
+        'message',
+      ]);
+      expect(input[3]['output'], 'ok');
+      expect(input[4]['output'], 'ok');
+      expect(input[5]['role'], 'user');
+      final parts = input[5]['content'] as List;
+      expect(parts[0]['text'], contains('call_1'));
+      expect(parts[1], expected);
+      expect(parts[2]['text'], contains('call_2'));
+      expect(parts[3], expected);
+      expect(input[6]['content'][0]['text'], 'Again');
+    },
+  );
+
   for (final streaming in [false, true]) {
+    for (final (model, developer) in [
+      ('gpt-5.6-sol', false),
+      ('gpt-6-astra', true),
+      ('gpt-6.1-sol', true),
+      ('gpt-6.1-terra', true),
+      ('custom-model', false),
+      ('gpt-6.2-sol', true),
+      ('openai/GPT-6.3-ASTRA-20261211:free', true),
+    ]) {
+      test('Responses system prompt $model stream=$streaming', () async {
+        final body = await _requestBody(
+          model: model,
+          streaming: streaming,
+          messages: [
+            AgentMessage.system(id: 's1', content: 'first'),
+            AgentMessage.system(id: 's2', content: 'second\ud800'),
+            AgentMessage.user(id: 'u', content: 'hi'),
+          ],
+        );
+        const prompt = 'first\nsecond\ufffd';
+        final input = body['input'] as List;
+        if (developer) {
+          expect(body, isNot(contains('instructions')));
+          expect(input, hasLength(2));
+          expect(input.first, {
+            'type': 'message',
+            'role': 'developer',
+            'content': [
+              {'type': 'input_text', 'text': prompt},
+            ],
+          });
+        } else {
+          expect(body['instructions'], prompt);
+          expect(input, hasLength(1));
+        }
+        expect(input.last['role'], 'user');
+        expect(input.last['content'].single['text'], 'hi');
+      });
+    }
+
+    test('Responses omits empty developer prompt stream=$streaming', () async {
+      final body = await _requestBody(
+        model: 'gpt-6.2-astra',
+        streaming: streaming,
+        messages: [AgentMessage.user(id: 'u', content: 'hi')],
+      );
+      expect(body, isNot(contains('instructions')));
+      expect((body['input'] as List).single['role'], 'user');
+    });
+
     for (final (model, enabled, effort, expected) in [
       ('gpt-5.4', true, null, 0.3),
       ('gpt-5.4', false, null, null),
       ('gpt-5.4', true, 'high', null),
       ('gpt-6-sol', true, null, null),
+      ('openai/GPT-7-NEXT:free', true, 'max', null),
     ]) {
       test(
         'Responses temperature $model enabled=$enabled effort=$effort stream=$streaming',
         () async {
-          Map<String, dynamic>? body;
-          http.Client transport() => MockClient((request) async {
-            body = jsonDecode(request.body) as Map<String, dynamic>;
-            final response = {
-              'id': 'resp_1',
-              'status': 'completed',
-              'output': [],
-            };
-            return http.Response(
-              streaming
-                  ? _responsesSseEvent({
-                      'type': 'response.completed',
-                      'response': response,
-                    })
-                  : jsonEncode(response),
-              200,
-              headers: {
-                'content-type': streaming
-                    ? 'text/event-stream'
-                    : 'application/json',
-              },
-            );
-          });
-          final client = OpenAIResponsesClient(
-            apiKey: 'test',
-            baseUrl: 'https://example.invalid',
-            model: model,
-            httpClient: transport(),
-            streamHttpClientFactory: transport,
-          );
-          final messages = [AgentMessage.user(id: 'u', content: 'hi')];
           final options = AgentConfig(
             enableTemperature: enabled,
             temperature: 0.3,
             reasoningEffort: effort,
           );
-          if (streaming) {
-            await client
-                .chatStream(messages: messages, options: options)
-                .toList();
-          } else {
-            await client.chat(messages: messages, options: options);
-          }
-          expect(body!.containsKey('temperature'), expected != null);
-          expect(body!['temperature'], expected);
+          final body = await _requestBody(
+            model: model,
+            streaming: streaming,
+            messages: [AgentMessage.user(id: 'u', content: 'hi')],
+            options: options,
+          );
+          expect(body.containsKey('temperature'), expected != null);
+          expect(body['temperature'], expected);
+          expect(body['reasoning']['effort'], effort);
         },
       );
     }

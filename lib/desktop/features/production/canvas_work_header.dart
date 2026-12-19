@@ -1,7 +1,7 @@
 // 职责: 展示画布作品标题、返回操作与作品默认制作设置，独立提交标题编辑。
 // 关联文件:
 //   lib/desktop/features/production/canvas_work.dart
-//   lib/desktop/features/production/history_region.dart
+//   lib/shared/widgets/production/history_region.dart
 //   lib/shared/localization/locale_keys.dart
 //   assets/translations/en/production.json
 //   assets/translations/zh-CN/production.json
@@ -23,14 +23,16 @@ import '../../../shared/components/reveric_icon_button.dart';
 import '../../../shared/components/reveric_text_field.dart';
 import '../../../shared/localization/app_localization.dart';
 import '../../../shared/localization/locale_keys.dart';
+import '../../../shared/models/optional.dart';
+import '../../../shared/models/work_ref.dart';
 import '../../../shared/providers/novel_providers.dart';
-import '../../../shared/services/novel_actions.dart';
+import '../../../shared/services/novel_write.dart';
 import '../../../shared/theme/theme.dart';
 import '../../widgets/desktop_window_frame.dart';
-import 'history_region.dart';
-import 'spec_panel.dart';
-import 'style_button.dart';
-import 'support.dart';
+import '../../../shared/widgets/production/history_region.dart';
+import '../../../shared/widgets/production/spec_panel.dart';
+import '../../../shared/widgets/production/style_button.dart';
+import '../../../shared/widgets/production/support.dart';
 
 class CanvasWorkHeader extends HookConsumerWidget {
   const CanvasWorkHeader({
@@ -74,12 +76,10 @@ class CanvasWorkHeader extends HookConsumerWidget {
       busy.value = true;
       try {
         await ref
-            .read(novelActionsProvider)
+            .read(novelCommandsProvider(localSource))
             .updateNovel(
-              novel: novel,
-              title: next,
-              description: novel.description,
-              removeCover: false,
+              work: localWorkRef(novel.id),
+              title: Optional.present(next),
             );
         if (context.mounted) {
           editing.value = false;
@@ -279,10 +279,7 @@ class CanvasWorkHeader extends HookConsumerWidget {
                           ),
                           color: colors.borderSubtle,
                         ),
-                        ProductionSpecChip(
-                          path: novel.contentDatabasePath!,
-                          episodeId: '',
-                        ),
+                        ProductionSpecChip(work: localWorkRef(novel.id)),
                       ],
                     ),
                   ),

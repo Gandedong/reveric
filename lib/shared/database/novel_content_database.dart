@@ -84,7 +84,6 @@ const String characterGenderNonBinary = 'non_binary';
 const String characterGenderOther = 'other';
 const String characterGenderUnknown = 'unknown';
 
-const String chapterEmbeddingSyncStatusPending = 'pending';
 const String novelStateStatusIdle = 'idle';
 const String novelStateStatusRunning = 'running';
 const String novelStateStatusPaused = 'paused';
@@ -602,13 +601,6 @@ class Chapters extends Table {
   TextColumn get comments =>
       text().map(const ChapterCommentListConverter()).nullable()();
 
-  TextColumn get embeddingSyncStatus =>
-      text().withDefault(const Constant(chapterEmbeddingSyncStatusPending))();
-
-  DateTimeColumn get embeddingSyncedAt => dateTime().nullable()();
-
-  TextColumn get embeddingSyncModelId => text().nullable()();
-
   DateTimeColumn get createdAt =>
       dateTime().clientDefault(() => DateTime.now())();
 
@@ -1101,8 +1093,7 @@ class CanvasNodes extends Table {
   Set<Column<Object>> get primaryKey => {id};
 }
 
-/// 画布边 — 类型化视觉组织边(不进入 EntityRelations)。
-/// 硬删(与 EntityRelations 一致,边轻量易重建)。
+/// 画布边 — 类型化视觉组织边，断开时保留删除标记。
 class CanvasEdges extends Table {
   TextColumn get id => text()();
 
@@ -1123,13 +1114,11 @@ class CanvasEdges extends Table {
   DateTimeColumn get updatedAt =>
       dateTime().clientDefault(() => DateTime.now())();
 
-  @override
-  Set<Column<Object>> get primaryKey => {id};
+  DateTimeColumn get deletedAt =>
+      dateTime().customConstraint('NOT NULL DEFAULT 0')();
 
   @override
-  List<Set<Column<Object>>> get uniqueKeys => [
-    {canvasId, sourceNodeId, targetNodeId, type},
-  ];
+  Set<Column<Object>> get primaryKey => {id};
 }
 
 class EntityRelations extends Table {
@@ -1218,7 +1207,6 @@ class ScreenplayEpisodes extends Table {
   TextColumn get screenplayId => text()();
   TextColumn get seasonId => text()();
   TextColumn get canvasId => text().nullable()();
-  TextColumn get editingId => text().nullable()();
   IntColumn get episodeNumber => integer()();
   TextColumn get title => text().withDefault(const Constant(''))();
 
@@ -1701,9 +1689,7 @@ class NovelContentDatabase extends _$NovelContentDatabase {
     requireNew: requireNew,
   );
 
-  late final chapterDao = ChapterDao(this);
-
-  static const currentSchemaVersion = 4;
+  static const currentSchemaVersion = 5;
 
   @override
   int get schemaVersion => currentSchemaVersion;
@@ -1717,17 +1703,33 @@ class NovelContentDatabase extends _$NovelContentDatabase {
           productionClips.generateAudio,
         );
       }
-      if (from < 3) {
-        await migrator.createTable(chapterHighlights);
-        await createChapterHighlightsIndex(migrator.database);
-      }
-      if (from < 4) {
-        // The two v3 releases created different tables. Drift uses
-        // CREATE TABLE IF NOT EXISTS, preserving rows from either release.
-        await migrator.createTable(sceneEnvironments);
-        await migrator.createTable(sceneEnvironmentImages);
-        await migrator.createTable(chapterHighlights);
-        await createChapterHighlightsIndex(migrator.database);
+      if (from < 5) {
+        try {
+          await transaction(() async {
+            // 团队 v4 已有环境表，但仍沿用 v3 的剪辑、连线和章节结构。
+            // 官方 v4 已迁移连线，不能再次重建并丢失软删除记录。
+            if (from < 4 ||
+                !await tableHasColumn(this, 'canvas_edges', 'deleted_at')) {
+              await _migrateEpisodeEditings();
+              await _migrateCanvasEdges(migrator);
+              await _dropChapterEmbeddingColumns();
+            }
+            // 两种 v3 分别带有高亮或场景环境。只补缺表，保留已有记录。
+            await migrator.createTable(chapterHighlights);
+            await createChapterHighlightsIndex(migrator.database);
+            await migrator.createTable(sceneEnvironments);
+            await migrator.createTable(sceneEnvironmentImages);
+          });
+        } catch (error, stackTrace) {
+          _log.error(
+            '[DB] ALTER screenplay_episodes/canvas_edges/chapter_nodes '
+            'CREATE chapter_highlights/scene_environments/scene_environment_images '
+            'schema=$from->$to',
+            error: error,
+            stackTrace: stackTrace,
+          );
+          rethrow;
+        }
       }
     },
     onCreate: (migrator) async {
@@ -1749,7 +1751,87 @@ class NovelContentDatabase extends _$NovelContentDatabase {
     },
   );
 
-  /// 首次建库时创建章节查询视图。
+  Future<void> _migrateCanvasEdges(Migrator migrator) async {
+    await migrator.addColumnIfMissing(canvasEdges, canvasEdges.deletedAt);
+    await customStatement('DROP INDEX IF EXISTS canvas_edges_unique');
+    // 重建以移除旧的表级唯一约束，允许已断开的端点重新连线。
+    await migrator.alterTable(TableMigration(canvasEdges));
+    await createCanvasEdgeIndexes(this);
+  }
+
+  Future<void> _dropChapterEmbeddingColumns() async {
+    await customStatement('DROP VIEW IF EXISTS chapters');
+    for (final column in const [
+      'embedding_sync_status',
+      'embedding_synced_at',
+      'embedding_sync_model_id',
+    ]) {
+      if (await tableHasColumn(this, 'chapter_nodes', column)) {
+        await customStatement('ALTER TABLE chapter_nodes DROP COLUMN $column');
+      }
+    }
+    await _createTreeView();
+  }
+
+  /// 将已有制作画布的剪辑引用迁移为节点，保留原工程和修订。
+  Future<void> _migrateEpisodeEditings() => transaction(() async {
+    if (!await tableHasColumn(this, 'screenplay_episodes', 'editing_id')) {
+      return;
+    }
+    final linked = await customSelect(
+      'SELECT c.id AS canvas_id, v.id AS editing_id, v.title '
+      'FROM screenplay_episodes e '
+      'JOIN video_editings v ON v.id = e.editing_id AND v.deleted_at = 0 '
+      'JOIN canvases c ON c.id = e.canvas_id AND c.deleted_at = 0 '
+      "AND c.kind = 'production' WHERE e.deleted_at = 0",
+    ).get();
+
+    for (final row in linked) {
+      final canvasId = row.read<String>('canvas_id');
+      final editingId = row.read<String>('editing_id');
+      final nodes = await canvasDao.getNodesByCanvas(canvasId);
+      if (nodes.any(
+        (node) =>
+            node.type == canvasNodeTypeEditing && node.editingId == editingId,
+      )) {
+        continue;
+      }
+      var x = 360.0;
+      for (final node in nodes) {
+        final right = node.x + (node.width ?? 300) + 120;
+        if (right > x) {
+          x = right;
+        }
+      }
+      await insertWithShortEntityId(
+        type: ShortEntityIdType.canvasNode,
+        tableName: 'canvas_nodes',
+        idExists: canvasDao.nodeIdExists,
+        insert: (id) => into(canvasNodes).insert(
+          CanvasNodesCompanion.insert(
+            id: id,
+            canvasId: canvasId,
+            type: const Value(canvasNodeTypeEditing),
+            refType: const Value(canvasNodeRefTypeEditing),
+            refId: Value(editingId),
+            title: Value(row.read<String>('title')),
+            x: Value(x),
+            y: const Value(80),
+            width: const Value(300),
+            height: const Value(220),
+          ),
+        ),
+      );
+    }
+    await customStatement(
+      'DROP INDEX IF EXISTS screenplay_episodes_by_editing_id',
+    );
+    await customStatement(
+      'ALTER TABLE screenplay_episodes DROP COLUMN editing_id',
+    );
+  });
+
+  /// 创建章节查询视图。
   Future<void> _createTreeView() async {
     await customStatement('''
       CREATE VIEW chapters AS
@@ -1780,8 +1862,7 @@ class NovelContentDatabase extends _$NovelContentDatabase {
         cn.id, cn.type, cn.parent_id, cn.sibling_order,
         cn.title, cn.outline, cn.brief, cn.content, cn.word_count, cn.stat,
         cn.tension, cn.emotion, cn.events, cn.comments,
-        cn.embedding_sync_status, cn.embedding_synced_at,
-        cn.embedding_sync_model_id, cn.created_at, cn.updated_at, cn.deleted_at,
+        cn.created_at, cn.updated_at, cn.deleted_at,
         parent.sibling_order AS parent_sibling_order,
         vr.volume_num, cgr.chapter_num, cvr.volume_chapter_num
       FROM chapter_nodes cn

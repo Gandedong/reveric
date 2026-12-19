@@ -5,6 +5,8 @@
 //   lib/shared/localization/locale_keys.dart
 //   assets/translations/en/settings.json
 //   assets/translations/zh-CN/settings.json
+//   assets/translations/en/provider.json
+//   assets/translations/zh-CN/provider.json
 //   assets/translations/en/tool.json
 //   assets/translations/zh-CN/tool.json
 // 遵循的 Rules:
@@ -27,13 +29,29 @@ const _commands = <String, List<String>>{
   'files': [
     'list',
     'read-text',
+    'grep',
     'view-image',
     'read-video-metadata',
     'read-audio-metadata',
     'remove',
   ],
-  'assets': ['list', 'read', 'view-image'],
-  'stagings': ['schema', 'presets', 'sample', 'frames', 'create', 'duplicate'],
+  'assets': [
+    'list',
+    'read',
+    'view-image',
+    'inspect_audio',
+    'visualize_audio',
+    'listen_audio',
+  ],
+  'stagings': [
+    'schema',
+    'presets',
+    'sample',
+    'inspect',
+    'frames',
+    'create',
+    'duplicate',
+  ],
   'editing': [
     'list',
     'read',
@@ -47,10 +65,13 @@ const _commands = <String, List<String>>{
     'cleanup',
     'frames',
     'inspect_audio',
+    'visualize_audio',
+    'listen_audio',
   ],
-  'ffmpeg': ['inspect_audio'],
+  'ffmpeg': ['inspect_audio', 'visualize_audio', 'listen_audio'],
   'agent-skills': [
     'list',
+    'read',
     'create',
     'update',
     'delete',
@@ -66,7 +87,7 @@ const _commands = <String, List<String>>{
   ],
   'themes': ['list', 'read', 'create', 'update', 'apply', 'delete'],
   'agent-rules': ['list', 'read', 'create', 'update', 'delete'],
-  'subagents': ['list', 'create', 'update', 'delete'],
+  'subagents': ['list', 'read', 'create', 'update', 'delete'],
   'sessions': ['list', 'read', 'search', 'get'],
   'novel': ['add-to-library'],
   'map': ['draft'],
@@ -160,6 +181,7 @@ void main() {
         for (final action in [
           ('settings', 'open', '打开', 'Open'),
           ('files', 'read-text', '读取文本', 'Read text'),
+          ('files', 'grep', '搜索文本', 'Search text'),
           ('files', 'view-image', '查看图片', 'View image'),
           ('files', 'read-video-metadata', '读取视频元数据', 'Read video metadata'),
           ('files', 'read-audio-metadata', '读取音频元数据', 'Read audio metadata'),
@@ -195,7 +217,7 @@ void main() {
           ('editor', '编辑器', 'Editor'),
           ('reading', '阅读', 'Reading'),
           ('ai_agents', 'AI 助手', 'AI Assistant'),
-          ('providers', 'AI 供应商', 'AI Providers'),
+          ('providers', '模型配置', 'Models'),
           ('usage', 'AI 用量', 'AI Usage'),
           ('mcp', 'MCP', 'MCP'),
           ('plugins', '插件', 'Plugins'),

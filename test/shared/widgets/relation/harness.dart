@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:reveric/shared/database/novel_content_database.dart';
 import 'package:reveric/shared/localization/merging_asset_loader.dart';
+import 'package:reveric/shared/models/work_ref.dart';
 import 'package:reveric/shared/providers/novel_providers.dart';
 import 'package:reveric/shared/services/novel_content.dart';
 import 'package:reveric/shared/theme/theme.dart';
@@ -21,10 +22,12 @@ Widget relationHarness(
   TargetPlatform platform = TargetPlatform.macOS,
 }) => ProviderScope(
   overrides: [
-    novelContentDatabaseProvider('test').overrideWithValue(db),
-    novelContentServiceProvider(
-      'test',
-    ).overrideWithValue(NovelContentService(db)),
+    resolvedWorkContentProvider(
+      localWorkRef('work'),
+    ).overrideWith((ref) async => NovelContentService(db, novelId: 'work')),
+    novelProvider(
+      localWorkRef('work'),
+    ).overrideWith((ref) => Stream.value(null)),
   ],
   child: EasyLocalization(
     supportedLocales: const [Locale('en')],

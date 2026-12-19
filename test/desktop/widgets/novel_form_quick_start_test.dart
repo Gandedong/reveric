@@ -19,6 +19,7 @@ import 'package:reveric/desktop/widgets/novel_form_dialog.dart';
 import 'package:reveric/shared/database/app_database.dart';
 import 'package:reveric/shared/localization/merging_asset_loader.dart';
 import 'package:reveric/shared/models/content_kind.dart';
+import 'package:reveric/shared/models/work_ref.dart';
 import 'package:reveric/shared/providers/dictionary_providers.dart';
 import 'package:reveric/shared/providers/novel_providers.dart';
 import 'package:reveric/shared/theme/theme.dart';
@@ -39,10 +40,10 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
 
-    // 小说库：快速开书横幅，没有计划集数，也没有类型切换。
+    // 小说库：没有快速开书横幅，没有计划集数，也没有类型切换。
     await _pumpDialog(tester, contentKindNovel);
     expect(find.text('New Novel'), findsOneWidget);
-    expect(find.text('Quick Start'), findsOneWidget);
+    expect(find.text('Quick Start'), findsNothing);
     expect(find.text('Planned episodes'), findsNothing);
     expect(find.text('Screenplay'), findsNothing);
 
@@ -116,7 +117,7 @@ Future<void> _pumpDialog(
       overrides: [
         novelCategoriesProvider.overrideWith((ref) async => const <String>[]),
         novelTagsProvider.overrideWith((ref) async => const <String>[]),
-        novelsProvider.overrideWith((ref) => Stream.value(novels)),
+        novelsProvider(localSource).overrideWith((ref) => Stream.value(novels)),
       ],
       child: EasyLocalization(
         supportedLocales: const [Locale('en')],
@@ -136,7 +137,6 @@ Future<void> _pumpDialog(
                 builder: (_) => NovelFormDialog.create(
                   key: ValueKey(contentKind),
                   initialContentKind: contentKind,
-                  onQuickStart: () {},
                   onSubmit:
                       ({
                         required title,

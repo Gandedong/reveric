@@ -12,8 +12,9 @@
 | `depth_io.cpp` / `depth_io.h` | 分批百分位计算与全片灰度映射 |
 | `main.cpp` | 独立进程入口、JSONL 进度、宿主退出检测 |
 | `CMakeLists.txt` / `depth_io_test.cpp` | 构建、安装与原生 IO 回归测试 |
+| `sdk.py` | 校验和恢复项目及机器缓存，缺失时调用源码构建 |
 | `prepare-product-macos.sh` / `prepare-product-windows.ps1` | 准备桌面 CPU 运行包 |
-| `build-reduced-macos.sh` / `package_reduced.py` | 构建 CPU 裁剪库、签名与体积测量 |
+| `build-reduced-macos.sh` / `package_reduced.py` | 构建 CPU 裁剪库、签名并校验架构和动态库依赖 |
 | `embed-macos.sh` | Xcode 阶段编译、嵌入和签名 |
 | `required_operators.config` / `reduced_config.py` | 固定算子清单及升级时的清单审计 |
 | `run-native.sh` / `bounded-run.py` | 原生媒体基准与内存预算运行器 |
@@ -36,7 +37,9 @@
 
 ## 构建
 
-所有命令从项目根目录运行。产物、依赖和验证数据都在 `build/depth-native/`，不进入源码目录。
+所有命令从项目根目录运行。Xcode 和 Windows CMake 构建时自动准备 SDK，也可以手动运行下面的准备脚本。构建目录仍是 `build/depth-native/`。`flutter clean` 后，SDK 从 `third/depth-native/Binaries/<平台和架构>/` 恢复。
+
+准备脚本按平台、架构、工具链和构建配方选择缓存，并校验文件清单与 SHA-256。机器缓存默认位于 macOS 的 `~/Library/Caches/reveric/depth/` 或 Windows 的 `%LOCALAPPDATA%\reveric\depth`，可用 `REVERIC_DEPTH_CACHE` 指定。准备成功后，同一平台和架构只保留本次使用的版本。macOS 设置 `DEPTH_ORT_ROOT` 时，嵌入脚本直接使用指定 SDK，跳过自动准备。
 
 macOS ARM64：
 
@@ -45,7 +48,7 @@ bash third/depth-native/prepare-product-macos.sh
 fvm flutter build macos --debug
 ```
 
-准备脚本下载校验过的 SDK，使用钉选的 ONNX Runtime 1.31.0 源码、
+准备脚本校验 NuGet 包后只提取头文件和许可证，使用钉选的 ONNX Runtime 1.31.0 源码、
 `required_operators.config` 和独立的构建 Python 环境生成裁剪库。
 它不读取本机模型导出环境，也不下载模型或 PyTorch。需要 CMake、Ninja、Python 3 和 Apple 工具链。
 Xcode 构建阶段自动调用 `embed-macos.sh`，使用应用签名身份；ad-hoc 开发签名不启用要求 Team ID 的库验证。
@@ -57,7 +60,7 @@ Windows x64：
 fvm flutter build windows
 ```
 
-Windows 使用校验过的官方 CPU SDK，将 DLL 与进程放在同一 `bin/` 目录。
+Windows 从固定版本源码构建裁剪后的 CPU SDK，将 DLL 与进程放在同一 `bin/` 目录。
 Android 不注册此能力，也不打包这些原生文件。Windows 实际构建与运行仍需 Windows 环境验收。
 
 ## 模型与进程合同
@@ -124,7 +127,6 @@ DEPTH_MODEL=/path/to/model.onnx \
 
 当前 CPU 验证：
 
-- ONNX Runtime 1.31.0 裁剪库约 7.74 MB（gzip 约 3.11 MB），相对官方 44.83 MB 减少约 82.73%。
 - 库和进程以 macOS 12 为最低部署目标编译；尚未在 macOS 12 实机验收。
 - 145 帧、448×252 输出与完整版 1.31.0 CPU 逐值相同。六种画幅与官方 PyTorch 对照均通过归一化 RMSE < 0.001、相关系数 > 0.999。
 - 1000 帧、280×280 的 40 秒视频完成推理及 MP4 全片解码，单次峰值 memory footprint 约 1.17 GB。

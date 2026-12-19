@@ -1,7 +1,7 @@
 // 职责: 实体关系图面板 — 工具栏 + 画布 + 图例 + PNG 导出，选中实体时展示右侧 Inspector (hero/tabs/关系详情卡片/实体详情)。
 // 关联文件:
 //   lib/shared/entity_graph/entity_graph.dart
-//   lib/desktop/widgets/workspace/chapter_list_dropdown.dart
+//   lib/shared/widgets/relation/list_region.dart
 //   lib/shared/widgets/relation_edit_dialog.dart
 //   lib/shared/widgets/character_avatar.dart
 //   lib/shared/providers/novel_providers.dart
@@ -12,6 +12,8 @@
 //   assets/translations/zh-CN/entity.json
 //   assets/translations/en/relation.json
 //   assets/translations/zh-CN/relation.json
+//   assets/translations/en/common.json
+//   assets/translations/zh-CN/common.json
 // 遵循的 Rules:
 //   .agents/rules/design-system.md
 //   .agents/rules/hooks.md
@@ -32,6 +34,7 @@ import '../../shared/entity_graph/entity_graph.dart';
 import '../../shared/localization/app_localization.dart';
 import '../../shared/localization/locale_keys.dart';
 import '../../shared/logger/app_logger.dart';
+import '../../shared/models/work_ref.dart';
 import '../../shared/providers/novel_providers.dart';
 import '../../shared/theme/theme.dart';
 import '../../shared/widgets/app_background.dart';
@@ -52,14 +55,12 @@ const double _kTextButtonIconGap = 8;
 class EntityGraphPanel extends HookConsumerWidget {
   const EntityGraphPanel({
     super.key,
-    required this.novelId,
-    required this.databasePath,
+    required this.work,
     required this.selectedEntityKey,
     required this.onSelectedEntityKeyChanged,
   });
 
-  final String novelId;
-  final String databasePath;
+  final WorkRef work;
   final String? selectedEntityKey;
   final ValueChanged<String?> onSelectedEntityKeyChanged;
 
@@ -69,32 +70,23 @@ class EntityGraphPanel extends HookConsumerWidget {
     final typo = RevericTheme.typographyOf(context);
     final active = ref.watch(appBackgroundActiveProvider);
 
-    final relationsAsync = ref.watch(allRelationsProvider(databasePath));
+    final relationsAsync = ref.watch(allRelationsProvider(work));
     final characters =
-        ref.watch(characterProfilesProvider(databasePath)).value ?? const [];
+        ref.watch(characterProfilesProvider(work)).value ?? const [];
     final factions =
-        ref
-            .watch(itemsProvider(path: databasePath, type: entityTypeFaction))
-            .value ??
+        ref.watch(itemsProvider((work: work, type: entityTypeFaction))).value ??
         const [];
     final skills =
-        ref
-            .watch(itemsProvider(path: databasePath, type: entityTypeSkill))
-            .value ??
+        ref.watch(itemsProvider((work: work, type: entityTypeSkill))).value ??
         const [];
     final items =
-        ref
-            .watch(itemsProvider(path: databasePath, type: entityTypeItem))
-            .value ??
+        ref.watch(itemsProvider((work: work, type: entityTypeItem))).value ??
         const [];
     final creatures =
         ref
-            .watch(itemsProvider(path: databasePath, type: entityTypeCreature))
+            .watch(itemsProvider((work: work, type: entityTypeCreature)))
             .value ??
         const [];
-    final chapters =
-        ref.watch(chaptersProvider(databasePath)).value ?? const [];
-    final chapterMap = {for (final chapter in chapters) chapter.id: chapter};
 
     final showLabels = useState(true);
     final showDirection = useState(true);
@@ -111,7 +103,7 @@ class EntityGraphPanel extends HookConsumerWidget {
       const [],
     );
     final isExporting = useState(false);
-    final novelTitle = ref.watch(novelProvider(novelId)).value?.title;
+    final novelTitle = ref.watch(novelProvider(work)).value?.title;
 
     final allRelations = relationsAsync.value ?? const [];
 
@@ -316,7 +308,7 @@ class EntityGraphPanel extends HookConsumerWidget {
                                   FilledButton.icon(
                                     onPressed: () => RelationEditDialog.show(
                                       context,
-                                      databasePath: databasePath,
+                                      work: work,
                                     ),
                                     icon: const RevericIcon(
                                       RevericIcons.add,
@@ -333,7 +325,7 @@ class EntityGraphPanel extends HookConsumerWidget {
                             );
                           }
                           return EntityGraphWidget(
-                            databasePath: databasePath,
+                            work: work,
                             nodes: graphNodes,
                             edges: graphEdges,
                             selectedNodeKey: selectedEntityKey,
@@ -353,14 +345,16 @@ class EntityGraphPanel extends HookConsumerWidget {
                         },
                         loading: () =>
                             const Center(child: CircularProgressIndicator()),
-                        error: (error, _) => Center(
-                          child: Text(
-                            context.t(
-                              LocaleKeys.entityGraphLoadError,
-                              namedArgs: {'error': '$error'},
-                            ),
-                          ),
-                        ),
+                        error: (error, stackTrace) {
+                          _log.error(
+                            'Failed to load relations work=${work.workId}',
+                            error: error,
+                            stackTrace: stackTrace,
+                          );
+                          return Center(
+                            child: Text(context.t(LocaleKeys.commonLoadFailed)),
+                          );
+                        },
                       ),
                     ),
                   ),
@@ -392,8 +386,7 @@ class EntityGraphPanel extends HookConsumerWidget {
                 nameMap: nameMap,
                 avatarMap: avatarMap,
                 typeNameMap: typeNameMap,
-                chapterMap: chapterMap,
-                databasePath: databasePath,
+                work: work,
                 onEntitySelected: onSelectedEntityKeyChanged,
               ),
             ),
@@ -670,8 +663,7 @@ class _EntityInspector extends HookConsumerWidget {
     required this.nameMap,
     required this.avatarMap,
     required this.typeNameMap,
-    required this.chapterMap,
-    required this.databasePath,
+    required this.work,
     required this.onEntitySelected,
   });
 
@@ -683,8 +675,7 @@ class _EntityInspector extends HookConsumerWidget {
   final Map<String, String> nameMap;
   final Map<String, String?> avatarMap;
   final Map<String, String> typeNameMap;
-  final Map<String, Chapter> chapterMap;
-  final String databasePath;
+  final WorkRef work;
   final ValueChanged<String?> onEntitySelected;
 
   @override
@@ -699,7 +690,7 @@ class _EntityInspector extends HookConsumerWidget {
 
     final detailAsync = ref.watch(
       entityGraphNodeDetailProvider(
-        databasePath: databasePath,
+        work: work,
         entityType: entityType,
         entityId: entityId,
       ),
@@ -711,7 +702,7 @@ class _EntityInspector extends HookConsumerWidget {
     useEffect(() {
       tab.value = 0;
       return null;
-    }, [selectedKey]);
+    }, [work, selectedKey]);
 
     final entityName = nameMap[selectedKey] ?? selectedKey!;
     final entityAvatar = avatarMap[selectedKey];
@@ -758,8 +749,8 @@ class _EntityInspector extends HookConsumerWidget {
         Expanded(
           child: tab.value == 0
               ? RelationListRegion(
-                  key: ValueKey(selectedKey),
-                  databasePath: databasePath,
+                  key: ValueKey((work, selectedKey)),
+                  work: work,
                   entityKey: selectedKey!,
                   names: nameMap,
                   onOpenEvidence: (kind, id) {
@@ -767,6 +758,7 @@ class _EntityInspector extends HookConsumerWidget {
                         .read(workspaceNavigationProvider.notifier)
                         .request(
                           WorkspaceNavigationRequest(
+                            work: work,
                             section: kind == 'chapter'
                                 ? NovelWorkspaceSection.chapters
                                 : NovelWorkspaceSection.screenplay_script,

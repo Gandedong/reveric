@@ -29,17 +29,19 @@ import '../../../shared/localization/app_localization.dart';
 import '../../../shared/localization/locale_keys.dart';
 import '../../../shared/models/screenplay.dart';
 import '../../../shared/models/screenplay_workspace_state.dart';
+import '../../../shared/models/work_ref.dart';
 import '../../../shared/providers/maps_providers.dart';
-import '../../../shared/providers/novel_providers.dart';
 import '../../../shared/providers/screenplay_providers.dart';
 import '../../../shared/providers/screenplay_workspace_state_provider.dart';
-import '../../../shared/services/screenplay_service.dart';
+import '../../../shared/logger/app_logger.dart';
 import '../../../shared/theme/theme.dart';
 import '../../../shared/widgets/confirm_dialog.dart';
 import '../../../shared/widgets/screenplay/episode_count.dart';
 import 'episode_move_sheet.dart';
 import 'season_manager.dart';
 import 'support.dart';
+
+final _log = AppLogger.forModule('ScreenplayContextPanel');
 
 /// 季选择器的展开状态。单季作品永远停在 [closed]，且整个选择器不渲染。
 enum _SeasonMode { closed, list }
@@ -64,15 +66,11 @@ class ScreenplayContextPanel extends HookConsumerWidget {
     final typo = RevericTheme.typographyOf(context);
     final seasonMode = useState(_SeasonMode.closed);
     final openEpisodeMenu = useState<String?>(null);
-    final stateProvider = screenplayWorkspaceStateControllerProvider(
-      novelId,
-      databasePath,
-    );
+    final work = localWorkRef(novelId);
+    final stateProvider = screenplayWorkspaceStateControllerProvider(work);
     final workspace = ref.watch(stateProvider);
     final seasons =
-        ref
-            .watch(screenplaySeasonsProvider(databasePath, screenplayId))
-            .value ??
+        ref.watch(screenplaySeasonsProvider(work, screenplayId)).value ??
         const <ScreenplaySeasonRow>[];
     final multiSeason = seasons.length > 1;
     final currentSeason = _findSeason(seasons, workspace.seasonId);
@@ -81,12 +79,7 @@ class ScreenplayContextPanel extends HookConsumerWidget {
     // 排序，分组保序。
     final allEpisodes =
         ref
-            .watch(
-              screenplayEpisodesOfScreenplayProvider(
-                databasePath,
-                screenplayId,
-              ),
-            )
+            .watch(screenplayEpisodesOfScreenplayProvider(work, screenplayId))
             .value ??
         const <ScreenplayEpisodeRow>[];
     final episodesBySeason = <String, List<ScreenplayEpisodeRow>>{};
@@ -100,20 +93,14 @@ class ScreenplayContextPanel extends HookConsumerWidget {
     final currentEpisode = _findEpisode(episodes, workspace.episodeId);
     final scenes = currentEpisode == null
         ? const <ScreenplaySceneSummary>[]
-        : ref
-                  .watch(
-                    screenplayScenesProvider(databasePath, currentEpisode.id),
-                  )
-                  .value ??
+        : ref.watch(screenplayScenesProvider(work, currentEpisode.id)).value ??
               const <ScreenplaySceneSummary>[];
     final locations =
-        ref.watch(locationsProvider(databasePath)).value ?? const <Location>[];
+        ref.watch(locationsProvider(work)).value ?? const <Location>[];
     final locationNames = {
       for (final location in locations) location.id: location.name,
     };
-    final service = ref.read(
-      screenplayServiceProvider(databasePath, novelId: novelId),
-    );
+    final sceneWriter = screenplaySceneCommandsProvider(work).future;
     // 正文滚动会把选中场次一路往下带，跟丢了列表就没有联动可言。
     final sceneListController = useScrollController();
     final sceneKeys = useMemoized(() => <String, GlobalKey>{}, [
@@ -156,11 +143,17 @@ class ScreenplayContextPanel extends HookConsumerWidget {
 
     Future<void> selectSeason(String seasonId) async {
       seasonMode.value = _SeasonMode.closed;
-      if (!await onFlush()) return;
-      final nextEpisodes = await ref
-          .read(novelContentDatabaseProvider(databasePath))
-          .screenplayDao
-          .getEpisodes(seasonId);
+      if (!await onFlush() || !context.mounted) {
+        return;
+      }
+      final queries = await ref.read(screenplayQueriesProvider(work).future);
+      final nextEpisodes = await queries.getEpisodes((
+        work: work,
+        seasonId: seasonId,
+      ));
+      if (!context.mounted) {
+        return;
+      }
       ref
           .read(stateProvider.notifier)
           .update(
@@ -182,9 +175,20 @@ class ScreenplayContextPanel extends HookConsumerWidget {
 
     Future<void> addSeason() async {
       seasonMode.value = _SeasonMode.closed;
-      if (!await onFlush()) return;
+      if (!await onFlush() || !context.mounted) {
+        return;
+      }
       try {
-        final created = await service.createSeason(screenplayId: screenplayId);
+        final commands = await ref.read(
+          screenplayCommandsProvider(work).future,
+        );
+        final created = await commands.createSeason((
+          work: work,
+          screenplayId: screenplayId,
+        ));
+        if (!context.mounted) {
+          return;
+        }
         ref
             .read(stateProvider.notifier)
             .update(
@@ -201,9 +205,20 @@ class ScreenplayContextPanel extends HookConsumerWidget {
 
     Future<void> addEpisode() async {
       final season = currentSeason;
-      if (season == null || !await onFlush()) return;
+      if (season == null || !await onFlush() || !context.mounted) {
+        return;
+      }
       try {
-        final episodeId = await service.createEpisode(seasonId: season.id);
+        final commands = await ref.read(
+          screenplayCommandsProvider(work).future,
+        );
+        final episodeId = await commands.createEpisode((
+          work: work,
+          seasonId: season.id,
+        ));
+        if (!context.mounted) {
+          return;
+        }
         ref
             .read(stateProvider.notifier)
             .update(
@@ -216,17 +231,33 @@ class ScreenplayContextPanel extends HookConsumerWidget {
 
     Future<void> addScene() async {
       final episode = currentEpisode;
-      if (episode == null || !await onFlush()) return;
+      if (episode == null || !await onFlush() || !context.mounted) {
+        return;
+      }
       try {
-        final sceneId = await service.createScene(
-          screenplayId: screenplayId,
+        final commands = await ref.read(sceneWriter);
+        final sceneId = await commands.createScene((
+          work: work,
           episodeId: episode.id,
+        ), screenplayId: screenplayId);
+        if (!context.mounted) {
+          return;
+        }
+        final current = ref.read(stateProvider);
+        if (current.episodeId == workspace.episodeId) {
+          ref
+              .read(stateProvider.notifier)
+              .update(current.copyWith(sceneId: sceneId));
+        }
+      } catch (error, stackTrace) {
+        _log.error(
+          'Failed to create scene episodeId=${episode.id}',
+          error: error,
+          stackTrace: stackTrace,
         );
-        ref
-            .read(stateProvider.notifier)
-            .update(workspace.copyWith(sceneId: sceneId));
-      } catch (_) {
-        if (context.mounted) _showSaveError(context);
+        if (context.mounted) {
+          _showSaveError(context);
+        }
       }
     }
 
@@ -239,7 +270,6 @@ class ScreenplayContextPanel extends HookConsumerWidget {
         if (multiSeason && currentSeason != null)
           _SeasonPicker(
             novelId: novelId,
-            databasePath: databasePath,
             screenplayId: screenplayId,
             seasons: seasons,
             currentSeason: currentSeason,
@@ -264,7 +294,6 @@ class ScreenplayContextPanel extends HookConsumerWidget {
                         showScreenplaySeasonManager(
                           context,
                           novelId: novelId,
-                          databasePath: databasePath,
                           screenplayId: screenplayId,
                           onFlush: onFlush,
                           editSeasonId: currentSeason.id,
@@ -297,12 +326,7 @@ class ScreenplayContextPanel extends HookConsumerWidget {
                         _EpisodeTile(
                           episode: episode,
                           sceneCount: ref
-                              .watch(
-                                screenplayScenesProvider(
-                                  databasePath,
-                                  episode.id,
-                                ),
-                              )
+                              .watch(screenplayScenesProvider(work, episode.id))
                               .value
                               ?.length,
                           selected: episode.id == currentEpisode?.id,
@@ -321,7 +345,7 @@ class ScreenplayContextPanel extends HookConsumerWidget {
                             unawaited(
                               showScreenplayEpisodeMoveSheet(
                                 context,
-                                service: service,
+                                work: work,
                                 episode: episode,
                                 currentSeasonEpisodes: episodes,
                                 seasons: seasons,
@@ -347,7 +371,7 @@ class ScreenplayContextPanel extends HookConsumerWidget {
                               _deleteEpisode(
                                 context,
                                 ref,
-                                service: service,
+                                work: work,
                                 episode: episode,
                                 episodes: episodes,
                                 workspace: workspace,
@@ -405,14 +429,18 @@ class ScreenplayContextPanel extends HookConsumerWidget {
                 Material(color: Colors.transparent, child: child),
             itemCount: scenes.length,
             onReorderItem: (oldIndex, newIndex) async {
-              if (oldIndex == newIndex || !await onFlush()) {
+              if (oldIndex == newIndex ||
+                  !await onFlush() ||
+                  !context.mounted) {
                 return;
               }
-              final moved = scenes[oldIndex];
+              final target = (work: work, sceneId: scenes[oldIndex].id);
+              final anchorId = scenes[newIndex].id;
+              final commands = await ref.read(sceneWriter);
               if (newIndex < oldIndex) {
-                await service.moveSceneBefore(moved.id, scenes[newIndex].id);
+                await commands.moveSceneBefore(target, anchorId);
               } else {
-                await service.moveSceneAfter(moved.id, scenes[newIndex].id);
+                await commands.moveSceneAfter(target, anchorId);
               }
             },
             footer: _AddRow(
@@ -443,8 +471,7 @@ class ScreenplayContextPanel extends HookConsumerWidget {
                       _deleteScene(
                         context,
                         ref,
-                        service: service,
-                        scene: scene,
+                        target: (work: work, sceneId: scene.id),
                         stateProvider: stateProvider,
                         onFlush: onFlush,
                       ),
@@ -465,7 +492,6 @@ class ScreenplayContextPanel extends HookConsumerWidget {
 class _SeasonPicker extends StatelessWidget {
   const _SeasonPicker({
     required this.novelId,
-    required this.databasePath,
     required this.screenplayId,
     required this.seasons,
     required this.currentSeason,
@@ -478,7 +504,6 @@ class _SeasonPicker extends StatelessWidget {
   });
 
   final String novelId;
-  final String databasePath;
   final String screenplayId;
   final List<ScreenplaySeasonRow> seasons;
   final ScreenplaySeasonRow currentSeason;
@@ -608,7 +633,6 @@ class _SeasonPicker extends StatelessWidget {
                         showScreenplaySeasonManager(
                           context,
                           novelId: novelId,
-                          databasePath: databasePath,
                           screenplayId: screenplayId,
                           onFlush: onFlush,
                         ),
@@ -1175,7 +1199,7 @@ ScreenplayEpisodeRow? _findEpisode(
 Future<void> _deleteEpisode(
   BuildContext context,
   WidgetRef ref, {
-  required ScreenplayService service,
+  required WorkRef work,
   required ScreenplayEpisodeRow episode,
   required List<ScreenplayEpisodeRow> episodes,
   required ScreenplayWorkspaceState workspace,
@@ -1189,8 +1213,14 @@ Future<void> _deleteEpisode(
     message: context.t(LocaleKeys.screenplayConfirmDelete),
     variant: ConfirmDialogVariant.warning,
   );
-  if (!confirmed) return;
-  await service.deleteEpisode(episode.id);
+  if (!confirmed || !context.mounted) {
+    return;
+  }
+  final commands = await ref.read(screenplayCommandsProvider(work).future);
+  await commands.deleteEpisode((work: work, episodeId: episode.id));
+  if (!context.mounted) {
+    return;
+  }
   if (episode.id == workspace.episodeId) {
     final index = episodes.indexOf(episode);
     final remaining = [...episodes]..removeAt(index);
@@ -1204,8 +1234,7 @@ Future<void> _deleteEpisode(
 Future<void> _deleteScene(
   BuildContext context,
   WidgetRef ref, {
-  required ScreenplayService service,
-  required ScreenplaySceneSummary scene,
+  required SceneRef target,
   required ScreenplayWorkspaceStateControllerProvider stateProvider,
   required Future<bool> Function() onFlush,
 }) async {
@@ -1218,10 +1247,13 @@ Future<void> _deleteScene(
     message: context.t(LocaleKeys.screenplayConfirmDelete),
     variant: ConfirmDialogVariant.warning,
   );
-  if (!confirmed) {
+  if (!confirmed || !context.mounted) {
     return;
   }
-  await service.deleteScene(scene.id);
+  final commands = await ref.read(
+    screenplaySceneCommandsProvider(target.work).future,
+  );
+  await commands.deleteScene(target);
   if (!context.mounted) {
     return;
   }

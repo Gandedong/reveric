@@ -23,6 +23,9 @@ class DirectorSession extends ChangeNotifier {
   final DirectorHistory? versions;
   final Future<List<Json>> Function(String? cameraId)? exportVersions;
   final ValueNotifier<int> exportsRevision = ValueNotifier(0);
+
+  /// 仅刷新本机素材清单与视口，不产生工程修改或撤销记录。
+  final ValueNotifier<int> localPropsRevision = ValueNotifier(0);
   final CommandHistory history;
   late final PathEditSession pathEditor = PathEditSession(
     history,
@@ -32,9 +35,63 @@ class DirectorSession extends ChangeNotifier {
   String? selected, error;
   Json? poseClipboard;
   bool playing = false;
-  // 编辑工具：select = 选择 / 移动，rotate = 旋转环。
+  // 编辑工具：选择 / 移动、旋转环、场景画笔。
   String tool = 'select';
-  // 左栏当前分类：objects / actors / cameras / moves。
+  ({String kind, double? spacing, String? redraw})? _brush;
+  String? get brush => tool == 'brush' ? _brush?.kind : null;
+  String? get lastBrushKind => _brush?.kind;
+  double? get brushSpacing => brush == null ? null : _brush?.spacing;
+  String? get redrawId => brush == null ? null : _brush?.redraw;
+  String? lastWorldItemId;
+
+  void startBrush(String kind, {double? spacing, String? redraw}) {
+    if (readOnly || hasPendingInput || pathEditor.active) {
+      return;
+    }
+    pause();
+    _brush = (kind: kind, spacing: spacing, redraw: redraw);
+    setTool('brush');
+  }
+
+  void commitStroke(List<List<double>> points) {
+    final kind = brush;
+    if (kind == null || points.isEmpty) {
+      return;
+    }
+    final redraw = redrawId, spacing = brushSpacing;
+    String? placed;
+    history.execute((j) {
+      // 从素材库直接落笔时，空白场地和首笔布景一同创建、撤销。
+      j['world'] ??= newWorld();
+      final items = j['world']['items'] as List;
+      if (redraw != null) {
+        final item = items
+            .where((e) => e['id'] == redraw && e['kind'] == kind)
+            .firstOrNull;
+        if (item == null) {
+          invalid('world.items', 'missing_target');
+        }
+        item['points'] = points;
+        placed = redraw;
+        return;
+      }
+      final additions = worldPathKinds.contains(kind)
+          ? [worldItem(kind, points)]
+          : spacing != null
+          ? layoutRow(kind, points, spacing: spacing)
+          : [
+              for (final p in points) worldItem(kind, [p]),
+            ];
+      items.addAll(additions);
+      placed = additions.last['id'];
+    });
+    lastWorldItemId = placed;
+    if (redraw != null) {
+      setTool('select');
+    }
+  }
+
+  // 左栏当前分类。
   String panel = 'objects';
   (int, int)? _range;
   String? _viewCamera, savedRevisionId;
@@ -76,6 +133,14 @@ class DirectorSession extends ChangeNotifier {
     if (_viewCamera != null &&
         !document.activeCameras.any((c) => c['id'] == _viewCamera)) {
       _viewCamera = null;
+    }
+    if (brush != null && !identical(_lastDocument, document)) {
+      final world = document.world;
+      if (world == null ||
+          redrawId != null &&
+              !(world['items'] as List).any((item) => item['id'] == redrawId)) {
+        tool = 'select';
+      }
     }
     if (!identical(_lastDocument, document)) {
       final changed = _lastDocument.businessContent != document.businessContent;
@@ -163,6 +228,9 @@ class DirectorSession extends ChangeNotifier {
     if (pathEditor.active && pathEditor.visible!['target_id'] != id) {
       pathEditor.cancel();
     }
+    if (brush != null) {
+      tool = 'select';
+    }
     selected = id;
     if (history.document.camera(id) != null) {
       _viewCamera = id;
@@ -173,6 +241,9 @@ class DirectorSession extends ChangeNotifier {
   void setPanel(String value) {
     if (readOnly && value != 'objects') {
       return;
+    }
+    if (value != 'world' && brush != null) {
+      tool = 'select';
     }
     panel = value;
     notifyListeners();
@@ -280,6 +351,9 @@ class DirectorSession extends ChangeNotifier {
     if (frame.value == history.document.durationFrames) {
       frame.value = 0;
     }
+    if (brush != null) {
+      tool = 'select';
+    }
     playing = true;
     final watch = Stopwatch()..start(), start = frame.value;
     _ticker = Timer.periodic(const Duration(milliseconds: 33), (_) {
@@ -364,6 +438,7 @@ class DirectorSession extends ChangeNotifier {
     history.dispose();
     frame.dispose();
     exportsRevision.dispose();
+    localPropsRevision.dispose();
     super.dispose();
   }
 }

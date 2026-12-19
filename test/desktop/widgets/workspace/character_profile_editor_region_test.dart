@@ -24,16 +24,17 @@ import 'package:reveric/shared/localization/merging_asset_loader.dart';
 import 'package:reveric/shared/models/content_status.dart';
 import 'package:reveric/shared/models/novel_type.dart';
 import 'package:reveric/shared/models/novel_workspace.dart';
+import 'package:reveric/shared/models/optional.dart';
 import 'package:reveric/shared/providers/ai_providers.dart';
 import 'package:reveric/shared/providers/novel_providers.dart';
 import 'package:reveric/shared/providers/settings_providers.dart';
-import 'package:reveric/shared/services/novel_actions.dart';
 import 'package:reveric/shared/services/novel_content.dart';
 import 'package:reveric/shared/services/working_overlay.dart';
 import 'package:reveric/shared/theme/theme.dart';
 import 'package:reveric/shared/widgets/character/character_profile_section.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:reveric/shared/localization/app_localization.dart';
+import '../../../helpers/novel_write_fixture.dart';
 
 const _databasePath = 'desktop_character_editor_region_test';
 const _pastAutoSaveDebounce = Duration(milliseconds: 900);
@@ -55,11 +56,13 @@ void main() {
     rootBundle.clear();
     contentDatabase = NovelContentDatabase.forTest(NativeDatabase.memory());
     appDatabase = AppDatabase.forTest(NativeDatabase.memory());
+    await appDatabase.into(appDatabase.novels).insert(_novel(_databasePath));
     contentService = NovelContentService(contentDatabase);
     overlayService = WorkingOverlayService(
       contentDatabase,
       contentService,
-      novelActionsService: NovelActionsService(appDatabase),
+      novelWriteService: buildNovelWriteService(appDatabase),
+      readNovel: appDatabase.novelDao.get,
     );
     characterAId = await contentService.createCharacterProfile(name: '人物甲');
     characterBId = await contentService.createCharacterProfile(name: '人物乙');
@@ -82,6 +85,7 @@ void main() {
       _wrap(
         ProviderScope(
           overrides: [
+            appDatabaseProvider.overrideWithValue(appDatabase),
             novelContentDatabaseProvider(
               _databasePath,
             ).overrideWithValue(contentDatabase),
@@ -216,7 +220,7 @@ void main() {
     expect(relationCount(), 1);
     await relations.recordChange(
       id: activeId,
-      status: 'ended',
+      status: const Optional.present('ended'),
       proof: 'ended',
       reason: 'ended',
     );

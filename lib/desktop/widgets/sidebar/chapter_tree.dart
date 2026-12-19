@@ -153,18 +153,20 @@ extension _LeftSidebarChapterTree on _LeftSidebarState {
         .toList();
   }
 
-  Widget _buildChapterStatBadge(
+  /// 仅在已发布章节右侧显示勾选徽章；草稿左侧已有文档图标，右侧不再重复绘制。
+  Widget? _buildChapterStatBadge(
     BuildContext context,
     String stat, {
     RevericColors? colors,
   }) {
+    if (stat != chapterStatPublished) {
+      return null;
+    }
     final c = colors ?? RevericTheme.colorsOf(context);
-    final isPublished = stat == chapterStatPublished;
-
     return _themedSvgIcon(
-      isPublished ? _iconCheckCircle : _iconFileText,
+      _iconCheckCircle,
       size: 14,
-      color: isPublished ? c.additionBorder : c.textMuted,
+      color: c.additionBorder,
     );
   }
 
@@ -529,11 +531,12 @@ extension _LeftSidebarChapterTree on _LeftSidebarState {
   }
 
   Future<void> _moveToPosition(String nodeId, int newPosition) async {
-    if (widget.databasePath == null) {
-      return;
-    }
-    final service = ref.read(novelContentServiceProvider(widget.databasePath!));
-    await service.moveSiblingToPosition(nodeId, newPosition);
+    final work = localWorkRef(widget.currentNovelId);
+    final commands = await ref.read(chapterCommandsProvider(work).future);
+    await commands.moveSiblingToPosition((
+      work: work,
+      chapterId: nodeId,
+    ), newPosition);
   }
 
   void _confirmPublishChapter(BuildContext context, Chapter chapter) {

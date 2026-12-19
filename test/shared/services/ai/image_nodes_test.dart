@@ -4,7 +4,7 @@
 //   lib/shared/services/production/grid_orchestrator.dart
 //   lib/shared/services/production/view_derive_orchestrator.dart
 //   lib/shared/services/production/derived_placement.dart
-//   lib/desktop/features/production/grid/group_bar.dart
+//   lib/shared/widgets/production/grid/group_bar.dart
 import 'dart:async';
 import 'dart:io';
 import 'package:reveric/shared/services/production/derived_placement.dart';
@@ -14,7 +14,7 @@ import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
-import 'package:reveric/desktop/features/production/grid/group_bar.dart';
+import 'package:reveric/shared/widgets/production/grid/group_bar.dart';
 import 'package:reveric/shared/agent/tool_approval.dart';
 import 'package:reveric/shared/database/app_database.dart' as app;
 import 'package:reveric/shared/database/novel_content_database.dart';
@@ -28,7 +28,6 @@ import 'package:reveric/shared/services/ai/media/production.dart';
 import 'package:reveric/shared/services/ai/tool_operations.dart';
 import 'package:reveric/shared/services/ai/tools.dart';
 import 'package:reveric/shared/services/image_library_service.dart';
-import 'package:reveric/shared/services/novel_actions.dart';
 import 'package:reveric/shared/services/novel_content.dart';
 import 'package:reveric/shared/services/production/audio_service.dart';
 import 'package:reveric/shared/services/production/canvas_service.dart';
@@ -45,6 +44,7 @@ import 'package:reveric/shared/services/tool_permissions.dart';
 import 'package:reveric/shared/services/working_overlay.dart';
 import 'package:reveric/shared/utils/storage_paths.dart';
 import '../../../helpers/tool_operation_wait.dart';
+import '../../../helpers/novel_write_fixture.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -215,7 +215,8 @@ void main() {
       workingOverlayService: WorkingOverlayService(
         db,
         content,
-        novelActionsService: NovelActionsService(appDb),
+        novelWriteService: buildNovelWriteService(appDb),
+        readNovel: appDb.novelDao.get,
       ),
       contentKind: 'screenplay',
       sessionId: 'owner',
@@ -328,6 +329,51 @@ void main() {
         ),
       );
       expect(await appDb.select(appDb.generationTasks).get(), isEmpty);
+      expect(requests, isEmpty);
+    },
+  );
+
+  test(
+    'cancelling before task registration drains the prepared task without invoking the provider',
+    () async {
+      final clip = (await canvas.shots.getShot(node.clipId!))!;
+      await canvas.shots.apply(clip.id, {
+        ...canvas.shots.snapshot(clip),
+        ...model,
+        'prompt': 'Waiting for registration',
+      });
+      final entered = Completer<void>();
+      final resume = Completer<void>();
+      final create = beforeCreate;
+      beforeCreate = (work, type, source) async {
+        entered.complete();
+        await resume.future;
+        await create(work, type, source);
+      };
+      final receipt = await tools.executeTool(
+        name: 'Run',
+        callId: 'pending',
+        context: context,
+        input: {
+          'command': 'production',
+          'subcommand': 'generate-image',
+          'options': {'clip_id': clip.id},
+        },
+      );
+      final runId = receipt['run_id'] as String;
+      await entered.future;
+      try {
+        operations.cancel(runId, context);
+        await Future<void>.delayed(Duration.zero);
+        expect(operations.read(runId, context)['status'], 'cancelling');
+      } finally {
+        resume.complete();
+      }
+      final done = await operations.wait(runId, context);
+      expect(done['status'], 'cancelled', reason: '$done');
+      final task = await appDb.select(appDb.generationTasks).getSingle();
+      expect(done['task_id'], task.id);
+      expect(task.status, app.GenerationTaskStatus.cancelled);
       expect(requests, isEmpty);
     },
   );

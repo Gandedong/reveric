@@ -2,6 +2,8 @@
 // 关联文件:
 //   lib/shared/services/production/canvas_service.dart
 //   lib/shared/services/production/result_service.dart
+import 'package:reveric/shared/models/optional.dart';
+import 'package:reveric/shared/models/character_patch.dart';
 import 'package:reveric/shared/models/generation/task.dart';
 import 'package:reveric/shared/models/asset_purpose.dart';
 import 'package:reveric/shared/models/production/asset_content.dart';
@@ -41,13 +43,13 @@ import 'package:reveric/shared/models/video/task_result.dart';
 import 'package:reveric/shared/services/novel_content.dart';
 import 'package:reveric/shared/services/maps_service.dart';
 import 'package:reveric/shared/models/screenplay.dart';
-import 'package:reveric/shared/services/novel_actions.dart';
 import 'package:reveric/shared/services/working_overlay.dart';
 import 'package:reveric/shared/services/screenplay_service.dart';
 import 'package:reveric/shared/services/storyboard/service.dart';
 import 'package:reveric/shared/services/storyboard/edit_orchestrator.dart';
 import 'package:reveric/shared/services/subjects.dart';
 import 'package:reveric/shared/services/production/canvas_service.dart';
+import 'package:reveric/shared/services/production/prompt_preview.dart';
 import 'package:reveric/shared/services/production/result_service.dart';
 import 'package:reveric/shared/services/production/generate_orchestrator.dart';
 import 'package:reveric/shared/services/production/library_service.dart';
@@ -57,6 +59,7 @@ import 'package:reveric/shared/services/production/ffmpeg_runner.dart';
 import '../../helpers/media_provider_types.dart';
 
 import '../../helpers/resource_contract.dart';
+import '../../helpers/novel_write_fixture.dart';
 
 VideoRequest compileForTest(
   String provider,
@@ -162,7 +165,8 @@ void main() {
     overlay = WorkingOverlayService(
       db,
       NovelContentService(db),
-      novelActionsService: NovelActionsService(appDb),
+      novelWriteService: buildNovelWriteService(appDb),
+      readNovel: appDb.novelDao.get,
     );
     results = ProductionResultService(
       appDb,
@@ -661,11 +665,13 @@ void main() {
       );
       await content.updateCharacterProfile(
         entryId: characterId,
-        name: 'Actor renamed',
-        role: 'supporting',
-        gender: 'unknown',
-        biography: '',
-        description: '',
+        patch: CharacterPatch(
+          name: Optional.present('Actor renamed'),
+          role: Optional.present('supporting'),
+          gender: Optional.present('unknown'),
+          biography: Optional.present(''),
+          description: Optional.present(''),
+        ),
       );
       expect((await db.characterProfileDao.getById(characterId))!.voices, [
         const CharacterVoice(assetId: 'normal', name: 'Normal voice'),
@@ -868,9 +874,12 @@ void main() {
       );
       await content.locationsService.updateLocation(
         id: location,
-        photos: [SubjectPhoto(assetId: 'set')],
+        photos: Optional.present([SubjectPhoto(assetId: 'set')]),
       );
-      await screenplay.updateScene(sceneId: scene, locationId: Value(location));
+      await screenplay.updateScene(
+        sceneId: scene,
+        locationId: Optional.present(location),
+      );
       await screenplay.replaceCast(sceneId: scene, characterIds: [character]);
       final second = await screenplay.createScene(
         screenplayId: rootId,
@@ -983,7 +992,10 @@ void main() {
         sceneId: scene,
         characterIds: [character, removed],
       );
-      await screenplay.updateScene(sceneId: scene, locationId: Value(location));
+      await screenplay.updateScene(
+        sceneId: scene,
+        locationId: Optional.present(location),
+      );
       final canvas = await service.ensureCanvas(episode);
       final before = await service.shots.episodeClips(episode);
       final person = before.singleWhere(
@@ -1022,7 +1034,7 @@ void main() {
       }
       await content.locationsService.updateLocation(
         id: location,
-        photos: [SubjectPhoto(assetId: 'set')],
+        photos: Optional.present([SubjectPhoto(assetId: 'set')]),
       );
       await service.ensureCanvas(episode);
       expect((await service.shots.getShot(person.id))!.adoptedAssetId, 'first');
@@ -1192,7 +1204,10 @@ void main() {
           await (db.update(db.characterProfiles)..where((t) => t.id.equals(id)))
               .write(CharacterProfilesCompanion(photos: Value(values)));
         } else if (location) {
-          await locations.updateLocation(id: id, photos: values);
+          await locations.updateLocation(
+            id: id,
+            photos: Optional.present(values),
+          );
         } else {
           await db.itemDao.updatePhotos(id, values);
         }
@@ -3744,8 +3759,8 @@ void main() {
       ]);
       expect(
         compiled.prompt,
-        'Move from @Image2\n'
         '以 @Image2 作为视频起始画面，延续其构图、人物姿态和场景状态。\n'
+        'Move from @Image2\n'
         '视频结束画面应呈现 @Image3 所示的构图、人物姿态和场景状态。',
       );
       expect(compiled.originalPrompt, raw.prompt);
@@ -3769,7 +3784,11 @@ void main() {
       expect(reordered.prompt, contains('视频结束画面应呈现 @Image1'));
       expect(reordered.prompt, contains('以 @Image2 作为视频起始画面'));
       final removed = compileForTest(provider, raw, [video, first]);
-      expect(removed.prompt, startsWith('Move from @Image1\n以 @Image1'));
+      expect(
+        removed.prompt,
+        '以 @Image1 作为视频起始画面，延续其构图、人物姿态和场景状态。\n'
+        'Move from @Image1',
+      );
       expect(removed.prompt, isNot(contains('视频结束画面')));
       final changed = compileForTest(provider, raw, [
         first.withRole(VideoInputRole.last_frame),
@@ -3866,6 +3885,16 @@ void main() {
         everyElement(VideoInputRole.reference_image),
       );
       expect(reference.request.prompt, contains('以 @Image2 作为视频起始画面'));
+      expect(
+        await previewVideoPrompt(
+          service,
+          shot.id,
+          shotVideoRequest((await service.shots.getShot(shot.id))!),
+          inputs,
+          await appDb.aiProviderDao.getById('video'),
+        ),
+        reference.request.prompt,
+      );
       expect((await service.shots.getShot(shot.id))!.prompt, 'Move');
       expect(
         (await service.inputs(node.id)).map((i) => i.role),
@@ -4021,7 +4050,10 @@ void main() {
         final token = model == 'kwaivgi/kling-v4.0' ? '@image_' : '@Image';
         expect(
           reference.request.prompt,
-          startsWith('${token}3 ${token}4 ${token}2 ${token}1'),
+          startsWith(
+            '以 ${token}3 作为视频起始画面，延续其构图、人物姿态和场景状态。\n'
+            '${token}3 ${token}4 ${token}2 ${token}1',
+          ),
         );
         expect(
           reference.request.prompt,

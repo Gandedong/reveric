@@ -24,6 +24,7 @@ import '../../../shared/database/novel_content_database.dart' show Location;
 import '../../../shared/localization/app_localization.dart';
 import '../../../shared/localization/locale_keys.dart';
 import '../../../shared/models/screenplay.dart';
+import '../../../shared/models/work_ref.dart';
 import '../../../shared/models/novel_workspace.dart';
 import '../../../shared/providers/production_view.dart';
 import '../../../shared/providers/screenplay_workspace_state_provider.dart';
@@ -52,18 +53,31 @@ class ScreenplaySceneList extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final path = novel.contentDatabasePath!;
     final entries =
-        ref.watch(screenplayOutlineProvider(path, episodeId)).value ??
+        ref
+            .watch(screenplayOutlineProvider(localWorkRef(novel.id), episodeId))
+            .value ??
         const <ScreenplayOutlineEntry>[];
     final locationNames = {
       for (final location
-          in ref.watch(locationsProvider(path)).value ?? const <Location>[])
+          in ref.watch(locationsProvider(localWorkRef(novel.id))).value ??
+              const <Location>[])
         location.id: location.name,
     };
-    final service = ref.read(
-      screenplayServiceProvider(path, novelId: novel.id),
-    );
+    Future<void> move(int from, int to) async {
+      final work = localWorkRef(novel.id);
+      final target = (work: work, sceneId: entries[from].scene.id);
+      final anchor = entries[to].scene.id;
+      final commands = await ref.read(
+        screenplaySceneCommandsProvider(work).future,
+      );
+      if (from < to) {
+        await commands.moveSceneAfter(target, anchor);
+      } else {
+        await commands.moveSceneBefore(target, anchor);
+      }
+    }
+
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(
         RevericSpacing.x5l,
@@ -87,20 +101,10 @@ class ScreenplaySceneList extends ConsumerWidget {
                   onOpenScript: () => onOpenScript(entries[index].scene.id),
                   onMoveUp: index == 0
                       ? null
-                      : () => unawaited(
-                          service.moveSceneBefore(
-                            entries[index].scene.id,
-                            entries[index - 1].scene.id,
-                          ),
-                        ),
+                      : () => unawaited(move(index, index - 1)),
                   onMoveDown: index + 1 == entries.length
                       ? null
-                      : () => unawaited(
-                          service.moveSceneAfter(
-                            entries[index].scene.id,
-                            entries[index + 1].scene.id,
-                          ),
-                        ),
+                      : () => unawaited(move(index, index + 1)),
                 ),
             ],
           ),
@@ -160,7 +164,6 @@ class _ScreenplaySceneListRowState extends State<ScreenplaySceneListRow> {
         onTap: () => unawaited(
           showScreenplaySceneDialog(
             context,
-            databasePath: widget.novel.contentDatabasePath!,
             novelId: widget.novel.id,
             scene: scene,
           ),
@@ -256,8 +259,7 @@ class _ScreenplaySceneListRowState extends State<ScreenplaySceneListRow> {
                           );
                           final provider =
                               screenplayWorkspaceStateControllerProvider(
-                                widget.novel.id,
-                                widget.novel.contentDatabasePath!,
+                                localWorkRef(widget.novel.id),
                               );
                           ref
                               .read(provider.notifier)

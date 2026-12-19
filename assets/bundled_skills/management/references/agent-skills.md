@@ -27,7 +27,11 @@ Run 的 `agent-skills` 命令始终操作**应用内全局技能列表**：创�
 Run {"command":"agent-skills","subcommand":"list","options":{}}
 ```
 
-列表返回摘要：`id`、`call_name`、`name`、`description`、`source_kind`、`enabled`，以及可能的 `execution_blocked_reason`；不返回完整 `prompt` 或 `when_to_use`。更新和删除必须使用返回的 `id`，不要凭名称猜 id。
+列表、创建、更新和安装结果只含技能摘要。读取、更新和删除使用列表中的 `id`。需要核对已安装技能的触发条件或正文时，用 `read` 读取 `skill.when_to_use` 和 `skill.prompt`，停用的技能也可读取。查看安装来源中的版本用 `get`。
+
+```text
+Run {"command":"agent-skills","subcommand":"read","options":{"id":"skill_xxx"}}
+```
 
 ### 2. 判断创建还是更新
 
@@ -96,8 +100,8 @@ Run {"command":"agent-skills","subcommand":"reference-delete","options":{"name":
 `source_id` 必须照抄搜索结果，广场条目的 `source_id` 是目录中的来源链接。
 
 ```text
-Run {"command":"agent-skills","subcommand":"search","options":{"query":"章节审稿","source":"official"}}
-Run {"command":"agent-skills","subcommand":"get","options":{"source":"official","source_id":"章节规划"}}
+Run {"command":"agent-skills","subcommand":"search","options":{"query":"小说写作","source":"official"}}
+Run {"command":"agent-skills","subcommand":"get","options":{"source":"official","source_id":"小说写作"}}
 Run {"command":"agent-skills","subcommand":"search","options":{"query":"writing-dna-skill","source":"marketplace"}}
 ```
 
@@ -110,7 +114,7 @@ Run {"command":"agent-skills","subcommand":"search","options":{"query":"writing-
 确认后再调用：
 
 ```text
-Run {"command":"agent-skills","subcommand":"install","options":{"source":"official","source_id":"章节规划"}}
+Run {"command":"agent-skills","subcommand":"install","options":{"source":"official","source_id":"小说写作"}}
 ```
 
 广场技能使用 `source: "marketplace"` 和同一条目的 `source_id`。安装成功后，用返回的 `skill.call_name` 立即调用 `AgentSkill` 继续当前任务。
@@ -128,8 +132,8 @@ Run {"command":"agent-skills","subcommand":"install","options":{"source":"offici
 示例：
 
 ```text
-Run {"command":"agent-skills","subcommand":"install","options":{"source":"official","source_id":"章节规划","conflict_resolution":"overwrite"}}
-Run {"command":"agent-skills","subcommand":"install","options":{"source":"official","source_id":"章节规划","call_name":"章节规划_自定义"}}
+Run {"command":"agent-skills","subcommand":"install","options":{"source":"official","source_id":"小说写作","conflict_resolution":"overwrite"}}
+Run {"command":"agent-skills","subcommand":"install","options":{"source":"official","source_id":"小说写作","call_name":"小说写作_自定义"}}
 ```
 
 如果新调用名再次冲突，重复以上 AskUser 流程；不要自动拼接后缀。

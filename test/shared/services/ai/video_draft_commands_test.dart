@@ -26,7 +26,6 @@ import 'package:reveric/shared/services/ai/video/draft.dart';
 import 'package:reveric/shared/models/video/config.dart';
 import 'package:reveric/shared/services/ai/video/reference_storage_service.dart';
 import 'package:reveric/shared/services/object_storage/service.dart';
-import 'package:reveric/shared/services/novel_actions.dart';
 import 'package:reveric/shared/services/novel_content.dart';
 import 'package:reveric/shared/services/production/audio_service.dart';
 import 'package:reveric/shared/services/production/canvas_service.dart';
@@ -41,6 +40,7 @@ import 'package:reveric/shared/services/tool_permission_gate.dart';
 import 'package:reveric/shared/services/tool_permissions.dart';
 import 'package:reveric/shared/services/working_overlay.dart';
 import 'package:reveric/shared/utils/storage_paths.dart';
+import '../../../helpers/novel_write_fixture.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -206,7 +206,8 @@ void main() {
       workingOverlayService: WorkingOverlayService(
         db,
         content,
-        novelActionsService: NovelActionsService(appDb),
+        novelWriteService: buildNovelWriteService(appDb),
+        readNovel: appDb.novelDao.get,
       ),
       contentKind: 'screenplay',
       sessionId: 'owner',
@@ -278,6 +279,39 @@ void main() {
     name: 'Read',
     context: context,
     input: {'path': '/clips/${clip.id}/generations/$id'},
+  );
+
+  test(
+    'Android screenplay chat requires approval before generating and adopting video',
+    () async {
+      tools.operationHost = ToolOperationHost.forChat(
+        operations,
+        android: true,
+        mediaSupported: true,
+        contentKind: 'screenplay',
+        production: tools.operationHost!.production,
+        openSettings: (_) {},
+      );
+      await permissions.setRule(
+        'generation.video',
+        const ToolPermissionScope.global(),
+        ToolPermissionDecision.ask,
+      );
+      final waiting = approvals.stream.firstWhere((items) => items.isNotEmpty);
+      final receipt = await generate({});
+      expect(receipt['run_id'], isA<String>(), reason: '$receipt');
+      final approval = (await waiting).single;
+      expect(approval.action, 'generation.video');
+      expect(bodies, isEmpty);
+      await approvals.resolve(approval, allow: true);
+      final result = await finish(receipt);
+      expect(bodies, hasLength(1));
+      expect(result['result_applied'], isTrue);
+      expect(
+        (await readTask(result['task_id'] as String))['status'],
+        'completed',
+      );
+    },
   );
 
   test(

@@ -17,7 +17,7 @@ import 'package:reveric/shared/services/ai/tools.dart';
 import 'package:reveric/shared/services/ai/codemode/orchestrator.dart';
 import 'package:reveric/shared/services/ai/codemode/scheduler.dart';
 import 'package:reveric/shared/services/ai/codemode/tool.dart';
-import 'package:reveric/shared/services/novel_actions.dart';
+import '../test/helpers/novel_write_fixture.dart';
 import 'package:reveric/shared/services/novel_content.dart';
 import 'package:reveric/shared/services/working_overlay.dart';
 
@@ -29,11 +29,12 @@ void main() {
     await tester.runAsync(() async {
       final db = NovelContentDatabase.forTest(NativeDatabase.memory());
       final app = AppDatabase.forTest(NativeDatabase.memory());
-      final content = NovelContentService(db);
+      final content = NovelContentService(db, novelId: 'current');
       final overlay = WorkingOverlayService(
         db,
         content,
-        novelActionsService: NovelActionsService(app),
+        novelWriteService: buildNovelWriteService(app),
+        readNovel: app.novelDao.get,
       );
       final tools = AiToolManager(content, workingOverlayService: overlay)
         ..registerAllTools();
@@ -61,7 +62,7 @@ if (!help.output.includes('agent-rules:')) throw new Error('Missing Run help');
 await tools.Run({command:'agent-rules', subcommand:'create', options:{name:'Code rule',content:'Keep the viewpoint stable.'}});
 const rules = await tools.Run({command:'agent-rules', subcommand:'list'});
 if (!rules.rules.some(rule => rule.name === 'Code rule')) throw new Error('Run write not visible');
-try { await tools.Run({command:'account', subcommand:'login'}); throw new Error('Login must be blocked'); }
+try { await tools.Run({command:'map', subcommand:'draft'}); throw new Error('Map drafts must be blocked'); }
 catch (error) { if (error.error_code !== 'permission_denied') throw error; }
 return {id:created.id, value:read.value, matches:glob.matches, grep:grep.text, relations:graph.total_relations, removed:removal.removed};
 ''';

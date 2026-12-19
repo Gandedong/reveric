@@ -9,7 +9,9 @@ enum TrackEasing { linear, smoothstep, hold }
 
 const sceneObjectRequiredFields =
     'id kind name geometry_key position rotation scale color pose visible';
-const sceneObjectOptionalFields = 'catalog_id deleted_at';
+const sceneObjectOptionalFields =
+    'catalog_id deleted_at local_size_m set_dressing attachments emissive_strength';
+const attachmentRequiredFields = 'actor_id bone start_frame offset rotation';
 const sceneCameraOptionalFields = 'deleted_at focus_distance_m aperture_fstop';
 const _cameraCommonFields =
     'id name position orientation_mode focal_length_mm sensor_height_mm near far';
@@ -18,6 +20,7 @@ const sceneCameraRequiredFields = {
   'look_at': '$_cameraCommonFields camera_target reference_up roll',
 };
 const cameraCutRequiredFields = 'id frame camera_id';
+const cameraCutCaptionMaxLength = 1100;
 
 const cameraTargetRequiredFields = {
   'point': 'type position',

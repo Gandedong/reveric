@@ -1,7 +1,7 @@
 // 职责: 为桌面工作区底栏提供当前集的剧本字数统计。
 // 关联文件:
 //   lib/desktop/features/screenplay/script.dart
-//   lib/desktop/features/screenplay/chrome.dart
+//   lib/shared/widgets/screenplay/chrome.dart
 //   lib/shared/providers/screenplay_providers.dart
 //   lib/shared/localization/locale_keys.dart
 //   assets/translations/en/screenplay.json
@@ -16,12 +16,13 @@ import '../../../shared/localization/app_localization.dart';
 import '../../../shared/localization/locale_keys.dart';
 import '../../../shared/models/screenplay.dart';
 import '../../../shared/models/screenplay_element.dart';
+import '../../../shared/models/work_ref.dart';
 import '../../../shared/providers/screenplay_providers.dart';
 import '../../../shared/providers/screenplay_workspace_state_provider.dart';
 import '../../../shared/theme/theme.dart';
 import '../../../shared/utils/number_format.dart';
 import '../../../shared/utils/text_unit_count.dart';
-import 'chrome.dart';
+import '../../../shared/widgets/screenplay/chrome.dart';
 
 class ScreenplayScriptStatusItems extends ConsumerWidget {
   const ScreenplayScriptStatusItems({super.key, required this.novel});
@@ -30,16 +31,18 @@ class ScreenplayScriptStatusItems extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final path = novel.contentDatabasePath!;
     final workspace = ref.watch(
-      screenplayWorkspaceStateControllerProvider(novel.id, path),
+      screenplayWorkspaceStateControllerProvider(localWorkRef(novel.id)),
     );
     final episodeId = workspace.episodeId;
     final previews = episodeId == null
         ? const <EpisodeScriptScenePreview>[]
         : ref
                   .watch(
-                    screenplayEpisodeScriptPreviewProvider(path, episodeId),
+                    screenplayEpisodeScriptPreviewProvider(
+                      localWorkRef(novel.id),
+                      episodeId,
+                    ),
                   )
                   .value ??
               const <EpisodeScriptScenePreview>[];

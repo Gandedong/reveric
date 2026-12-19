@@ -1,11 +1,11 @@
 // 职责: 应用级数据库定义与小说、设置、AI Provider、AI 聊天 的持久化读写。
 // 关联文件:
 //   lib/shared/providers/novel_providers.dart
-//   lib/shared/services/novel_actions.dart
+//   lib/shared/services/novel_write.dart
 //   lib/shared/models/novel_type.dart
 //   lib/shared/services/ai/session_persistence.dart
 //   lib/shared/logger/startup_failure_reporter.dart
-// ⚠️ 修改此文件后必须运行 `flutter pub run build_runner build --delete-conflicting-outputs`，否则 .drift.dart / .g.dart 不会更新
+// 修改此文件后运行 `make codegen` 更新 .drift.dart 和 .g.dart。
 // 遵循的 Rules:
 //   .agents/rules/db-migration.md
 import 'package:reveric/shared/models/generation/task.dart';
@@ -134,9 +134,7 @@ class Novels extends Table {
 class NovelCollections extends Table {
   TextColumn get id => text()();
   TextColumn get name => text()();
-  BoolColumn get builtin => boolean()
-      .withDefault(const Constant(false))
-      .customConstraint('NOT NULL DEFAULT 0')();
+  BoolColumn get builtin => boolean().customConstraint('NOT NULL DEFAULT 0')();
   TextColumn get filterMode => text().withDefault(const Constant('manual'))();
   TextColumn get filter =>
       text().nullable().map(const CollectionFilterConverter())();
@@ -487,9 +485,7 @@ class GenerationTasks extends Table {
   TextColumn get id => text()();
 
   /// 草稿生成属于任务流程；普通任务和草稿完成任务均为 false。
-  BoolColumn get draft => boolean()
-      .withDefault(const Constant(false))
-      .customConstraint('NOT NULL DEFAULT 0')();
+  BoolColumn get draft => boolean().customConstraint('NOT NULL DEFAULT 0')();
 
   /// 草稿完成任务关联的本地任务 ID，上游 ID 从原任务的 providerTaskId 读取。
   TextColumn get draftTaskId => text().nullable()();
@@ -600,10 +596,6 @@ class Agents extends Table {
       boolean().withDefault(const Constant(false))();
 
   IntColumn get sortOrder => integer().withDefault(const Constant(0))();
-
-  TextColumn get allowedToolNames => text()
-      .map(const StringListConverter())
-      .withDefault(const Constant('[]'))();
 
   TextColumn get ignoredSkillNames => text()
       .map(const StringListConverter())
@@ -1307,7 +1299,7 @@ class AppDatabase extends _$AppDatabase {
 
   static _CachedAppDatabase? _cachedDatabase;
 
-  static const currentSchemaVersion = 11;
+  static const currentSchemaVersion = 12;
 
   @override
   int get schemaVersion => currentSchemaVersion;
@@ -1436,6 +1428,18 @@ class AppDatabase extends _$AppDatabase {
           rethrow;
         }
       }
+      if (from < 12) {
+        try {
+          await migrations.migrateToV12(migrator);
+        } catch (error, stackTrace) {
+          _log.error(
+            '[DB] ALTER agents DROP allowed_tool_names schema=12',
+            error: error,
+            stackTrace: stackTrace,
+          );
+          rethrow;
+        }
+      }
     },
     onCreate: (migrator) async {
       // checkpoint 立即落盘：原生崩溃（sqlite3.dll）会绕过 catch，
@@ -1532,6 +1536,7 @@ QueryExecutor _openConnection() {
   return driftDatabase(
     name: 'reveric',
     native: DriftNativeOptions(
+      setup: (db) => db.execute('PRAGMA busy_timeout = 3000'),
       databasePath: () async {
         final dir = await getApplicationSupportDirectory();
         if (!await dir.exists()) {

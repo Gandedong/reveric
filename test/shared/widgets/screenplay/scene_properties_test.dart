@@ -21,8 +21,9 @@ import 'package:reveric/shared/database/app_database.dart';
 import 'package:reveric/shared/database/novel_content_database.dart';
 import 'package:reveric/shared/localization/merging_asset_loader.dart';
 import 'package:reveric/shared/providers/novel_providers.dart';
-import 'package:reveric/shared/services/novel_actions.dart';
 import 'package:reveric/shared/services/novel_content.dart';
+import 'package:reveric/shared/models/work_ref.dart';
+import 'package:reveric/shared/services/screenplay_edit_orchestrator.dart';
 import 'package:reveric/shared/services/screenplay_service.dart';
 import 'package:reveric/shared/services/working_overlay.dart';
 import 'package:reveric/shared/theme/theme.dart';
@@ -31,6 +32,7 @@ import 'package:reveric/shared/widgets/screenplay/scene_properties_form.dart';
 import 'package:reveric/shared/widgets/screenplay/time_field.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:reveric/shared/localization/app_localization.dart';
+import '../../../helpers/novel_write_fixture.dart';
 
 void main() {
   setUp(() => rootBundle.clear());
@@ -72,14 +74,22 @@ void main() {
         {'title': 'An ambush', 'summary': 'A stranger blocks the gate.'},
       ],
     );
+    final overlay = WorkingOverlayService(
+      db,
+      NovelContentService(db),
+      novelWriteService: buildNovelWriteService(app),
+      readNovel: app.novelDao.get,
+    );
     final session = ScreenplayDocumentSession(
       await service.readDocument(initial.episodeId),
-      database: db,
-      service: service,
-      overlay: WorkingOverlayService(
-        db,
-        NovelContentService(db),
-        novelActionsService: NovelActionsService(app),
+      episode: (work: localWorkRef('test'), episodeId: initial.episodeId),
+      read: () => service.readDocument(initial.episodeId),
+      save: (baseline, target) => ScreenplayEditOrchestrator().save(
+        database: db,
+        service: service,
+        overlay: overlay,
+        baseline: baseline,
+        target: target,
       ),
     );
     final boundary = GlobalKey();
@@ -95,11 +105,7 @@ void main() {
                   key: boundary,
                   child: SizedBox(
                     width: 640,
-                    child: ScenePropertiesForm(
-                      databasePath: 'scene-test',
-                      sceneId: id,
-                      session: session,
-                    ),
+                    child: ScenePropertiesForm(sceneId: id, session: session),
                   ),
                 ),
               ),
@@ -112,7 +118,12 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          novelContentDatabaseProvider('scene-test').overrideWithValue(db),
+          resolvedWorkContentProvider(localWorkRef('test')).overrideWith(
+            (ref) async => NovelContentService(db, novelId: 'test'),
+          ),
+          resolvedWorkOverlayProvider(
+            localWorkRef('test'),
+          ).overrideWith((ref) async => overlay.forNovel('test')),
         ],
         child: EasyLocalization(
           supportedLocales: const [Locale('en')],

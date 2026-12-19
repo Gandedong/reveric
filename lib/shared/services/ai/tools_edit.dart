@@ -158,7 +158,8 @@ mixin _AiToolManagerEditMixin
 
     if (parsed.collection == 'relations') {
       return _editToolRelation(
-        _contentService,
+        _relationCommands,
+        _work,
         parsed,
         oldText,
         newText,
@@ -236,7 +237,8 @@ mixin _AiToolManagerEditMixin
     bool replaceAll,
   ) async {
     const path = 'story_state';
-    final snapshot = await _contentService.getCurrentStateSnapshot();
+    final work = _work;
+    final snapshot = await _storyProgressQueries.getCurrent(work);
     final updated = AiToolManager._replaceExactText(
       snapshot?.content ?? '',
       oldText,
@@ -248,10 +250,24 @@ mixin _AiToolManagerEditMixin
       return AiToolManager._replaceTextErrorResult(updated);
     }
 
-    await _contentService.writeCurrentStateSnapshot(
-      content: updated.value ?? '',
-      createdBy: novelStateSnapshotCreatedByUser,
-    );
+    try {
+      await _storyProgressCommands.edit(
+        work,
+        expectedId: snapshot?.id,
+        content: updated.value ?? '',
+      );
+    } on StateError catch (error) {
+      if (error.message != 'story_progress.snapshot_changed') {
+        rethrow;
+      }
+      return AiToolManager._structuredWriteError(
+        path: path,
+        errorCode: ToolErrorCode.failed_precondition,
+        message:
+            'Story state changed during the edit. Read it again before editing.',
+        operation: 'edit',
+      );
+    }
     return {
       'path': path,
       'edited': updated.changed,
@@ -268,7 +284,7 @@ mixin _AiToolManagerEditMixin
   ) async {
     final id = parsed.id!;
     final field = parsed.field!;
-    final chapter = await _contentService.getChapterById(id);
+    final chapter = await _chapterQueries.getChapterById(_chapterRef(id));
     if (chapter == null) {
       return AiToolManager._structuredWriteError(
         path: 'chapters/$id',
@@ -314,17 +330,21 @@ mixin _AiToolManagerEditMixin
       return AiToolManager._replaceTextErrorResult(updated);
     }
     final nextValue = updated.value ?? '';
-    await _stageTextChange(
-      resourcePath: 'chapters/$id/$field',
-      resourceType: 'chapters',
-      resourceId: id,
-      field: field,
-      oldText: current,
-      newText: nextValue,
-      source: workingChangeSourceAi,
-      toolName: 'Edit',
-      summary: 'AI edited chapter $field',
+    Optional<String> edit(String name) => field == name
+        ? Optional.present(updated.value!)
+        : const Optional.absent();
+    final changes = await _chapterCommands.saveChapterChanges(
+      _chapterRef(id),
+      title: edit('title'),
+      outline: edit('outline'),
+      content: edit('content'),
+      brief: edit('brief'),
+      agent: _entryEditSource('Edit'),
+      expectedText: current,
     );
+    for (final change in changes) {
+      _reportWorkingChange(change);
+    }
     return {
       'path': 'chapters/$id/$field',
       'edited': updated.changed,
@@ -413,7 +433,7 @@ mixin _AiToolManagerEditMixin
     final collection = parsed.collection;
     final id = parsed.id!;
     final field = parsed.field!;
-    final entry = await _contentService.getItemById(id);
+    final entry = await _itemQueries.getItem((work: _work, itemId: id));
     if (entry == null || entry.type != parsed._resource!.schema.itemType) {
       return AiToolManager._structuredWriteError(
         path: '$collection/$id',
@@ -434,17 +454,19 @@ mixin _AiToolManagerEditMixin
     if (updated.error != null) {
       return AiToolManager._replaceTextErrorResult(updated);
     }
-    await _stageTextChange(
-      resourcePath: '$collection/$id/$field',
-      resourceType: collection,
-      resourceId: id,
-      field: field,
-      oldText: current,
-      newText: updated.value!,
-      source: workingChangeSourceAi,
-      toolName: 'Edit',
-      summary: 'AI edited $collection $field',
+    final changes = await _itemCommands.saveItemChanges(
+      (work: _work, itemId: id),
+      title: field == 'title'
+          ? Optional.present(updated.value!)
+          : const Optional.absent(),
+      content: field == 'title'
+          ? const Optional.absent()
+          : Optional.present(updated.value!),
+      agent: _entryEditSource('Edit'),
     );
+    for (final change in changes) {
+      _reportWorkingChange(change);
+    }
     return {
       'id': id,
       'field': field,
@@ -461,7 +483,7 @@ mixin _AiToolManagerEditMixin
   ) async {
     final id = parsed.id!;
     final field = parsed.field!;
-    final volume = await _contentService.getChapterById(id);
+    final volume = await _chapterQueries.getChapterById(_chapterRef(id));
     if (volume == null || !volume.isVolume) {
       return AiToolManager._structuredWriteError(
         path: 'volumes/$id',
@@ -488,17 +510,19 @@ mixin _AiToolManagerEditMixin
     if (updated.error != null) {
       return AiToolManager._replaceTextErrorResult(updated);
     }
-    await _stageTextChange(
-      resourcePath: 'volumes/$id/$field',
-      resourceType: 'volumes',
-      resourceId: id,
-      field: field,
-      oldText: current,
-      newText: updated.value!,
-      source: workingChangeSourceAi,
-      toolName: 'Edit',
-      summary: 'AI edited volume $field',
+    Optional<String> edit(String name) => field == name
+        ? Optional.present(updated.value!)
+        : const Optional.absent();
+    final changes = await _chapterCommands.saveChapterChanges(
+      _chapterRef(id),
+      title: edit('title'),
+      outline: edit('outline'),
+      agent: _entryEditSource('Edit'),
+      expectedText: current,
     );
+    for (final change in changes) {
+      _reportWorkingChange(change);
+    }
     return {
       'path': 'volumes/$id/$field',
       'edited': updated.changed,
@@ -535,16 +559,10 @@ mixin _AiToolManagerEditMixin
     if (updated.error != null) {
       return AiToolManager._replaceTextErrorResult(updated);
     }
-    await _stageTextChange(
-      resourcePath: 'characters/$id/$field',
-      resourceType: 'characters',
-      resourceId: id,
-      field: field,
-      oldText: current,
-      newText: updated.value!,
-      source: workingChangeSourceAi,
-      toolName: 'Edit',
-      summary: 'AI edited character $field',
+    await _saveCharacterChanges(
+      id,
+      _characterPatch({field: updated.value!}),
+      'Edit',
     );
     return {
       'id': id,
@@ -629,17 +647,18 @@ mixin _AiToolManagerEditMixin
       return AiToolManager._replaceTextErrorResult(updated);
     }
     try {
-      await _stageTextChange(
-        resourcePath: 'locations/$id/$field',
-        resourceType: 'locations',
-        resourceId: id,
-        field: field,
-        oldText: current,
-        newText: updated.value!,
-        source: workingChangeSourceAi,
-        toolName: 'Edit',
-        summary: 'AI edited location $field',
-      );
+      await _stageLocationChanges(id, [
+        WorkingTextChangeRequest(
+          resourcePath: 'locations/$id/$field',
+          resourceType: 'locations',
+          resourceId: id,
+          field: field,
+          oldText: current,
+          newText: updated.value!,
+          expectedCurrentText: current,
+          summary: 'AI edited location $field',
+        ),
+      ], 'Edit');
     } on DuplicateLocationNameException catch (error) {
       return _duplicateLocationNameError(parsed, error, 'edit');
     }
@@ -661,8 +680,11 @@ mixin _AiToolManagerEditMixin
     final documentType = parsed._resource!.schema.documentType!;
     final namePath = parsed.namePath;
     final field = parsed.field!;
-    final document = await _contentService.documentsService
-        .getDocumentByNamePath(type: documentType, namePath: namePath);
+    final document = await _documentQueries.findByNamePath(
+      _work,
+      type: documentType,
+      namePath: namePath,
+    );
     if (document == null) {
       final pathStr = namePath.join('/');
       return AiToolManager._structuredWriteError(
@@ -683,11 +705,12 @@ mixin _AiToolManagerEditMixin
     }
 
     final pathStr = namePath.join('/');
-    final readResult = await _readDocument(parsed);
-    if (readResult.containsKey('error')) {
-      return readResult;
-    }
-    final current = _coerceEditSourceText(readResult['value']);
+    final current = switch (field) {
+      'title' => document.title,
+      'content' => document.content,
+      'category' => document.category,
+      _ => null,
+    };
     if (current == null) {
       return _editNotTextFieldError(
         path: '$collection/$pathStr/$field',
@@ -704,17 +727,20 @@ mixin _AiToolManagerEditMixin
     if (updated.error != null) {
       return AiToolManager._replaceTextErrorResult(updated);
     }
-    await _stageTextChange(
-      resourcePath: '$collection/${document.id}/$field',
-      resourceType: collection,
-      resourceId: document.id,
-      field: field,
-      oldText: current,
-      newText: updated.value!,
-      source: workingChangeSourceAi,
-      toolName: 'Edit',
-      summary: 'AI edited $collection $field',
+    Optional<String> edit(String name) => field == name
+        ? Optional.present(updated.value!)
+        : const Optional.absent();
+    final changes = await _documentCommands.saveDocumentChanges(
+      (work: _work, documentId: document.id),
+      title: edit('title'),
+      content: edit('content'),
+      category: edit('category'),
+      agent: _entryEditSource('Edit'),
+      expectedText: current,
     );
+    for (final change in changes) {
+      _reportWorkingChange(change);
+    }
     return {
       'path': '$collection/$pathStr/$field',
       'edited': updated.changed,

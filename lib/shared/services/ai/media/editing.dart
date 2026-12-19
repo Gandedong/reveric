@@ -8,13 +8,13 @@ import 'dart:async';
 import 'dart:io';
 import 'package:drift/drift.dart';
 import 'package:path/path.dart' as p;
-import 'package:uuid/uuid.dart';
 import '../../../agent/agent_tool_dispatcher.dart';
 import '../../../logger/app_logger.dart';
 import '../../../database/novel_content_database.dart';
 import '../../../models/editing/document.dart';
 import '../../../models/tool_permission.dart';
 import '../../../models/production/media.dart';
+import '../../../models/production/settings.dart';
 import '../../editing/service.dart';
 import '../../editing/agent_commands.dart';
 import '../../editing/render_service.dart';
@@ -24,11 +24,12 @@ import '../files/command_paths.dart';
 import '../files/attachments.dart';
 import '../tool_operations.dart';
 import 'production.dart';
+import 'audio.dart';
 import 'frames.dart';
 import '../../production/contact_sheet.dart';
 import '../../production/editing_output_orchestrator.dart';
 import '../../storyboard/service.dart' show StoryboardException;
-import 'nodes.dart' show outputSummary;
+import 'nodes.dart' show outputSummary, productionNodePath;
 
 final _log = AppLogger.forModule('EditingPreview');
 
@@ -63,6 +64,11 @@ class EditingToolHost {
       );
     } on TypeError {
       throw const FormatException('Editing parameter has an invalid type.');
+    } on StoryboardException catch (error) {
+      throw ToolOperationException(
+        error.code == 'source_missing' ? 'not_found' : 'failed_precondition',
+        error.reason,
+      );
     } on StateError catch (error) {
       throw ToolOperationException('failed_precondition', error.message);
     } on RangeError {
@@ -133,31 +139,38 @@ class EditingToolHost {
       };
     }
     if (action == 'create') {
-      keys(options, {'title', 'ratio'});
+      keys(options, {'title', 'ratio', 'episode_id'});
+      final title = text(options, 'title');
       final doc = EditingDocument.empty(text(options, 'ratio'));
       final canvasWork = await canvas.shots.isCanvasWork;
-      final String id;
-      String? nodeId;
+      final String episodeId;
       if (canvasWork) {
-        final node = await canvas.addEditing(
-          (await canvas.ensureCanvas('')).id,
-          title: text(options, 'title'),
-          ratio: doc.ratio,
-        );
-        id = node.editingId!;
-        nodeId = node.id;
+        if (options.containsKey('episode_id')) {
+          throw const FormatException(
+            'Standalone canvas works have no episode_id.',
+          );
+        }
+        episodeId = '';
       } else {
-        id = const Uuid().v4();
-        await canvas.db.editingDao.create(id, text(options, 'title'), doc);
+        episodeId = text(options, 'episode_id');
       }
+      final node = await canvas.addEditing(
+        (await canvas.ensureCanvas(episodeId)).id,
+        title: title,
+        ratio: doc.ratio,
+      );
+      final id = node.editingId!;
       return {
         'ok': true,
         'id': id,
         'editing_id': id,
-        'node_id': ?nodeId,
-        if (nodeId != null) 'node_path': '/production/canvas/nodes/$nodeId',
+        'node_id': node.id,
+        'node_path': productionNodePath(episodeId, node.id),
         'revision': (await canvas.db.editingDao.get(id))!.revision,
-        'document': doc.toJson(),
+        'fps': editingFps,
+        'ratio': doc.ratio,
+        'total_frames': doc.totalFrames,
+        'track_ids': [for (final track in doc.tracks) track.id],
       };
     }
     if (!{
@@ -170,6 +183,8 @@ class EditingToolHost {
       'export',
       'frames',
       'inspect_audio',
+      'visualize_audio',
+      'listen_audio',
     }.contains(action)) {
       throw const ToolOperationException(
         'unsupported',
@@ -179,12 +194,12 @@ class EditingToolHost {
     keys(options, switch (action) {
       'read' => {'editing_id', 'track_id', 'start_frame', 'end_frame'},
       'duplicate' => {'editing_id', 'title', 'expected_revision'},
-      'inspect_audio' => {
+      'inspect_audio' || 'visualize_audio' || 'listen_audio' => {
         'editing_id',
         'expected_revision',
         'start_frame',
         'end_frame',
-        'clip_id',
+        if (action == 'inspect_audio') 'clip_id' else 'solo_clip_id',
       },
       'frames' => {'editing_id', 'expected_revision', 'frames'},
       'apply' => {'editing_id', 'expected_revision', 'commands'},
@@ -192,21 +207,18 @@ class EditingToolHost {
       _ => {'editing_id', 'expected_revision'},
     });
     final id = text(options, 'editing_id');
-    final canvasWork = await canvas.shots.isCanvasWork;
-    if (action == 'export' && !canvasWork) {
-      throw const ToolOperationException(
-        'failed_precondition',
-        'Export as a video node requires an editing project on a canvas work.',
-      );
-    }
-    final canvasId = canvasWork ? await service.canvasForEditing(id) : null;
-
     if (await canvas.db.editingDao.get(id) == null) {
       throw const ToolOperationException(
         'not_found',
         'Editing project not found.',
       );
     }
+    final canvasId =
+        action == 'export' ||
+            action == 'duplicate' ||
+            await canvas.shots.isCanvasWork
+        ? await service.canvasForEditing(id)
+        : null;
     final session = sessions.get(service, id);
     final release = session.retain();
     try {
@@ -290,48 +302,38 @@ class EditingToolHost {
         final nextTitle = options.containsKey('title')
             ? text(options, 'title')
             : (baseTitle.isEmpty ? 'Editing Copy' : '$baseTitle Copy');
-        final String newId;
-        String? nodeId;
-        if (canvasWork) {
-          final sourceNode =
-              await (canvas.db.select(canvas.db.canvasNodes)..where(
-                    (t) =>
-                        t.canvasId.equals(canvasId!) &
-                        t.type.equals(canvasNodeTypeEditing) &
-                        t.refType.equals(canvasNodeRefTypeEditing) &
-                        t.refId.equals(id) &
-                        t.deletedAt.equals(notDeletedSentinel),
-                  ))
-                  .getSingleOrNull();
-          final node = await canvas.addEditing(
-            canvasId!,
-            title: nextTitle,
-            ratio: copyDoc.ratio,
-            document: copyDoc,
-            x: sourceNode?.x ?? 360,
-            y: sourceNode == null
-                ? 80
-                : sourceNode.y + (sourceNode.height ?? 220) + 40,
-          );
-          newId = node.editingId!;
-          nodeId = node.id;
-        } else {
-          newId = const Uuid().v4();
-          await canvas.db.editingDao.create(newId, nextTitle, copyDoc);
-        }
+        final sourceNode =
+            await (canvas.db.select(canvas.db.canvasNodes)..where(
+                  (t) =>
+                      t.canvasId.equals(canvasId!) &
+                      t.type.equals(canvasNodeTypeEditing) &
+                      t.refType.equals(canvasNodeRefTypeEditing) &
+                      t.refId.equals(id) &
+                      t.deletedAt.equals(notDeletedSentinel),
+                ))
+                .getSingle();
+        final episodeId = await canvas.episodeForCanvas(sourceNode.canvasId);
+        final node = await canvas.addEditing(
+          sourceNode.canvasId,
+          title: nextTitle,
+          ratio: copyDoc.ratio,
+          document: copyDoc,
+          x: sourceNode.x,
+          y: sourceNode.y + (sourceNode.height ?? 220) + 40,
+        );
+        final newId = node.editingId!;
         return {
           'ok': true,
           'id': newId,
           'editing_id': newId,
           'source_editing_id': id,
           'title': nextTitle,
-          'node_id': ?nodeId,
-          if (nodeId != null) 'node_path': '/production/canvas/nodes/$nodeId',
+          'node_id': node.id,
+          'node_path': productionNodePath(episodeId, node.id),
           'revision': (await canvas.db.editingDao.get(newId))!.revision,
           'fps': editingFps,
           'ratio': copyDoc.ratio,
           'total_frames': copyDoc.totalFrames,
-          'document': copyDoc.toJson(),
         };
       }
       final expected = number(options, 'expected_revision');
@@ -381,7 +383,7 @@ class EditingToolHost {
         });
         return {
           ...summary(),
-          'results': results,
+          'command_results': results,
           'changes': EditingAgentCommands.changes(before, session.document!),
         };
       }
@@ -395,10 +397,18 @@ class EditingToolHost {
       }
       final frozen = session.document!;
       final exporting = action == 'export';
-      final resolution = options['resolution'] ?? '720p';
-      if (exporting && !{'720p', '1080p'}.contains(resolution)) {
-        throw const FormatException('resolution must be 720p or 1080p.');
-      }
+      final requested =
+          options['resolution'] ?? ProductionSettings.defaultResolution;
+      final resolution = ProductionSettings.resolutions.firstWhere(
+        (value) =>
+            requested == value ||
+            (requested is String &&
+                requested.toUpperCase() ==
+                    ProductionSettings.resolutionLabel(value)),
+        orElse: () => throw FormatException(
+          'resolution must be one of ${ProductionSettings.resolutions.join(', ')}.',
+        ),
+      );
       if (exporting && frozen.totalFrames == 0) {
         throw const ToolOperationException(
           'failed_precondition',
@@ -426,7 +436,7 @@ class EditingToolHost {
         toolName: 'Run',
         targetLabel: title,
         // 预览要渲染整条时间线，固定后台；抽帧很快且结果要立即查看。
-        background: action != 'frames' && action != 'inspect_audio',
+        background: action == 'preview' || exporting,
         input: options,
         verifyTarget: () async {
           if (exporting) {
@@ -448,6 +458,26 @@ class EditingToolHost {
           );
           try {
             operation.checkCancelled();
+            if (action == 'visualize_audio' || action == 'listen_audio') {
+              final result = await editingAudioContent(
+                files,
+                context.sessionId!,
+                renderer,
+                frozen,
+                number(options, 'start_frame'),
+                number(options, 'end_frame'),
+                token,
+                listen: action == 'listen_audio',
+                soloClipId: options.containsKey('solo_clip_id')
+                    ? text(options, 'solo_clip_id')
+                    : null,
+              );
+              return commandFileResult({
+                ...result,
+                'editing_id': id,
+                'revision': expected,
+              }, files);
+            }
             if (action == 'inspect_audio') {
               final first = number(options, 'start_frame');
               final end = number(options, 'end_frame');
@@ -478,11 +508,6 @@ class EditingToolHost {
               };
             }
             if (positions != null) {
-              if (!Platform.isMacOS && !Platform.isWindows) {
-                throw UnsupportedError(
-                  'Editing rendering requires Windows or macOS.',
-                );
-              }
               final sheet = await renderer.frames(
                 frozen,
                 positions,
@@ -509,7 +534,7 @@ class EditingToolHost {
               progress: (stage, progress) => operation.report(
                 progress: {'stage': stage, 'progress': progress},
               ),
-              resolution: resolution as String,
+              resolution: resolution,
               preview: !exporting,
             );
             try {
@@ -527,7 +552,11 @@ class EditingToolHost {
                   'ok': true,
                   'editing_id': id,
                   'revision': expected,
-                  'output': await outputSummary(canvas, node, ''),
+                  'output': await outputSummary(
+                    canvas,
+                    node,
+                    await canvas.episodeForCanvas(node.canvasId),
+                  ),
                 };
               }
               final snapshot = await files.copy(
@@ -578,7 +607,7 @@ class EditingToolHost {
           } on UnsupportedError {
             throw const ToolOperationException(
               'unsupported',
-              'Editing rendering requires Windows or macOS.',
+              'This editing operation is unavailable on this device.',
             );
           } finally {
             unlink();

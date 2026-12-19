@@ -85,8 +85,20 @@ class ToolOperationRecord {
   Map<String, dynamic>? progress, result;
   String? diagnostic;
   bool get terminal => toolOperationTerminal(status);
-  Map<String, dynamic> toJson() => {
+  Map<String, dynamic> _summary() => {
     'run_id': runId,
+    'kind': kind,
+    'target_path': targetPath,
+    'target_label': ?targetLabel,
+    'background': background,
+    'status': status.name,
+    'created_at': createdAt.millisecondsSinceEpoch,
+    'task_id': ?taskId,
+    'progress': ?progress,
+  };
+
+  Map<String, dynamic> toJson() => {
+    ..._summary(),
     'owner_session_id': ownerSessionId,
     'source_session_id': sourceSessionId,
     'source_turn_id': sourceTurnId,
@@ -95,15 +107,7 @@ class ToolOperationRecord {
     'display_call_id': ?displayCallId,
     'episode_id': ?episodeId,
     'capability': ?capability,
-    'target_label': ?targetLabel,
     'work_id': workId,
-    'kind': kind,
-    'target_path': targetPath,
-    'background': background,
-    'status': status.name,
-    'created_at': createdAt.millisecondsSinceEpoch,
-    'task_id': ?taskId,
-    'progress': ?progress,
     'result': ?result,
     'diagnostic': ?diagnostic,
     if (approvalRequested) 'approval_requested': true,
@@ -151,7 +155,7 @@ class ToolOperationCompletion {
     : messageId = buildRandomId('operation_completion');
   final ToolOperationRecord record;
   final String messageId;
-  List<ImageBlock> modelImages = const [];
+  List<MessageBlock> modelMedia = const [];
   String get reminder =>
       '<system-remind type="operation_completed">\nRun: ${record.runId}\nKind: ${record.kind}\nTarget: ${record.targetPath}\nStatus: ${record.status.name}\nResult: ${jsonEncode(record.result)}\n</system-remind>';
 }
@@ -631,12 +635,12 @@ class ToolOperationManager {
             record.status != ToolOperationStatus.cancelled) {
           completion = ToolOperationCompletion(record);
           if (record.result != null) {
-            completion.modelImages = (await assembleToolResultContent(
+            completion.modelMedia = (await assembleToolResultContent(
               record.result!,
-            )).whereType<ImageBlock>().toList();
+            )).where(isToolMediaBlock).toList();
           }
         }
-        // A wait can arrive while images are loading. Deliver the final
+        // A wait can arrive while media are loading. Deliver the final
         // response or queue its reminder in one synchronous step.
         final response = record.response();
         var delivered = false;
@@ -685,7 +689,7 @@ class ToolOperationManager {
     final more = offset + page.length < records.length;
     return {
       'ok': true,
-      'entries': page.map((r) => r.toJson()).toList(),
+      'entries': page.map((r) => r._summary()).toList(),
       'has_more': more,
       'next_offset': more ? offset + page.length : null,
     };
@@ -820,6 +824,15 @@ class ToolOperationManager {
 
   void endSessionMutation() {
     _mutating = false;
+  }
+
+  /// 调用方已经收到回执，后台操作仍需借用本轮资源时，等它们全部释放。
+  Future<void>? pendingTurn(String turnId) {
+    final pending = [
+      for (final run in _active.values)
+        if (run.record.sourceTurnId == turnId) run.done.future,
+    ];
+    return pending.isEmpty ? null : Future.wait(pending).then((_) {});
   }
 
   Future<void> stopTurns(Set<String> turnIds) async {

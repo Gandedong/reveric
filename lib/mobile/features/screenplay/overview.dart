@@ -26,6 +26,7 @@ import '../../../shared/localization/app_localization.dart';
 import '../../../shared/localization/locale_keys.dart';
 import '../../../shared/models/screenplay_workspace_state.dart';
 import '../../../shared/models/novel_type.dart';
+import '../../../shared/models/work_ref.dart';
 import '../../../shared/providers/screenplay_providers.dart';
 import '../../../shared/providers/novel_providers.dart';
 import '../../../shared/providers/screenplay_workspace_state_provider.dart';
@@ -46,26 +47,24 @@ class MobileScreenplayOverview extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final path = novel.contentDatabasePath!;
+    final work = localWorkRef(novel.id);
     final colors = RevericTheme.colorsOf(context);
     final typo = RevericTheme.typographyOf(context);
     final source = novel.sourceNovelId == null
         ? null
-        : ref.watch(novelProvider(novel.sourceNovelId!)).value;
-    final overview = ref.watch(screenplayOverviewProvider(path, screenplayId));
+        : ref.watch(novelProvider(localWorkRef(novel.sourceNovelId!))).value;
+    final overview = ref.watch(screenplayOverviewProvider(work, screenplayId));
     final seasons =
-        ref.watch(screenplaySeasonsProvider(path, screenplayId)).value ??
+        ref.watch(screenplaySeasonsProvider(work, screenplayId)).value ??
         const <ScreenplaySeasonRow>[];
     final episodesBySeason = <String, List<ScreenplayEpisodeRow>>{
       for (final season in seasons)
         season.id:
-            ref.watch(screenplayEpisodesProvider(path, season.id)).value ??
+            ref.watch(screenplayEpisodesProvider(work, season.id)).value ??
             const <ScreenplayEpisodeRow>[],
     };
-    final provider = screenplayWorkspaceStateControllerProvider(novel.id, path);
+    final provider = screenplayWorkspaceStateControllerProvider(work);
     final workspace = ref.watch(provider);
-    final service = ref.read(
-      screenplayServiceProvider(path, novelId: novel.id),
-    );
     final episodes = episodesBySeason.values.expand((rows) => rows).toList();
     final current =
         episodes.where((row) => row.id == workspace.episodeId).firstOrNull ??
@@ -95,7 +94,8 @@ class MobileScreenplayOverview extends ConsumerWidget {
       if (!confirmed || !context.mounted) {
         return;
       }
-      await service.deleteEpisode(episode.id);
+      final commands = await ref.read(screenplayCommandsProvider(work).future);
+      await commands.deleteEpisode((work: work, episodeId: episode.id));
       if (!context.mounted) {
         return;
       }
@@ -111,11 +111,7 @@ class MobileScreenplayOverview extends ConsumerWidget {
         padding: const EdgeInsets.all(RevericSpacing.x2l),
         children: [
           if (current != null) ...[
-            MobileScreenplayContinueCard(
-              novelId: novel.id,
-              path: path,
-              episode: current,
-            ),
+            MobileScreenplayContinueCard(novelId: novel.id, episode: current),
             const SizedBox(height: RevericSpacing.md),
           ],
           MobileScreenplayIntroCard(
@@ -166,6 +162,7 @@ class MobileScreenplayOverview extends ConsumerWidget {
               Padding(
                 padding: const EdgeInsets.only(bottom: RevericSpacing.md),
                 child: MobileScreenplayEpisodeCard(
+                  work: work,
                   path: path,
                   episode: episode,
                   isCurrent: episode.id == current?.id,

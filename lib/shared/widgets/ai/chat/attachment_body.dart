@@ -1,4 +1,4 @@
-// 职责: 按消息原顺序展示文字与本地附件，并提供图片和文本文件预览。
+// 职责: 按消息原顺序展示文字与本地附件，并提供图片、音频和文本文件预览。
 // 关联文件:
 //   lib/shared/models/ai_message_block.dart
 //   lib/shared/services/ai/files/session_files.dart
@@ -9,8 +9,13 @@
 //   assets/translations/zh-CN/ai.json
 //   assets/translations/en/common.json
 //   assets/translations/zh-CN/common.json
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
+import 'package:video_player/video_player.dart';
+import '../../../services/production/runtime.dart';
+import '../../production/playback_controls.dart';
 
 import '../../../localization/app_localization.dart';
 import '../../../localization/locale_keys.dart';
@@ -33,7 +38,7 @@ class ChatAttachmentBody extends StatelessWidget {
   final List<AiMessageBlock> blocks;
   final bool readOnly;
 
-  static const _publicTextPreviewLimit = 4 * 1024 * 1024;
+  static const _textPreviewMaxBytes = 100 * 1024;
 
   @override
   Widget build(BuildContext context) {
@@ -123,17 +128,48 @@ class ChatAttachmentBody extends StatelessWidget {
   Future<void> _preview(BuildContext context, AiAttachmentBlock block) async {
     try {
       final file = await SessionFiles().resolve(block.path);
-      if (readOnly &&
-          !block.isImage &&
-          await file.length() > _publicTextPreviewLimit) {
-        throw const FormatException(
-          'Published attachment exceeds the preview limit',
-        );
+      if (block.isAudio) {
+        if (!SessionFiles.isSessionPath(block.path) ||
+            await file.length() > 6 * 1024 * 1024) {
+          throw const FormatException('Invalid audio preview');
+        }
+        await initializeMediaRuntime();
+        final player = VideoPlayerController.file(file);
+        try {
+          await player.initialize();
+          if (context.mounted) {
+            await showDialog<void>(
+              context: context,
+              builder: (context) => AlertDialog(
+                title: Text(
+                  block.name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                content: SizedBox(
+                  width: 480,
+                  child: PlaybackControls(player: player),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: Text(context.t(LocaleKeys.commonClose)),
+                  ),
+                ],
+              ),
+            );
+          }
+        } finally {
+          await player.dispose();
+        }
+        return;
       }
-      final text = block.isImage ? null : await file.readAsString();
+      final textPreview = block.isImage ? null : await _readTextPreview(file);
       if (!context.mounted) {
         return;
       }
+      final colors = RevericTheme.colorsOf(context);
+      final typo = RevericTheme.typographyOf(context);
       await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
@@ -155,7 +191,28 @@ class ChatAttachmentBody extends StatelessWidget {
                           )
                         : Image.file(file, fit: BoxFit.contain),
                   )
-                : SingleChildScrollView(child: SelectableText(text!)),
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (textPreview!.truncated)
+                        Padding(
+                          padding: const EdgeInsets.only(
+                            bottom: RevericSpacing.sm,
+                          ),
+                          child: Text(
+                            context.t(LocaleKeys.aiAttachmentPreviewTruncated),
+                            style: typo.uiSmall.copyWith(
+                              color: colors.textMuted,
+                            ),
+                          ),
+                        ),
+                      Expanded(
+                        child: SingleChildScrollView(
+                          child: SelectableText(textPreview.text),
+                        ),
+                      ),
+                    ],
+                  ),
           ),
           actions: [
             TextButton(
@@ -179,5 +236,44 @@ class ChatAttachmentBody extends StatelessWidget {
         );
       }
     }
+  }
+
+  static Future<({String text, bool truncated})> _readTextPreview(
+    File file,
+  ) async {
+    final totalBytes = await file.length();
+    if (totalBytes <= _textPreviewMaxBytes) {
+      return (text: await file.readAsString(), truncated: false);
+    }
+    final builder = BytesBuilder(copy: false);
+    await for (final chunk in file.openRead(0, _textPreviewMaxBytes)) {
+      builder.add(chunk);
+    }
+    final bytes = builder.takeBytes();
+    var end = bytes.length;
+    while (end > 0 && (bytes[end - 1] & 0xC0) == 0x80) {
+      end--;
+    }
+    if (end > 0) {
+      final lead = bytes[end - 1];
+      final expected = lead < 0x80
+          ? 1
+          : (lead & 0xE0) == 0xC0
+          ? 2
+          : (lead & 0xF0) == 0xE0
+          ? 3
+          : (lead & 0xF8) == 0xF0
+          ? 4
+          : 1;
+      if (bytes.length - (end - 1) < expected) {
+        end--;
+      } else {
+        end = bytes.length;
+      }
+    }
+    return (
+      text: utf8.decode(bytes.sublist(0, end), allowMalformed: true),
+      truncated: true,
+    );
   }
 }

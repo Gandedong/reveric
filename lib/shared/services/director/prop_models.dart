@@ -1,119 +1,165 @@
-// 职责: 共享内置道具 GLB 模板，统一坐标系供渲染器克隆实例。
+// 职责: 合并内置与本机 GLB 的模板加载请求，供视口、预览和导出克隆。
 // 关联文件:
 //   lib/shared/services/director/scene_builder.dart
+//   lib/shared/services/director/prop_glb.dart
+//   lib/shared/services/director/prop_library.dart
 //   lib/shared/models/director/document.dart
-import 'dart:convert';
-import 'dart:typed_data';
 import 'package:flutter/services.dart';
-import '../../models/director/presets.dart';
 import 'package:flutter_scene/scene.dart';
-import 'package:vector_math/vector_math.dart' as v;
+
 import '../../models/director/document.dart';
+import '../../models/director/presets.dart';
+import 'prop_glb.dart';
+import 'prop_library.dart';
+
+export 'prop_glb.dart' show validatePropGlb;
+export 'prop_library.dart' show LocalPropUnavailable;
 
 class PropModels {
-  // 内置资源随应用打包且不可变；按需缓存至多 propModelAssets.length 个模板。
-  // 缓存 Future 同时合并主视口、预览和导出的并发加载；场景只使用克隆实例。
-  static final _bundled = <String, Future<Node>>{};
+  static const _maxBundledCache = 64;
+  static final _bundledCache = <String, Node>{};
+  static final _bundledLoading = <String, Future<Node>>{};
+  static final _loading = <String, Future<DecodedProp>>{};
+  static final _recent = <String, WeakReference<Node>>{};
+  static final _dimensions = Expando<List<double>>();
 
-  static Future<Node> _loadBundled(String path) => _bundled.putIfAbsent(
-    path,
-    () => rootBundle
-        .load(path)
-        .then(
-          (data) => _decode(
-            data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-          ),
-        )
-        .catchError((Object error, StackTrace stack) {
-          _bundled.remove(path);
-          Error.throwWithStackTrace(error, stack);
-        }),
-  );
+  static Node? _getBundled(String path) {
+    final cached = _bundledCache.remove(path);
+    if (cached != null) {
+      _bundledCache[path] = cached;
+    }
+    return cached;
+  }
 
-  static Future<Map<String, Node>> load(DirectorDocument document) async {
+  static void _putBundled(String path, Node model) {
+    _bundledCache.remove(path);
+    _bundledCache[path] = model;
+    while (_bundledCache.length > _maxBundledCache) {
+      _bundledCache.remove(_bundledCache.keys.first);
+    }
+  }
+
+  static Future<Node> _loadBundled(String path) {
+    final cached = _getBundled(path);
+    if (cached != null) {
+      return Future.value(cached);
+    }
+    return _bundledLoading.putIfAbsent(
+      path,
+      () => rootBundle
+          .load(path)
+          .then(
+            (data) => decodePropGlb(
+              data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+            ),
+          )
+          .then((value) {
+            _putBundled(path, value.model);
+            return value.model;
+          })
+          .whenComplete(() {
+            _bundledLoading.remove(path);
+          }),
+    );
+  }
+
+  // 本机素材数量和复杂度不定。只在使用中的视口之间共享模板，不永久持有 GPU 资源。
+  static Future<Node> _loadLocal(String key) async {
+    final existing = _recent[key]?.target;
+    if (existing != null) {
+      return existing;
+    }
+    final decoded = await _loading.putIfAbsent(
+      key,
+      () => DirectorPropLibrary.load(key).whenComplete(() {
+        _loading.remove(key);
+      }),
+    );
+    _dimensions[decoded.model] = decoded.size;
+    _recent.removeWhere((_, ref) => ref.target == null);
+    _recent[key] = WeakReference(decoded.model);
+    return decoded.model;
+  }
+
+  /// 同一个模型的尺寸只测量一次，但每个引用它的对象都要单独核对。
+  static void validateLocalSize(Json object, List<num> measured) {
+    final expected = (object['local_size_m'] as List).cast<num>();
+    if (!LocalProp.sameSize(measured, expected)) {
+      throw LocalPropUnavailable(
+        object['geometry_key'] as String,
+        sizeMismatch: true,
+        objectId: object['id'] as String,
+      );
+    }
+  }
+
+  /// 全部道具模板已在内存中且尺寸一致时同步返回，避免增删道具触发加载闪烁或视口重建。
+  static Map<String, Node>? tryCached(DirectorDocument document) {
     final models = <String, Node>{};
+    final touchedPaths = <String>[];
     for (final object in document.objects) {
-      final geometry = object['geometry_key'] as String;
-      final bundled = propModelAssets[geometry];
-      if (bundled != null && !models.containsKey(geometry)) {
-        models[geometry] = await _loadBundled(bundled);
+      if (object['kind'] != 'prop') {
+        continue;
       }
+      final geometry = object['geometry_key'] as String;
+      if (object['local_size_m'] is List) {
+        final model = models[geometry] ?? _recent[geometry]?.target;
+        if (model == null) {
+          return null;
+        }
+        final measured = _dimensions[model];
+        final expected = (object['local_size_m'] as List).cast<num>();
+        if (measured == null || !LocalProp.sameSize(measured, expected)) {
+          return null;
+        }
+        models[geometry] = model;
+        continue;
+      }
+      if (!models.containsKey(geometry)) {
+        final prop = propByGeometry(geometry)!;
+        final model = _bundledCache[prop.asset];
+        if (model == null) {
+          return null;
+        }
+        models[geometry] = model;
+        touchedPaths.add(prop.asset);
+        if (prop.lodTriangles > 0) {
+          final lodPath = '${prop.asset}.lod';
+          final lod = _bundledCache[lodPath];
+          if (lod == null) {
+            return null;
+          }
+          models['$geometry.lod'] = lod;
+          touchedPaths.add(lodPath);
+        }
+      }
+    }
+    for (final path in touchedPaths) {
+      _getBundled(path);
     }
     return models;
   }
 
-  static Future<Node> _decode(Uint8List bytes) async {
-    validatePropGlb(bytes);
-    final model = await Node.fromGlbBytes(bytes, maxTextureSize: 2048);
-    model.localTransform = v.Matrix4.identity();
-    void reverse(Node node) {
-      for (final primitive in node.mesh?.primitives ?? <MeshPrimitive>[]) {
-        final geometry = primitive.geometry;
-        // GLB 导入器返回 UnskinnedGeometry；MeshGeometry 只是其程序化子类。
-        if (geometry is! UnskinnedGeometry || !geometry.isReadable) {
-          throw StateError('unsupported_prop_geometry');
-        }
-        final mesh = geometry.extractMeshData();
-        final indices = mesh.indices == null
-            ? List.generate(mesh.positions.length ~/ 3, (i) => i)
-            : List<int>.from(mesh.indices!);
-        if (indices.length % 3 != 0) {
-          throw StateError('unsupported_prop_geometry');
-        }
-        for (var i = 0; i < indices.length; i += 3) {
-          final v = indices[i + 1];
-          indices[i + 1] = indices[i + 2];
-          indices[i + 2] = v;
-        }
-        primitive.geometry = MeshGeometry.fromArrays(
-          positions: mesh.positions,
-          normals: mesh.normals,
-          texCoords: mesh.texCoords,
-          texCoords1: mesh.texCoords1,
-          colors: mesh.colors,
-          tangents: mesh.tangents,
-          indices: indices,
-        );
+  static Future<Map<String, Node>> load(DirectorDocument document) async {
+    final models = <String, Node>{};
+    for (final object in document.objects) {
+      if (object['kind'] != 'prop') {
+        continue;
       }
-      node.children.forEach(reverse);
+      final geometry = object['geometry_key'] as String;
+      if (object['local_size_m'] is List) {
+        final model = models[geometry] ??= await _loadLocal(geometry);
+        validateLocalSize(object, _dimensions[model]!);
+        continue;
+      }
+      if (!models.containsKey(geometry)) {
+        final prop = propByGeometry(geometry)!;
+        models[geometry] = await _loadBundled(prop.asset);
+        if (prop.lodTriangles > 0) {
+          models['$geometry.lod'] = await _loadBundled('${prop.asset}.lod');
+        }
+      }
     }
-
-    reverse(model);
-    return model;
-  }
-}
-
-void validatePropGlb(Uint8List bytes) {
-  if (bytes.length < 20) {
-    throw const FormatException('Invalid GLB');
-  }
-  final header = ByteData.sublistView(bytes);
-  if (header.getUint32(0, Endian.little) != 0x46546c67 ||
-      header.getUint32(4, Endian.little) != 2 ||
-      header.getUint32(8, Endian.little) != bytes.length ||
-      header.getUint32(16, Endian.little) != 0x4e4f534a) {
-    throw const FormatException('Invalid GLB header');
-  }
-  final length = header.getUint32(12, Endian.little);
-  if (20 + length > bytes.length) {
-    throw const FormatException('Invalid GLB JSON');
-  }
-  final gltf =
-      jsonDecode(utf8.decode(bytes.sublist(20, 20 + length)))
-          as Map<String, dynamic>;
-  for (final entry in [
-    ...?gltf['buffers'] as List?,
-    ...?gltf['images'] as List?,
-  ]) {
-    if (entry['uri'] != null) {
-      throw const FormatException('Use embedded GLB buffers and textures');
-    }
-  }
-  if ((gltf['skins'] as List?)?.isNotEmpty == true ||
-      (gltf['animations'] as List?)?.isNotEmpty == true) {
-    throw const FormatException('Props must use static geometry');
-  }
-  if ((gltf['meshes'] as List?)?.isNotEmpty != true) {
-    throw const FormatException('Prop requires a mesh');
+    return models;
   }
 }

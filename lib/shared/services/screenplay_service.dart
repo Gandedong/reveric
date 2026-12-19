@@ -15,6 +15,7 @@ import 'package:drift/drift.dart';
 
 import '../database/novel_content_database.dart';
 import '../logger/app_logger.dart';
+import '../models/optional.dart';
 import '../models/screenplay.dart';
 import '../models/screenplay_element.dart';
 import '../models/screenplay_document.dart';
@@ -23,9 +24,9 @@ import '../utils/random_id.dart';
 import '../utils/short_entity_id.dart';
 import '../utils/short_entity_id_allocator.dart';
 import 'entity_relations_service.dart';
-import 'novel_actions.dart';
+import 'novel_write.dart';
 import 'screenplay_metrics.dart';
-import 'production/editing_orchestrator.dart';
+import 'storyboard/service.dart';
 
 final _log = AppLogger.forModule('ScreenplayService');
 
@@ -44,7 +45,7 @@ class ScreenplayElementWriteResult {
 class ScreenplayService {
   ScreenplayService(
     this._database, {
-    this.novelActionsService,
+    this.novelWriteService,
     this.novelId,
     this._idBuilder = buildShortEntityId,
   });
@@ -53,7 +54,7 @@ class ScreenplayService {
   late final EntityRelationsService _relations = EntityRelationsService(
     _database,
   );
-  final NovelActionsService? novelActionsService;
+  final NovelWriteService? novelWriteService;
   final String? novelId;
   final ShortEntityIdBuilder _idBuilder;
 
@@ -88,6 +89,16 @@ class ScreenplayService {
       insert: insert,
     );
   }
+
+  late final _storyboard = StoryboardService(_database);
+
+  Future<ScreenplayRow> updateSettings({
+    Optional<String> ratio = const Optional.absent(),
+    Optional<String> resolution = const Optional.absent(),
+  }) => _storyboard.saveSettings({
+    if (ratio case Present(:final value)) 'ratio': value,
+    if (resolution case Present(:final value)) 'resolution': value,
+  });
 
   /// 画布作品只初始化制作默认设置和一张画布，不生成隐藏的季、集或场次。
   Future<void> createCanvasStructure() =>
@@ -176,10 +187,6 @@ class ScreenplayService {
                 ),
               ),
         );
-        await EpisodeEditingOrchestrator().ensureEpisodeEditing(
-          _database,
-          episodeId,
-        );
         return CreatedSeason(seasonId: seasonId, episodeId: episodeId);
       });
     });
@@ -236,10 +243,6 @@ class ScreenplayService {
                 ),
               ),
         );
-        await EpisodeEditingOrchestrator().ensureEpisodeEditing(
-          _database,
-          episodeId,
-        );
         return CreatedSeason(seasonId: seasonId, episodeId: episodeId);
       });
     });
@@ -247,23 +250,29 @@ class ScreenplayService {
 
   Future<void> updateSeason({
     required String seasonId,
-    String? title,
-    Value<int?> plannedEpisodeCount = const Value.absent(),
+    Optional<String> title = const Optional.absent(),
+    Optional<int?> plannedEpisodeCount = const Optional.absent(),
   }) {
-    if (plannedEpisodeCount.present) {
-      _validatePlannedEpisodeCount(plannedEpisodeCount.value);
+    if (plannedEpisodeCount case Present(:final value)) {
+      _validatePlannedEpisodeCount(value);
     }
     return _write('screenplay_seasons', 'UPDATE', seasonId, () async {
-      await _requireSeason(seasonId);
-      await (_database.update(
-        _database.screenplaySeasons,
-      )..where((table) => table.id.equals(seasonId))).write(
-        ScreenplaySeasonsCompanion(
-          title: title == null ? const Value.absent() : Value(title.trim()),
-          plannedEpisodeCount: plannedEpisodeCount,
-          updatedAt: Value(DateTime.now()),
-        ),
-      );
+      await _database.transaction(() async {
+        await _requireSeason(seasonId);
+        await (_database.update(
+          _database.screenplaySeasons,
+        )..where((table) => table.id.equals(seasonId))).write(
+          ScreenplaySeasonsCompanion(
+            title: title is Present<String>
+                ? Value(title.value.trim())
+                : const Value.absent(),
+            plannedEpisodeCount: plannedEpisodeCount is Present<int?>
+                ? Value(plannedEpisodeCount.value)
+                : const Value.absent(),
+            updatedAt: Value(DateTime.now()),
+          ),
+        );
+      });
     });
   }
 
@@ -351,7 +360,6 @@ class ScreenplayService {
                 ),
               ),
         );
-        await EpisodeEditingOrchestrator().ensureEpisodeEditing(_database, id);
         return id;
       });
     });
@@ -359,14 +367,14 @@ class ScreenplayService {
 
   Future<void> updateEpisode({
     required String episodeId,
-    String? title,
-    int? episodeNumber,
-    String? targetSeasonId,
+    Optional<String> title = const Optional.absent(),
+    Optional<int> episodeNumber = const Optional.absent(),
+    Optional<String> targetSeasonId = const Optional.absent(),
   }) {
     return _write('screenplay_episodes', 'UPDATE', episodeId, () async {
       await _database.transaction(() async {
         final episode = await _requireEpisode(episodeId);
-        final destinationSeasonId = targetSeasonId ?? episode.seasonId;
+        final destinationSeasonId = targetSeasonId.orElse(episode.seasonId);
         final destinationSeason = await _requireSeason(destinationSeasonId);
         if (destinationSeason.screenplayId != episode.screenplayId) {
           throw const ScreenplayServiceException(
@@ -375,20 +383,22 @@ class ScreenplayService {
           );
         }
         if (destinationSeasonId == episode.seasonId) {
-          final siblings = await _database.screenplayDao.getEpisodes(
-            episode.seasonId,
-          );
-          final target = episodeNumber ?? episode.episodeNumber;
-          if (target < 1 || target > siblings.length) {
-            throw const ScreenplayServiceException(
-              'invalid_episode_number',
-              'Episode number is outside the valid range.',
+          final target = episodeNumber.orElse(episode.episodeNumber);
+          if (target != episode.episodeNumber) {
+            final siblings = await _database.screenplayDao.getEpisodes(
+              episode.seasonId,
             );
+            if (target < 1 || target > siblings.length) {
+              throw const ScreenplayServiceException(
+                'invalid_episode_number',
+                'Episode number is outside the valid range.',
+              );
+            }
+            final ordered = [...siblings]
+              ..removeWhere((row) => row.id == episodeId)
+              ..insert(target - 1, episode);
+            await _renumberEpisodes(ordered, episode.seasonId);
           }
-          final ordered = [...siblings]
-            ..removeWhere((row) => row.id == episodeId)
-            ..insert(target - 1, episode);
-          await _renumberEpisodes(ordered, episode.seasonId);
         } else {
           final source = await _database.screenplayDao.getEpisodes(
             episode.seasonId,
@@ -402,7 +412,7 @@ class ScreenplayService {
           final destination = await _database.screenplayDao.getEpisodes(
             destinationSeasonId,
           );
-          final target = episodeNumber ?? destination.length + 1;
+          final target = episodeNumber.orElse(destination.length + 1);
           if (target < 1 || target > destination.length + 1) {
             throw const ScreenplayServiceException(
               'invalid_episode_number',
@@ -430,7 +440,9 @@ class ScreenplayService {
           _database.screenplayEpisodes,
         )..where((table) => table.id.equals(episodeId))).write(
           ScreenplayEpisodesCompanion(
-            title: title == null ? const Value.absent() : Value(title.trim()),
+            title: title is Present<String>
+                ? Value(title.value.trim())
+                : const Value.absent(),
             updatedAt: Value(DateTime.now()),
           ),
         );
@@ -444,14 +456,24 @@ class ScreenplayService {
     required String outline,
   }) {
     return _write('screenplay_episodes', 'UPDATE', episodeId, () async {
-      await (_database.update(
-        _database.screenplayEpisodes,
-      )..where((table) => table.id.equals(episodeId))).write(
-        ScreenplayEpisodesCompanion(
-          outline: Value(outline),
-          updatedAt: Value(DateTime.now()),
-        ),
-      );
+      final changed =
+          await (_database.update(_database.screenplayEpisodes)..where(
+                (table) =>
+                    table.id.equals(episodeId) &
+                    table.deletedAt.equals(notDeletedSentinel),
+              ))
+              .write(
+                ScreenplayEpisodesCompanion(
+                  outline: Value(outline),
+                  updatedAt: Value(DateTime.now()),
+                ),
+              );
+      if (changed == 0) {
+        throw const ScreenplayServiceException(
+          'invalid_episode_ref',
+          'Episode was not found.',
+        );
+      }
     });
   }
 
@@ -604,52 +626,55 @@ class ScreenplayService {
 
   Future<void> updateScene({
     required String sceneId,
-    Value<String?> beatId = const Value.absent(),
-    Value<String?> interiorExterior = const Value.absent(),
-    Value<String?> locationId = const Value.absent(),
-    String? timeLabel,
-    String? synopsis,
-    String? title,
-    Value<List<String>?> emotion = const Value.absent(),
-    Value<List<Map<String, dynamic>>?> events = const Value.absent(),
-    String? stage,
+    Optional<String?> beatId = const Optional.absent(),
+    Optional<String?> interiorExterior = const Optional.absent(),
+    Optional<String?> locationId = const Optional.absent(),
+    Optional<String> timeLabel = const Optional.absent(),
+    Optional<String> synopsis = const Optional.absent(),
+    Optional<String> title = const Optional.absent(),
+    Optional<List<String>?> emotion = const Optional.absent(),
+    Optional<List<Map<String, dynamic>>?> events = const Optional.absent(),
+    Optional<String> stage = const Optional.absent(),
     bool restoreHistory = false,
   }) {
+    Value<T> field<T>(Optional<T> input) => switch (input) {
+      Present(:final value) => Value(value),
+      Absent() => const Value.absent(),
+    };
+    Value<String> text(Optional<String> input) => switch (input) {
+      Present(:final value) => Value(value.trim()),
+      Absent() => const Value.absent(),
+    };
     return _write('screenplay_scenes', 'UPDATE', sceneId, () async {
       await _database.transaction(() async {
         final scene = await _requireScene(sceneId);
         validateSceneAnalysis(
-          emotion: emotion.present ? emotion.value : null,
-          events: events.present ? events.value : null,
+          emotion: emotion.orElse(null),
+          events: events.orElse(null),
         );
         _validateSceneFields(
-          interiorExterior: interiorExterior.present
-              ? interiorExterior.value
-              : scene.interiorExterior,
-          stage: stage ?? scene.stage,
+          interiorExterior: interiorExterior.orElse(scene.interiorExterior),
+          stage: stage.orElse(scene.stage),
         );
+        final nextLocation = locationId.orElse(scene.locationId);
         await _validateSceneReferences(
           screenplayId: scene.screenplayId,
           episodeId: scene.episodeId,
-          beatId: beatId.present ? beatId.value : scene.beatId,
-          locationId: locationId.present ? locationId.value : scene.locationId,
+          beatId: beatId.orElse(scene.beatId),
+          locationId: nextLocation,
           allowMissingLocation:
-              restoreHistory ||
-              !locationId.present ||
-              locationId.value == scene.locationId,
+              restoreHistory || nextLocation == scene.locationId,
         );
-        if (interiorExterior.present ||
-            locationId.present ||
-            timeLabel != null) {
+        if (interiorExterior.isPresent ||
+            locationId.isPresent ||
+            timeLabel.isPresent) {
           await (_database.update(
             _database.screenplaySceneElements,
           )..where((table) => table.id.equals(scene.heading.id))).write(
             ScreenplaySceneElementsCompanion(
-              interiorExterior: interiorExterior,
-              locationId: locationId,
-              timeLabel: timeLabel == null
-                  ? const Value.absent()
-                  : Value(timeLabel.trim()),
+              interiorExterior: field(interiorExterior),
+              locationId: field(locationId),
+              timeLabel: text(timeLabel),
               updatedAt: Value(DateTime.now()),
             ),
           );
@@ -658,14 +683,12 @@ class ScreenplayService {
           _database.screenplayScenes,
         )..where((table) => table.id.equals(sceneId))).write(
           ScreenplayScenesCompanion(
-            beatId: beatId,
-            title: title == null ? const Value.absent() : Value(title.trim()),
-            emotion: emotion,
-            events: events,
-            synopsis: synopsis == null
-                ? const Value.absent()
-                : Value(synopsis.trim()),
-            stage: stage == null ? const Value.absent() : Value(stage),
+            beatId: field(beatId),
+            title: text(title),
+            emotion: field(emotion),
+            events: field(events),
+            synopsis: text(synopsis),
+            stage: field(stage),
             updatedAt: Value(DateTime.now()),
           ),
         );
@@ -801,22 +824,26 @@ class ScreenplayService {
 
   Future<void> updateBeat({
     required String beatId,
-    String? title,
-    String? description,
+    Optional<String> title = const Optional.absent(),
+    Optional<String> description = const Optional.absent(),
   }) {
     return _write('screenplay_beats', 'UPDATE', beatId, () async {
-      await _requireBeat(beatId);
-      await (_database.update(
-        _database.screenplayBeats,
-      )..where((table) => table.id.equals(beatId))).write(
-        ScreenplayBeatsCompanion(
-          title: title == null ? const Value.absent() : Value(title.trim()),
-          description: description == null
-              ? const Value.absent()
-              : Value(description.trim()),
-          updatedAt: Value(DateTime.now()),
-        ),
-      );
+      await _database.transaction(() async {
+        await _requireBeat(beatId);
+        await (_database.update(
+          _database.screenplayBeats,
+        )..where((table) => table.id.equals(beatId))).write(
+          ScreenplayBeatsCompanion(
+            title: title is Present<String>
+                ? Value(title.value.trim())
+                : const Value.absent(),
+            description: description is Present<String>
+                ? Value(description.value.trim())
+                : const Value.absent(),
+            updatedAt: Value(DateTime.now()),
+          ),
+        );
+      });
     });
   }
 
@@ -894,18 +921,18 @@ class ScreenplayService {
         element.validateShape();
       }
       final normalized = elements.map((value) => value.normalized()).toList();
-      final warnings = await _validateElementSequence(
-        normalized,
-        allowedMissingCharacters: restoreHistory
-            ? normalized
-                  .map((element) => element.characterId)
-                  .whereType<String>()
-                  .toSet()
-            : const {},
-      );
       final metrics = ScreenplayMetrics.calculate(normalized);
-      final saved = await _database.transaction(() async {
+      return _database.transaction(() async {
         await _requireScene(sceneId);
+        final warnings = await _validateElementSequence(
+          normalized,
+          allowedMissingCharacters: restoreHistory
+              ? normalized
+                    .map((element) => element.characterId)
+                    .whereType<String>()
+                    .toSet()
+              : const {},
+        );
         final reconciled = await _database.screenplayDao.reconcileElements(
           sceneId: sceneId,
           elements: normalized,
@@ -922,13 +949,12 @@ class ScreenplayService {
             updatedAt: Value(DateTime.now()),
           ),
         );
-        return reconciled;
+        return ScreenplayElementWriteResult(
+          elements: reconciled,
+          metrics: metrics,
+          warnings: warnings,
+        );
       });
-      return ScreenplayElementWriteResult(
-        elements: saved,
-        metrics: metrics,
-        warnings: warnings,
-      );
     });
   }
 
@@ -939,6 +965,7 @@ class ScreenplayService {
       .customSelect(
         'SELECT 1',
         readsFrom: {
+          _database.screenplayEpisodes,
           _database.screenplayScenes,
           _database.screenplaySceneElements,
           _database.screenplaySceneCharacters,
@@ -954,7 +981,8 @@ class ScreenplayService {
     Set<String> evidenceIds = const {},
     String? previousSceneId,
     String? nextSceneId,
-  }) async {
+  }) => _database.transaction(() async {
+    // 场次、角色、证据和元素须来自同一版本，避免并发编辑产生半份文档。
     final episode = await _requireEpisode(episodeId);
     final rows = await _database.screenplayDao.getSceneRows(episodeId);
     final selected = rows
@@ -1028,7 +1056,7 @@ class ScreenplayService {
           ),
       },
     );
-  }
+  });
 
   /// 返回真正修改的场次；结构改动另外验证排序和关系基线。
   Future<Set<String>> validateDocumentBaseline(
@@ -1471,39 +1499,42 @@ class ScreenplayService {
     required String sceneId,
     required String elementId,
   }) async {
-    final elements = (await _database.screenplayDao.getElementRows(sceneId))
-        .map(
-          (row) => ScreenplayElement(
-            id: row.id,
-            type: screenplayElementTypeFromName(row.type),
-            text: row.textContent,
-            characterId: row.characterId,
-            extension: row.extension,
-          ),
-        )
-        .toList();
-    final index = elements.indexWhere((element) => element.id == elementId);
-    if (index < 0) {
-      throw const ScreenplayServiceException(
-        'invalid_element_ref',
-        'Element was not found in the scene.',
-      );
-    }
-    if (elements[index].type == ScreenplayElementType.character) {
-      final next = index + 1;
-      if (next < elements.length) {
-        final type = elements[next].type;
-        if (type == ScreenplayElementType.parenthetical ||
-            type == ScreenplayElementType.dialogue) {
-          throw const ScreenplayServiceException(
-            'dependent_elements_exist',
-            'Remove or reassign the dialogue block before deleting its character.',
-          );
+    await _database.transaction(() async {
+      final elements = (await _database.screenplayDao.getElementRows(sceneId))
+          .map(
+            (row) => ScreenplayElement(
+              id: row.id,
+              type: screenplayElementTypeFromName(row.type),
+              text: row.textContent,
+              characterId: row.characterId,
+              extension: row.extension,
+            ),
+          )
+          .toList();
+      final index = elements.indexWhere((element) => element.id == elementId);
+      if (index < 0) {
+        throw const ScreenplayServiceException(
+          'invalid_element_ref',
+          'Element was not found in the scene.',
+        );
+      }
+      if (elements[index].type == ScreenplayElementType.character) {
+        final next = index + 1;
+        if (next < elements.length) {
+          final type = elements[next].type;
+          if (type == ScreenplayElementType.parenthetical ||
+              type == ScreenplayElementType.dialogue) {
+            throw const ScreenplayServiceException(
+              'dependent_elements_exist',
+              'Remove or reassign the dialogue block before deleting its character.',
+            );
+          }
         }
       }
-    }
-    elements.removeAt(index);
-    await writeElements(sceneId: sceneId, elements: elements);
+      elements.removeAt(index);
+      await writeElementsInTransaction(sceneId: sceneId, elements: elements);
+    });
+    await syncNovelWordCount();
   }
 
   Future<void> replaceCast({
@@ -2188,9 +2219,9 @@ class ScreenplayService {
   }
 
   Future<void> syncNovelWordCount() async {
-    final actions = novelActionsService;
+    final novelWriteService = this.novelWriteService;
     final workId = novelId;
-    if (actions == null || workId == null) {
+    if (novelWriteService == null || workId == null) {
       return;
     }
     final row = await _database
@@ -2200,7 +2231,7 @@ class ScreenplayService {
           readsFrom: {_database.screenplayScenes},
         )
         .getSingle();
-    await actions.updateNovelWordCount(
+    await novelWriteService.updateNovelWordCount(
       novelId: workId,
       wordCount: row.read<int>('total'),
     );
@@ -2216,7 +2247,7 @@ class ScreenplayService {
       final result = await action();
       final workId = novelId;
       if (workId != null) {
-        await novelActionsService?.markContentEdited(workId);
+        await novelWriteService?.markContentEdited(workId);
       }
       return result;
     } catch (error, stackTrace) {

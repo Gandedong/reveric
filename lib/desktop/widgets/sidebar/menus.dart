@@ -110,11 +110,17 @@ extension _LeftSidebarMenus on _LeftSidebarState {
                 return;
               }
               try {
-                await widget.onRenameDocument!(
-                  document.id,
-                  newTitle,
-                  category: isMaterial ? categoryController.text : null,
-                );
+                final category =
+                    isMaterial && categoryController.text != document.category
+                    ? categoryController.text
+                    : null;
+                if (newTitle != document.title || category != null) {
+                  await widget.onRenameDocument!(
+                    document.id,
+                    newTitle == document.title ? null : newTitle,
+                    category: category,
+                  );
+                }
                 if (dialogContext.mounted) {
                   Navigator.of(dialogContext).pop();
                 }
@@ -271,15 +277,19 @@ extension _LeftSidebarMenus on _LeftSidebarState {
     required NovelWorkspaceSection section,
     required String itemId,
   }) {
-    final databasePath = widget.databasePath;
+    final work = localWorkRef(widget.currentNovelId);
     final blockedReason =
-        section == NovelWorkspaceSection.characters && databasePath != null
+        section == NovelWorkspaceSection.characters &&
+            widget.databasePath != null
         ? screenplayInUseBlockedReason(
             context,
             introKey: LocaleKeys.screenplayCharacterInUse,
             references: ref
-                .read(novelContentServiceProvider(databasePath))
-                .getCharacterScreenplayScenes(itemId),
+                .read(screenplaySceneQueriesProvider(work).future)
+                .then(
+                  (queries) =>
+                      queries.getCharacterSceneReferences(work, itemId),
+                ),
           )
         : null;
     unawaited(

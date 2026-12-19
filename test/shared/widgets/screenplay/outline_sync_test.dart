@@ -9,6 +9,8 @@
 //   .agents/rules/testing.md
 //   .agents/rules/text-input-ime.md
 
+import 'dart:async';
+
 import 'package:drift/native.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
@@ -23,10 +25,10 @@ import 'package:reveric/shared/localization/merging_asset_loader.dart';
 import 'package:reveric/shared/models/content_kind.dart';
 import 'package:reveric/shared/models/content_status.dart';
 import 'package:reveric/shared/models/novel_type.dart';
+import 'package:reveric/shared/models/work_ref.dart';
 import 'package:reveric/shared/providers/novel_providers.dart';
 import 'package:reveric/shared/providers/screenplay_workspace_state_provider.dart';
 import 'package:reveric/shared/providers/settings_providers.dart';
-import 'package:reveric/shared/services/novel_actions.dart';
 import 'package:reveric/shared/services/novel_content.dart';
 import 'package:reveric/shared/services/screenplay_service.dart';
 import 'package:reveric/shared/services/working_overlay.dart';
@@ -34,6 +36,7 @@ import 'package:reveric/shared/theme/theme.dart';
 import 'package:reveric/shared/widgets/md/reveric_markdown_editor.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:reveric/shared/localization/app_localization.dart';
+import '../../../helpers/novel_write_fixture.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -66,7 +69,8 @@ void main() {
           final overlay = WorkingOverlayService(
             database,
             NovelContentService(database),
-            novelActionsService: NovelActionsService(appDb),
+            novelWriteService: buildNovelWriteService(appDb),
+            readNovel: appDb.novelDao.get,
           );
           final service = ScreenplayService(database);
           final initial = await service.createInitialStructure();
@@ -86,6 +90,9 @@ void main() {
             }
           }
           const path = 'memory:outline-sync';
+          final novel = _screenplay(path);
+          await appDb.into(appDb.novels).insert(novel.toCompanion(true));
+          final allowSave = Completer<void>();
           Future<void> Function()? flush;
           void registerFlush(Future<void> Function()? callback) {
             flush = callback;
@@ -101,18 +108,23 @@ void main() {
                   novelContentDatabaseProvider(
                     path,
                   ).overrideWithValue(database),
-                  workingOverlayServiceProvider(
-                    path,
-                  ).overrideWithValue(overlay),
+                  resolvedWorkOverlayProvider(
+                    localWorkRef(novel.id),
+                  ).overrideWith((ref) async {
+                    if (!localEdit) {
+                      await allowSave.future;
+                    }
+                    return overlay.forNovel(novel.id);
+                  }),
                 ],
                 child: _wrap(
                   mobile
                       ? MobileScreenplayOutlinePage(
-                          novel: _screenplay(path),
+                          novel: novel,
                           registerFlush: registerFlush,
                         )
                       : ScreenplayOutlineRegion(
-                          novel: _screenplay(path),
+                          novel: novel,
                           registerFlush: registerFlush,
                         ),
                 ),
@@ -147,6 +159,11 @@ void main() {
             );
           }
           if (localEdit) {
+            // 防抖结束前撤销回原文，不能把临时版本落到数据库。
+            controller.text = 'Pending';
+            controller.text = 'Original';
+            await flush!();
+            expect(await overlay.getChangeCommits(), isEmpty);
             editor.focusNode.requestFocus();
             await tester.pump();
             controller.value = const TextEditingValue(
@@ -154,6 +171,9 @@ void main() {
               selection: TextSelection.collapsed(offset: 4),
               composing: TextRange(start: 0, end: 4),
             );
+            await tester.pump(const Duration(seconds: 1));
+            expect(await overlay.getChangeCommits(), isEmpty);
+            await expectLater(flush!(), throwsStateError);
           }
           for (final text in ['AI first', 'AI second']) {
             final before = (await database.screenplayDao.getEpisode(
@@ -214,19 +234,43 @@ void main() {
               episodeId: target.episodeId,
               outline: 'Target season outline',
             );
+            controller.text = 'Previous episode draft';
+            await tester.pump(const Duration(seconds: 1));
             final container = ProviderScope.containerOf(tester.element(finder));
             await container
                 .read(
                   screenplayWorkspaceStateControllerProvider(
-                    _screenplay(path).id,
-                    path,
+                    localWorkRef(novel.id),
                   ).notifier,
                 )
                 .openEpisodeOutline(target.episodeId);
             await tester.pumpAndSettle();
+            final nextEditor = tester.widget<RevericMarkdownEditor>(finder);
+            expect(nextEditor.controller.text, 'Target season outline');
+            // 旧集的命令装配延迟到新集显示后才完成，仍只写旧集。
+            allowSave.complete();
+            await tester.pumpAndSettle();
             expect(
-              tester.widget<RevericMarkdownEditor>(finder).controller.text,
+              (await database.screenplayDao.getEpisode(
+                initial.episodeId,
+              ))!.outline,
+              'Previous episode draft',
+            );
+            expect(
+              (await database.screenplayDao.getEpisode(
+                target.episodeId,
+              ))!.outline,
               'Target season outline',
+            );
+            expect(nextEditor.controller.text, 'Target season outline');
+            // 旧编辑器卸载时不能清空新编辑器交回的 flush。
+            nextEditor.controller.text = 'Target episode draft';
+            await flush!();
+            expect(
+              (await database.screenplayDao.getEpisode(
+                target.episodeId,
+              ))!.outline,
+              'Target episode draft',
             );
           }
           // Drift stream 的取消 timer 必须在测试体结束前清掉。

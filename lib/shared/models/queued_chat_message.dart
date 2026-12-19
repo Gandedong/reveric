@@ -6,6 +6,8 @@
 //   lib/shared/models/novel_workspace.dart
 // 遵循的 Rules:
 //   .agents/rules/state-management.md
+import 'package:cross_file/cross_file.dart';
+
 import '../agent/message.dart';
 import 'ai_message_block.dart';
 import 'novel_workspace.dart';
@@ -41,6 +43,7 @@ Map<String, dynamic>? slashChipsMetadataFromReferences(
         subagentNames.add(name);
       case AiContextReferenceKind.workspace:
       case AiContextReferenceKind.agent_rule:
+      case AiContextReferenceKind.editing:
       case AiContextReferenceKind.file:
       case AiContextReferenceKind.selection:
         break;
@@ -85,6 +88,7 @@ class PendingChatHandoff {
     required this.content,
     this.autoSend = false,
     this.references = const [],
+    this.files = const [],
     this.initialText,
     this.sourceSessionId,
     this.sourceMode,
@@ -97,6 +101,7 @@ class PendingChatHandoff {
   final String content;
   final bool autoSend;
   final List<AiContextReference> references;
+  final List<XFile> files;
   final String? initialText;
   final String? sourceSessionId;
   final AiSessionMode? sourceMode;
@@ -117,7 +122,8 @@ class QueuedChatMessage {
     required this.agentText,
     this.blocks = const [],
     this.modelBlocks = const [],
-    this.userMessageId,
+    required this.inputId,
+    required this.originId,
     required this.references,
     this.sessionId,
     this.handoff,
@@ -128,7 +134,12 @@ class QueuedChatMessage {
   final String agentText;
   final List<AiMessageBlock> blocks;
   final List<MessageBlock> modelBlocks;
-  final String? userMessageId;
+
+  /// 从排队回执到用户消息使用同一 ID。
+  final String inputId;
+
+  /// 发起排队的面板实例，停止或清空时只向它恢复输入。
+  final String originId;
   final List<AiContextReference> references;
 
   /// 排队时所属的会话 id，避免切换会话后消息误发到当前会话。
@@ -145,7 +156,8 @@ class QueuedChatMessage {
       agentText: agentText,
       blocks: blocks,
       modelBlocks: modelBlocks,
-      userMessageId: userMessageId,
+      inputId: inputId,
+      originId: originId,
       references: references,
       sessionId: sessionId,
       handoff: handoff,

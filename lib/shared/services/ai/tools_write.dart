@@ -113,13 +113,14 @@ Map<String, dynamic> _skippedReadOnlyWriteResult({
 }
 
 Future<Map<String, dynamic>?> _validateForeshadowingTitleAvailable({
-  required NovelContentService contentService,
+  required ForeshadowingQueries queries,
+  required WorkRef work,
   required String title,
   required String path,
   required String operation,
   String? currentId,
 }) async {
-  for (final entry in await contentService.getForeshadowings()) {
+  for (final entry in await queries.getAll(work)) {
     if (entry.id == currentId) {
       continue;
     }
@@ -139,7 +140,8 @@ Future<Map<String, dynamic>?> _validateForeshadowingTitleAvailable({
 }
 
 Future<Map<String, dynamic>?> _validateItemTitleAvailable({
-  required NovelContentService contentService,
+  required ItemQueries queries,
+  required WorkRef work,
   required String collection,
   required String itemType,
   required String title,
@@ -147,14 +149,8 @@ Future<Map<String, dynamic>?> _validateItemTitleAvailable({
   required String operation,
   String? currentId,
 }) async {
-  for (final entry in await contentService.getItemsByType(itemType)) {
-    if (entry.id == currentId) {
-      continue;
-    }
-    if (entry.title != title) {
-      continue;
-    }
-
+  final entry = await queries.findByTitle(work, itemType, title);
+  if (entry != null && entry.id != currentId) {
     return AiToolManager._structuredWriteError(
       path: path,
       errorCode: ToolErrorCode.already_exists,
@@ -167,7 +163,8 @@ Future<Map<String, dynamic>?> _validateItemTitleAvailable({
 }
 
 Future<Map<String, dynamic>?> _validateDocumentTitleAvailable({
-  required NovelContentService contentService,
+  required DocumentQueries queries,
+  required WorkRef work,
   required String collection,
   required String documentType,
   required String title,
@@ -176,7 +173,8 @@ Future<Map<String, dynamic>?> _validateDocumentTitleAvailable({
   String? parentId,
   String? currentId,
 }) async {
-  final available = await contentService.documentsService.isTitleAvailable(
+  final available = await queries.isTitleAvailable(
+    work,
     type: documentType,
     title: title,
     parentId: parentId,
@@ -303,7 +301,7 @@ mixin _AiToolManagerWriteMixin
     Map<String, dynamic> fields,
   ) async {
     if (parsed.collection == 'relations') {
-      return _writeToolRelation(_contentService, parsed, fields);
+      return _writeToolRelation(_relationCommands, _work, parsed, fields);
     }
     if (isScreenplayPath(parsed)) {
       return _executeScreenplay(
@@ -482,15 +480,17 @@ mixin _AiToolManagerWriteMixin
       );
     }
 
-    final current = await _contentService.getCurrentStateSnapshot();
-    if (current?.content == snapshotContent) {
+    final changed = await _storyProgressCommands.write(
+      _work,
+      content: snapshotContent,
+    );
+    if (!changed) {
       return {
         'path': 'story_state',
         'updated': false,
         'fields': const <String>[],
       };
     }
-    await _contentService.writeCurrentStateSnapshot(content: snapshotContent);
     return {
       'path': 'story_state',
       'updated': true,
@@ -505,7 +505,7 @@ mixin _AiToolManagerWriteMixin
   ) async {
     final id = parsed.id!;
     final field = parsed.field;
-    final chapter = await _contentService.getChapterById(id);
+    final chapter = await _chapterQueries.getChapterById(_chapterRef(id));
     if (chapter == null) {
       return AiToolManager._structuredWriteError(
         path: parsed.displayPath,
@@ -540,9 +540,11 @@ mixin _AiToolManagerWriteMixin
       volumeUpdated = nextVolumeId != chapter.parentId;
       if (volumeUpdated) {
         if (nextVolumeId == null || nextVolumeId.isEmpty) {
-          await _contentService.moveOutOfVolume(id);
+          await _chapterCommands.moveOutOfVolume(_chapterRef(id));
         } else {
-          final volume = await _contentService.getChapterById(nextVolumeId);
+          final volume = await _chapterQueries.getChapterById(
+            _chapterRef(nextVolumeId),
+          );
           if (volume == null) {
             return AiToolManager._structuredWriteError(
               path: 'chapters/$id/volume_id',
@@ -557,7 +559,7 @@ mixin _AiToolManagerWriteMixin
               message: 'Resource "$nextVolumeId" is not a volume.',
             );
           }
-          await _contentService.moveToVolume(id, nextVolumeId);
+          await _chapterCommands.moveToVolume(_chapterRef(id), nextVolumeId);
         }
       }
     }
@@ -572,55 +574,39 @@ mixin _AiToolManagerWriteMixin
       return _writeChapterAnalysisField(id, field, fields[field]);
     }
 
-    final originalText = <String, String?>{
-      'title': chapter.title ?? '',
-      'outline': chapter.outline,
-      'brief': chapter.brief,
-      'content': chapter.content,
-    };
+    final changes = await _chapterCommands.saveChapterChanges(
+      _chapterRef(id),
+      title: Optional.ofNullable(fields['title'] as String?),
+      outline: Optional.ofNullable(fields['outline'] as String?),
+      brief: Optional.ofNullable(fields['brief'] as String?),
+      content: Optional.ofNullable(fields['content'] as String?),
+      agent: _entryEditSource('Write'),
+    );
+    for (final change in changes) {
+      _reportWorkingChange(change);
+    }
     final changedFields = <String>[];
-    String? updatedContent;
     for (final name in parsed._resource!.schema.writeFields) {
-      if (name == 'volume_id') {
-        if (volumeUpdated) {
-          changedFields.add(name);
-        }
-        continue;
-      }
       if (!fields.containsKey(name)) {
         continue;
       }
-      final value = fields[name];
       if (_chapterAnalysisFields.contains(name)) {
-        final result = await _writeChapterAnalysisField(id, name, value);
+        final result = await _writeChapterAnalysisField(id, name, fields[name]);
         if (result['ok'] == false) {
           return result;
         }
-        if (result['updated'] != true) {
-          continue;
+        if (result['updated'] == true) {
+          changedFields.add(name);
         }
-      } else {
-        final text = value as String;
-        if ((originalText[name] ?? '') == text) {
-          continue;
-        }
-        await _stageTextChange(
-          resourcePath: 'chapters/$id/$name',
-          resourceType: 'chapters',
-          resourceId: id,
-          field: name,
-          oldText: originalText[name],
-          newText: text,
-          source: workingChangeSourceAi,
-          toolName: 'Write',
-          summary: 'AI updated chapter $name',
-        );
-        if (name == 'content') {
-          updatedContent = text;
-        }
+      } else if (name == 'volume_id'
+          ? volumeUpdated
+          : changes.any((change) => change.field == name)) {
+        changedFields.add(name);
       }
-      changedFields.add(name);
     }
+    final updatedContent = changedFields.contains('content')
+        ? fields['content'] as String
+        : null;
     return {
       'path': parsed.displayPath,
       'updated': changedFields.isNotEmpty,
@@ -637,17 +623,16 @@ mixin _AiToolManagerWriteMixin
     Object? value,
   ) async {
     final path = 'chapters/$id/$field';
-    final chapter = await _contentService.getChapterById(id);
+    final chapter = await _chapterQueries.getChapterById(_chapterRef(id));
     switch (field) {
       case 'tension':
         final tension = value as int?;
         if (chapter?.tension == tension) {
           return {'path': path, 'updated': false, 'value': tension};
         }
-        await _contentService.updateChapterAnalysis(
-          chapterId: id,
-          tension: tension,
-          clearTension: tension == null,
+        await _chapterCommands.updateChapterAnalysis(
+          _chapterRef(id),
+          tension: Optional.present(tension),
         );
         return {'path': path, 'updated': true, 'value': tension};
       case 'emotion':
@@ -658,9 +643,9 @@ mixin _AiToolManagerWriteMixin
         )) {
           return {'path': path, 'updated': false, 'value': emotion};
         }
-        await _contentService.updateChapterAnalysis(
-          chapterId: id,
-          emotion: emotion,
+        await _chapterCommands.updateChapterAnalysis(
+          _chapterRef(id),
+          emotion: Optional.present(emotion),
         );
         return {'path': path, 'updated': true, 'value': emotion};
       case 'events':
@@ -680,9 +665,9 @@ mixin _AiToolManagerWriteMixin
         )) {
           return {'path': path, 'updated': false, 'count': events.length};
         }
-        await _contentService.updateChapterAnalysis(
-          chapterId: id,
-          events: events,
+        await _chapterCommands.updateChapterAnalysis(
+          _chapterRef(id),
+          events: Optional.present(events),
         );
         return {'path': path, 'updated': true, 'count': events.length};
       default:
@@ -695,7 +680,7 @@ mixin _AiToolManagerWriteMixin
     Map<String, dynamic> fields,
   ) async {
     final id = parsed.id!;
-    final volume = await _contentService.getChapterById(id);
+    final volume = await _chapterQueries.getChapterById(_chapterRef(id));
     if (volume == null || !volume.isVolume) {
       return AiToolManager._structuredWriteError(
         path: 'volumes/$id',
@@ -703,29 +688,16 @@ mixin _AiToolManagerWriteMixin
         message: 'Volume not found: $id',
       );
     }
-    final originalText = {
-      'title': volume.title ?? '',
-      'outline': volume.outline,
-    };
-    final changedFields = <String>[];
-    for (final name in parsed._resource!.schema.writeFields) {
-      final value = fields[name] as String?;
-      if (value == null || (originalText[name] ?? '') == value) {
-        continue;
-      }
-      await _stageTextChange(
-        resourcePath: 'volumes/$id/$name',
-        resourceType: 'volumes',
-        resourceId: id,
-        field: name,
-        oldText: originalText[name],
-        newText: value,
-        source: workingChangeSourceAi,
-        toolName: 'Write',
-        summary: 'AI updated volume $name',
-      );
-      changedFields.add(name);
+    final changes = await _chapterCommands.saveChapterChanges(
+      _chapterRef(id),
+      title: Optional.ofNullable(fields['title'] as String?),
+      outline: Optional.ofNullable(fields['outline'] as String?),
+      agent: _entryEditSource('Write'),
+    );
+    for (final change in changes) {
+      _reportWorkingChange(change);
     }
+    final changedFields = [for (final change in changes) change.field!];
     return {
       'path': parsed.displayPath,
       'updated': changedFields.isNotEmpty,
@@ -751,7 +723,7 @@ mixin _AiToolManagerWriteMixin
     }
     final id = parsed.id!;
     final field = parsed.field;
-    final existing = await _contentService.getCharacterProfileById(id);
+    final existing = await _characterQueries.getProfile(id);
     if (existing == null) {
       return AiToolManager._structuredWriteError(
         path: 'characters/$id',
@@ -762,7 +734,9 @@ mixin _AiToolManagerWriteMixin
     Future<void> validateFirstAppearance() async {
       final chapterId = fields['first_appear_chapter_id'] as String?;
       if (chapterId != null && chapterId.isNotEmpty) {
-        final target = await _contentService.getChapterById(chapterId);
+        final target = await _chapterQueries.getChapterById(
+          _chapterRef(chapterId),
+        );
         if (target == null || !target.isChapter) {
           throw _CharacterWriteFailure(
             AiToolManager._structuredWriteError(
@@ -792,7 +766,7 @@ mixin _AiToolManagerWriteMixin
       // 写入前及事务内检查引用，避免使用失效的章节。
       await validateFirstAppearance();
       await _withWorkingChangeTransaction(() async {
-        final current = await _contentService.getCharacterProfileById(id);
+        final current = await _characterQueries.getProfile(id);
         if (current == null) {
           throw _CharacterWriteFailure(
             AiToolManager._structuredWriteError(
@@ -815,43 +789,18 @@ mixin _AiToolManagerWriteMixin
                       _encodeCharacterWorkingValue(name, fields[name]),
           ),
         );
-        if (changedFields.contains('avatar_asset_id')) {
-          await _contentService.updateCharacterAvatarAndPhotos(
-            entryId: id,
-            avatarAssetId: avatarAssetId ?? '',
-          );
-        }
         if (changedFields.contains('voices')) {
           await (await _productionStyleService()).setCharacterVoices(
             id,
             (fields['voices'] as List).map(CharacterVoice.fromJson).toList(),
           );
         }
-        if (changedFields.contains('tags')) {
-          await _contentService.updateCharacterTags(
-            entryId: id,
-            tags: (fields['tags'] as List).cast<String>(),
-          );
-        }
-        await _stageTextChangesAtomically(
-          changes: [
-            for (final name in parsed._resource!.schema.writeFields)
-              if (name != 'avatar_asset_id' &&
-                  name != 'tags' &&
-                  name != 'voices' &&
-                  changedFields.contains(name))
-                WorkingTextChangeRequest(
-                  resourcePath: 'characters/$id/$name',
-                  resourceType: 'characters',
-                  resourceId: id,
-                  field: name,
-                  oldText: _encodeCharacterWorkingValue(name, values[name]),
-                  newText: _encodeCharacterWorkingValue(name, fields[name]),
-                  summary: 'AI updated character $name',
-                ),
-          ],
-          source: workingChangeSourceAi,
-          toolName: 'Write',
+        await _saveCharacterChanges(
+          id,
+          _characterPatch({
+            for (final name in changedFields) name: fields[name],
+          }),
+          'Write',
         );
       });
     } on _CharacterWriteFailure catch (error) {
@@ -927,7 +876,10 @@ mixin _AiToolManagerWriteMixin
   ) async {
     final id = parsed.id!;
     final field = parsed.field;
-    final existing = await _contentService.getForeshadowingById(id);
+    final existing = await _foreshadowingQueries.get((
+      work: _work,
+      foreshadowingId: id,
+    ));
     if (existing == null) {
       return AiToolManager._structuredWriteError(
         path: 'foreshadowing/$id',
@@ -938,7 +890,8 @@ mixin _AiToolManagerWriteMixin
 
     final nextTitle = fields['title'] as String? ?? existing.title;
     final duplicateTitleError = await _validateForeshadowingTitleAvailable(
-      contentService: _contentService,
+      queries: _foreshadowingQueries,
+      work: _work,
       title: nextTitle,
       path: field == 'title' ? 'foreshadowing/$id/title' : 'foreshadowing/$id',
       operation: 'write',
@@ -951,31 +904,20 @@ mixin _AiToolManagerWriteMixin
     final changedFields = <String>[];
     try {
       await _withWorkingChangeTransaction(() async {
-        final changes = <WorkingTextChangeRequest>[];
-        final current = _foreshadowingValues(existing);
-        for (final entry in fields.entries) {
-          if ((current[entry.key] ?? '') == (entry.value ?? '')) {
-            continue;
-          }
-          changedFields.add(entry.key);
-          changes.add(
-            WorkingTextChangeRequest(
-              resourcePath: 'foreshadowing/$id/${entry.key}',
-              resourceType: 'foreshadowing',
-              resourceId: id,
-              field: entry.key,
-              // 未设置的位置字段与 overlay 读取口径一致记为空串，null 会让回滚跳过。
-              oldText: current[entry.key] as String? ?? '',
-              newText: entry.value as String? ?? '',
-              summary: 'AI updated foreshadowing ${entry.key}',
-            ),
-          );
-        }
-        await _stageTextChangesAtomically(
-          changes: changes,
-          source: workingChangeSourceAi,
-          toolName: 'Write',
+        final context = _currentToolExecutionContext;
+        final staged = await _foreshadowingCommands.saveChanges(
+          (work: _work, foreshadowingId: id),
+          ForeshadowingEdit.fromFields(fields.cast<String, String?>()),
+          agent: (
+            sessionId: context?.sourceSessionId ?? sourceSessionId,
+            turnId: context?.sourceTurnId,
+            toolName: _currentStagingToolName ?? 'Write',
+          ),
         );
+        for (final change in staged) {
+          _reportWorkingChange(change);
+          changedFields.add(change.field!);
+        }
       });
     } on FormatException catch (error) {
       return AiToolManager._structuredWriteError(
@@ -1016,7 +958,7 @@ mixin _AiToolManagerWriteMixin
   ) async {
     final id = parsed.id!;
     final field = parsed.field;
-    final existing = await _contentService.locationsService.getLocationById(id);
+    final existing = await _mapQueries.getLocationById(_locationRef(id));
     if (existing == null) {
       return AiToolManager._structuredWriteError(
         path: 'locations/$id',
@@ -1063,8 +1005,8 @@ mixin _AiToolManagerWriteMixin
     }
 
     if (!onlyPhotos && nextParentId != null) {
-      final parent = await _contentService.locationsService.getLocationById(
-        nextParentId,
+      final parent = await _mapQueries.getLocationById(
+        _locationRef(nextParentId),
       );
       if (parent == null) {
         return AiToolManager._structuredWriteError(
@@ -1126,11 +1068,7 @@ mixin _AiToolManagerWriteMixin
       );
     }
     try {
-      await _stageTextChangesAtomically(
-        changes: changes,
-        source: workingChangeSourceAi,
-        toolName: 'Write',
-      );
+      await _stageLocationChanges(id, changes, 'Write');
     } on DuplicateLocationNameException catch (error) {
       return _duplicateLocationNameError(parsed, error, 'write');
     }
@@ -1151,7 +1089,10 @@ mixin _AiToolManagerWriteMixin
     final itemType = parsed._resource!.schema.itemType!;
     final id = parsed.id!;
     final field = parsed.field;
-    final resolvedExisting = await _contentService.getItemById(id);
+    final resolvedExisting = await _itemQueries.getItem((
+      work: _work,
+      itemId: id,
+    ));
     if (resolvedExisting == null) {
       return AiToolManager._structuredWriteError(
         path: '$collection/$id',
@@ -1166,55 +1107,65 @@ mixin _AiToolManagerWriteMixin
         message: 'Entry $id does not belong to $collection',
       );
     }
-
-    final nextTitle = fields['title'] as String? ?? resolvedExisting.title;
-    final duplicateTitleError = await _validateItemTitleAvailable(
-      contentService: _contentService,
-      collection: collection,
-      itemType: itemType,
-      title: nextTitle,
-      path: field == 'title' ? '$collection/$id/title' : '$collection/$id',
-      operation: 'write',
-      currentId: resolvedExisting.id,
-    );
-    if (duplicateTitleError != null) {
-      return duplicateTitleError;
+    if (fields['title'] case final String nextTitle) {
+      final duplicateTitleError = await _validateItemTitleAvailable(
+        queries: _itemQueries,
+        work: _work,
+        collection: collection,
+        itemType: itemType,
+        title: nextTitle,
+        path: field == 'title' ? '$collection/$id/title' : '$collection/$id',
+        operation: 'write',
+        currentId: resolvedExisting.id,
+      );
+      if (duplicateTitleError != null) {
+        return duplicateTitleError;
+      }
     }
 
-    final changedFields = <String>[];
-    for (final fieldName in parsed._resource.schema.writeFields.where(
-      fields.containsKey,
-    )) {
-      final nextValue = fields[fieldName] as String? ?? '';
-
-      final currentValue = switch (fieldName) {
-        'title' => resolvedExisting.title,
-        'content' => resolvedExisting.content,
-        'category' => resolvedExisting.category,
-        _ => throw StateError('Unsupported normalized item field: $fieldName'),
-      };
-      if (currentValue == nextValue) {
-        continue;
-      }
-      await _stageTextChange(
-        resourcePath: '$collection/$id/$fieldName',
-        resourceType: collection,
-        resourceId: resolvedExisting.id,
-        field: fieldName,
-        oldText: currentValue,
-        newText: nextValue,
-        source: workingChangeSourceAi,
-        toolName: 'Write',
-        summary: 'AI updated $collection $fieldName',
+    final List<WorkingChange> changes;
+    try {
+      changes = await _itemCommands.saveItemChanges(
+        (work: _work, itemId: id),
+        title: Optional.ofNullable(fields['title'] as String?),
+        content: Optional.ofNullable(fields['content'] as String?),
+        category: Optional.ofNullable(fields['category'] as String?),
+        photos: fields.containsKey('photos')
+            ? Optional.present(
+                _normalizeSubjectPhotos(fields['photos'] as List),
+              )
+            : const Optional.absent(),
+        expectedPhotos: resolvedExisting.photos ?? const [],
+        agent: _entryEditSource('Write'),
       );
-      changedFields.add(fieldName);
+      for (final change in changes) {
+        _reportWorkingChange(change);
+      }
+    } on ArgumentError catch (error) {
+      if (error.name != 'assetId') {
+        rethrow;
+      }
+      return AiToolManager._structuredWriteError(
+        path: '$collection/$id/photos',
+        errorCode: ToolErrorCode.invalid_argument,
+        message: 'Photo image asset not found: ${error.invalidValue}',
+        operation: 'write',
+      );
+    } on WorkingOverlayConflictException catch (error) {
+      return AiToolManager._structuredWriteError(
+        path: error.resourcePath,
+        errorCode: ToolErrorCode.conflict,
+        message:
+            'Item photos changed before this write. Read the current photos and retry.',
+        operation: 'write',
+      );
     }
 
     return {
       'id': resolvedExisting.id,
       if (field != null) 'path': '$collection/$id/$field',
-      'updated': changedFields.isNotEmpty,
-      'fields': changedFields,
+      'updated': changes.isNotEmpty,
+      'fields': changes.map((change) => change.field!).toList(),
     };
   }
 
@@ -1226,8 +1177,11 @@ mixin _AiToolManagerWriteMixin
     final documentType = parsed._resource!.schema.documentType!;
     final namePath = parsed.namePath;
     final field = parsed.field;
-    final existing = await _contentService.documentsService
-        .getDocumentByNamePath(type: documentType, namePath: namePath);
+    final existing = await _documentQueries.findByNamePath(
+      _work,
+      type: documentType,
+      namePath: namePath,
+    );
     if (existing == null) {
       return _createDocument(parsed, fields);
     }
@@ -1243,7 +1197,8 @@ mixin _AiToolManagerWriteMixin
     final nextTitle = fields['title'] as String?;
     if (nextTitle != null && nextTitle != existing.title) {
       final duplicateTitleError = await _validateDocumentTitleAvailable(
-        contentService: _contentService,
+        queries: _documentQueries,
+        work: _work,
         collection: collection,
         documentType: documentType,
         title: nextTitle,
@@ -1256,31 +1211,17 @@ mixin _AiToolManagerWriteMixin
         return duplicateTitleError;
       }
     }
-    // 名称仅用于首次定位；同次写入重命名后仍更新已经定位的文档 ID。
-    final current = {
-      'title': existing.title,
-      'content': existing.content,
-      'category': existing.category,
-    };
-    final changedFields = <String>[];
-    for (final name in parsed._resource.schema.writeFields) {
-      final value = fields[name] as String?;
-      if (value == null || (current[name] ?? '') == value) {
-        continue;
-      }
-      await _stageTextChange(
-        resourcePath: '$collection/${existing.id}/$name',
-        resourceType: collection,
-        resourceId: existing.id,
-        field: name,
-        oldText: current[name],
-        newText: value,
-        source: workingChangeSourceAi,
-        toolName: 'Write',
-        summary: 'AI updated $collection $name',
-      );
-      changedFields.add(name);
+    final changes = await _documentCommands.saveDocumentChanges(
+      (work: _work, documentId: existing.id),
+      title: Optional.ofNullable(fields['title'] as String?),
+      content: Optional.ofNullable(fields['content'] as String?),
+      category: Optional.ofNullable(fields['category'] as String?),
+      agent: _entryEditSource('Write'),
+    );
+    for (final change in changes) {
+      _reportWorkingChange(change);
     }
+    final changedFields = [for (final change in changes) change.field!];
     return {
       'path': parsed.displayPath,
       'updated': changedFields.isNotEmpty,
@@ -1300,8 +1241,11 @@ mixin _AiToolManagerWriteMixin
 
     if (namePath.length > 1) {
       final parentPath = namePath.sublist(0, namePath.length - 1);
-      final parent = await _contentService.documentsService
-          .getDocumentByNamePath(type: documentType, namePath: parentPath);
+      final parent = await _documentQueries.findByNamePath(
+        _work,
+        type: documentType,
+        namePath: parentPath,
+      );
       if (parent == null) {
         final pathStr = namePath.join('/');
         return AiToolManager._structuredWriteError(
@@ -1336,7 +1280,8 @@ mixin _AiToolManagerWriteMixin
     }
 
     final duplicateTitleError = await _validateDocumentTitleAvailable(
-      contentService: _contentService,
+      queries: _documentQueries,
+      work: _work,
       collection: collection,
       documentType: documentType,
       title: title,
@@ -1348,7 +1293,8 @@ mixin _AiToolManagerWriteMixin
       return duplicateTitleError;
     }
 
-    final newId = await _contentService.documentsService.createDocument(
+    final newId = await _documentCommands.createDocument(
+      _work,
       type: documentType,
       parentId: parentId,
       title: title,

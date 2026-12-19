@@ -12,6 +12,8 @@
 //   assets/translations/zh-CN/diff.json
 //   assets/translations/en/history.json
 //   assets/translations/zh-CN/history.json
+import 'package:reveric/shared/models/optional.dart';
+import 'package:reveric/shared/models/outline_edit.dart';
 import 'package:drift/native.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
@@ -25,7 +27,6 @@ import 'package:reveric/shared/localization/merging_asset_loader.dart';
 import 'package:reveric/shared/models/outline.dart';
 import 'package:reveric/shared/providers/novel_providers.dart';
 import 'package:reveric/shared/services/ai/tools.dart';
-import 'package:reveric/shared/services/novel_actions.dart';
 import 'package:reveric/shared/services/novel_content.dart';
 import 'package:reveric/shared/services/working_overlay.dart';
 import 'package:reveric/shared/services/working_change_summary.dart';
@@ -36,6 +37,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:reveric/shared/localization/app_localization.dart';
 
 import '../../../../helpers/outline_fixture.dart';
+import '../../../../helpers/novel_write_fixture.dart';
 
 const _path = 'historical-review-test';
 
@@ -53,12 +55,18 @@ void main() {
     db = NovelContentDatabase.forTest(NativeDatabase.memory());
     appDb = AppDatabase.forTest(NativeDatabase.memory());
     await db.select(db.outlines).get();
-    await appDb.select(appDb.novels).get();
+    await appDb.novelDao.create(
+      id: 'work',
+      title: 'Work',
+      description: '',
+      contentDatabasePath: _path,
+    );
     content = NovelContentService(db);
     overlay = WorkingOverlayService(
       db,
       content,
-      novelActionsService: NovelActionsService(appDb),
+      novelWriteService: buildNovelWriteService(appDb),
+      readNovel: appDb.novelDao.get,
     );
   });
   tearDown(() async {
@@ -77,6 +85,8 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          appDatabaseProvider.overrideWithValue(appDb),
+          novelContentDatabaseProvider(_path).overrideWithValue(db),
           novelContentServiceProvider(_path).overrideWithValue(content),
           workingOverlayServiceProvider(_path).overrideWithValue(overlay),
         ],
@@ -224,7 +234,7 @@ void main() {
               deletedAt: notDeletedSentinel,
             );
             await insertOutlineFixture(db, original);
-            final before = (await content.outlineService.getByDocumentId(
+            final before = (await content.outlineReader.getByDocumentId(
               'main',
             ))!;
             final manager = AiToolManager(
@@ -248,14 +258,17 @@ void main() {
                 message: 'accept',
               );
             }
-            final deleted = (await content.outlineService.getByDocumentId(
+            final deleted = (await content.outlineReader.getByDocumentId(
               'main',
             ))!;
-            await content.outlineService.saveOutline(
-              deleted.copyWith(
-                beats: deleted.beats.reversed
-                    .map((b) => b.copyWith(content: 'later'))
-                    .toList(),
+            await content.outlineService.updateOutline(
+              deleted.documentId,
+              OutlineEdit(
+                beats: Optional.present(
+                  deleted.beats.reversed
+                      .map((b) => b.copyWith(content: 'later'))
+                      .toList(),
+                ),
               ),
             );
             final changes = await overlay.getWorkingChanges();
@@ -287,7 +300,7 @@ void main() {
           await tester.tap(find.byTooltip('Undo'));
           await tester.pumpAndSettle();
           expect(find.byType(AlertDialog), findsNothing);
-          final restored = (await content.outlineService.getByDocumentId(
+          final restored = (await content.outlineReader.getByDocumentId(
             'main',
           ))!;
           expect(

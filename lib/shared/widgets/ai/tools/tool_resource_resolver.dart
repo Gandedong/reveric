@@ -28,13 +28,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:reveric/shared/entity_graph/labels.dart';
 import 'package:reveric/shared/services/ai/tools.dart';
+import 'package:reveric/shared/providers/maps_providers.dart';
 import 'package:reveric/shared/localization/app_localization.dart';
 import 'package:reveric/shared/localization/locale_keys.dart';
 import 'package:reveric/shared/database/novel_content_database.dart';
 import 'package:reveric/shared/models/outline.dart';
 import 'package:reveric/shared/providers/screenplay_providers.dart';
-import 'package:reveric/shared/services/novel_content.dart';
 import 'package:reveric/shared/services/storyboard/service.dart';
+import 'package:reveric/shared/models/work_ref.dart';
 import 'package:reveric/shared/providers/novel_providers.dart';
 
 class AiToolResolvedResource {
@@ -191,7 +192,7 @@ final toolResolvedResourceProvider =
       final target = parseAiToolPath(params.path);
       if (target.workId != null && params.novelId != target.workId) {
         final targetWork = await ref.watch(
-          novelProvider(target.workId!).future,
+          novelProvider(localWorkRef(target.workId!)).future,
         );
         return _crossWorkResolvedResource(target, targetWork?.title);
       }
@@ -227,7 +228,7 @@ final toolResolvedResourceProvider =
               parsed.target.isResourceListing)) {
         return _resolveScreenplayResource(
           ref,
-          params.databasePath,
+          localWorkRef(params.novelId),
           parsed.target,
         );
       }
@@ -280,7 +281,9 @@ final toolResolvedResourceProvider =
           return fallback();
         }
         return ref.watch(
-          chapterTreeProvider(params.databasePath).selectAsync((nodes) {
+          chapterTreeProvider(localWorkRef(params.novelId)).selectAsync((
+            nodes,
+          ) {
             if (parsed.collection == 'chapters') {
               if (idOrName != null) {
                 final chapter = _findNodeById(nodes, idOrName);
@@ -305,7 +308,7 @@ final toolResolvedResourceProvider =
         );
       }
 
-      final service = ref.watch(
+      late final service = ref.watch(
         novelContentServiceProvider(params.databasePath),
       );
 
@@ -322,7 +325,12 @@ final toolResolvedResourceProvider =
         }
       }
       if (parsed.collection == 'characters' && idOrName != null) {
-        final character = await service.getCharacterProfileById(idOrName);
+        final character = await ref.watch(
+          characterProfileProvider((
+            work: localWorkRef(params.novelId),
+            characterId: idOrName,
+          )).future,
+        );
         if (character != null) {
           return AiToolResolvedResource(
             collection: parsed.collection,
@@ -334,7 +342,12 @@ final toolResolvedResourceProvider =
       }
 
       if (parsed.collection == 'foreshadowing' && idOrName != null) {
-        final foreshadowing = await service.getForeshadowingById(idOrName);
+        final foreshadowing = await ref.watch(
+          foreshadowingProvider((
+            work: localWorkRef(params.novelId),
+            foreshadowingId: idOrName,
+          )).future,
+        );
         if (foreshadowing != null) {
           return AiToolResolvedResource(
             collection: parsed.collection,
@@ -346,9 +359,12 @@ final toolResolvedResourceProvider =
       }
 
       if (parsed.collection == 'locations' && idOrName != null) {
-        final location = await service.locationsService.getLocationById(
-          idOrName,
-        );
+        final work = localWorkRef(params.novelId);
+        final queries = await ref.watch(mapQueriesProvider(work).future);
+        final location = await queries.getLocationById((
+          work: work,
+          locationId: idOrName,
+        ));
         if (location != null) {
           return AiToolResolvedResource(
             collection: parsed.collection,
@@ -377,7 +393,9 @@ final toolResolvedResourceProvider =
       if (itemTypeByCollection.containsKey(parsed.collection) &&
           idOrName != null) {
         final itemType = itemTypeByCollection[parsed.collection]!;
-        final item = await service.getItemById(idOrName);
+        final work = localWorkRef(params.novelId);
+        final queries = await ref.watch(itemQueriesProvider(work).future);
+        final item = await queries.getItem((work: work, itemId: idOrName));
         if (item != null && item.type == itemType) {
           return AiToolResolvedResource(
             collection: parsed.collection,
@@ -389,11 +407,11 @@ final toolResolvedResourceProvider =
       }
 
       if (parsed.collection == 'outlines' && idOrName != null) {
+        final work = localWorkRef(params.novelId);
+        final queries = await ref.watch(outlineQueriesProvider(work).future);
         final outline =
-            await service.outlineService.getByDocumentId(idOrName) ??
-            await service.outlineService.getByTitle(
-              _outlineTitleFromNamePath(parsed),
-            );
+            await queries.get((work: work, documentId: idOrName)) ??
+            await queries.getByTitle(work, _outlineTitleFromNamePath(parsed));
         final beatId = parsed.target.outlineBeatId;
         final beatTitle = beatId == null
             ? null
@@ -432,7 +450,7 @@ const _screenplayCollections = {'seasons', 'episodes', 'scenes'};
 
 Future<AiToolResolvedResource?> _resolveScreenplayResource(
   Ref ref,
-  String databasePath,
+  WorkRef work,
   ParsedPath parsed,
 ) async {
   final collection = parsed.collection;
@@ -453,21 +471,19 @@ Future<AiToolResolvedResource?> _resolveScreenplayResource(
   // ref.watch 尽量在 await 之前同步登记：本 provider 是 autoDispose，跨 await 再
   // watch 会在订阅者中途消失时用到已失效的 ref。root 之后的三个 family 都要
   // root.id，没法再往前提，所以集中在下面这一处一次性登记，然后统一 await。
-  final root = await ref.watch(screenplayRootProvider(databasePath).future);
+  final root = await ref.watch(screenplayRootProvider(work).future);
   if (root == null) {
     return null;
   }
   final seasonsFuture = ref.watch(
-    screenplaySeasonsProvider(databasePath, root.id).future,
+    screenplaySeasonsProvider(work, root.id).future,
   );
   final episodesFuture = ref.watch(
-    screenplayEpisodesOfScreenplayProvider(databasePath, root.id).future,
+    screenplayEpisodesOfScreenplayProvider(work, root.id).future,
   );
   final scenesFuture = sceneId == null
       ? null
-      : ref.watch(
-          screenplayScenesOfScreenplayProvider(databasePath, root.id).future,
-        );
+      : ref.watch(screenplayScenesOfScreenplayProvider(work, root.id).future);
   final seasons = await seasonsFuture;
   final episodes = await episodesFuture;
 
@@ -528,6 +544,7 @@ final toolRelationEndpointLabelsProvider =
     FutureProvider.family<
       ToolRelationEndpointLabels?,
       ({
+        String novelId,
         String databasePath,
         String sourceType,
         String sourceId,
@@ -543,15 +560,22 @@ final toolRelationEndpointLabelsProvider =
         return null;
       }
 
-      final service = ref.watch(
-        novelContentServiceProvider(params.databasePath),
-      );
       final source = sourceId.isEmpty
           ? null
-          : await resolveEntityDisplayName(service, sourceType, sourceId);
+          : await resolveEntityDisplayName(
+              ref,
+              params.novelId,
+              sourceType,
+              sourceId,
+            );
       final target = targetId.isEmpty
           ? null
-          : await resolveEntityDisplayName(service, targetType, targetId);
+          : await resolveEntityDisplayName(
+              ref,
+              params.novelId,
+              targetType,
+              targetId,
+            );
       if ((source == null || source.isEmpty) &&
           (target == null || target.isEmpty)) {
         return null;
@@ -815,7 +839,8 @@ String localizeGlobPattern(BuildContext context, String pattern) {
 }
 
 Future<String?> resolveEntityDisplayName(
-  NovelContentService service,
+  Ref ref,
+  String novelId,
   String entityType,
   String entityId,
 ) async {
@@ -826,23 +851,46 @@ Future<String?> resolveEntityDisplayName(
 
   switch (entityType) {
     case entityTypeCharacter:
-      return (await service.getCharacterProfileById(trimmedId))?.name;
+      return (await ref.watch(
+        characterProfileProvider((
+          work: localWorkRef(novelId),
+          characterId: trimmedId,
+        )).future,
+      ))?.name;
     case entityTypeChapter:
-      final chapter = await service.getChapterById(trimmedId);
+      final chapter = await ref.watch(
+        chapterByIdProvider((
+          work: localWorkRef(novelId),
+          chapterId: trimmedId,
+        )).future,
+      );
       if (chapter == null || !chapter.isChapter) {
         return null;
       }
       final chapterTitle = (chapter.title ?? '').trim();
       return chapterTitle.isNotEmpty ? chapterTitle : trimmedId;
     case entityTypeForeshadowing:
-      return (await service.getForeshadowingById(trimmedId))?.title;
+      return (await ref.watch(
+        foreshadowingProvider((
+          work: localWorkRef(novelId),
+          foreshadowingId: trimmedId,
+        )).future,
+      ))?.title;
     case entityTypeLocation:
-      return (await service.locationsService.getLocationById(trimmedId))?.name;
+      final work = localWorkRef(novelId);
+      final queries = await ref.watch(mapQueriesProvider(work).future);
+      return (await queries.getLocationById((
+        work: work,
+        locationId: trimmedId,
+      )))?.name;
     case entityTypeFaction:
     case entityTypeSkill:
     case entityTypeItem:
     case entityTypeCreature:
-      return (await service.getItemById(trimmedId))?.title;
+      final work = localWorkRef(novelId);
+      final queries = await ref.watch(itemQueriesProvider(work).future);
+      final item = await queries.getItem((work: work, itemId: trimmedId));
+      return item?.type == entityType ? item?.title : null;
     default:
       return trimmedId;
   }

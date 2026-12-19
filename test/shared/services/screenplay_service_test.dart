@@ -10,6 +10,7 @@
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:reveric/shared/models/optional.dart';
 import 'package:reveric/shared/database/novel_content_database.dart';
 import 'package:reveric/shared/models/screenplay.dart';
 import 'package:reveric/shared/models/screenplay_element.dart';
@@ -65,8 +66,8 @@ void main() {
       await expectLater(
         service.updateScene(
           sceneId: id,
-          title: 'should not persist',
-          events: const Value([
+          title: const Optional.present('should not persist'),
+          events: const Optional.present([
             {'title': '缺摘要'},
           ]),
         ),
@@ -75,10 +76,10 @@ void main() {
       expect((await db.screenplayDao.getScene(id))!.title, '东门遇险');
       await service.updateScene(
         sceneId: id,
-        title: '',
-        emotion: const Value([]),
-        events: const Value([]),
-        interiorExterior: const Value(null),
+        title: const Optional.present(''),
+        emotion: const Optional.present([]),
+        events: const Optional.present([]),
+        interiorExterior: const Optional.present(null),
       );
       final cleared = (await db.screenplayDao.getScene(id))!;
       expect(cleared.title, '');
@@ -253,8 +254,8 @@ void main() {
       final extra = await service.createEpisode(seasonId: initial.seasonId);
       await service.updateEpisode(
         episodeId: extra,
-        targetSeasonId: second.seasonId,
-        episodeNumber: 1,
+        targetSeasonId: Optional.present(second.seasonId),
+        episodeNumber: const Optional.present(1),
       );
       expect(
         (await db.screenplayDao.getEpisodes(
@@ -636,7 +637,7 @@ void main() {
       expect(
         () => relations.correctCurrentFields(
           id: relationId,
-          chapterId: const Value('chapter_1'),
+          chapterId: const Optional.present('chapter_1'),
         ),
         throwsA(
           isA<ScreenplayServiceException>().having(
@@ -656,7 +657,7 @@ void main() {
       );
       final change = await relations.recordChange(
         id: relationId,
-        relationType: 'enemy',
+        relationType: const Optional.present('enemy'),
         proof: 'new',
         reason: 'new',
       );

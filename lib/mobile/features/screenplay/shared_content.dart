@@ -34,6 +34,7 @@ import '../../../shared/localization/app_localization.dart';
 import '../../../shared/localization/locale_keys.dart';
 import '../../../shared/logger/app_logger.dart';
 import '../../../shared/models/screenplay_workspace_state.dart';
+import '../../../shared/models/work_ref.dart';
 import '../../../shared/providers/maps_providers.dart';
 import '../../../shared/providers/novel_providers.dart';
 import '../../../shared/providers/screenplay_workspace_state_provider.dart';
@@ -100,8 +101,7 @@ class MobileScreenplaySharedContent extends HookConsumerWidget {
 
     void openGraph() {
       final provider = screenplayWorkspaceStateControllerProvider(
-        novel.id,
-        path,
+        localWorkRef(novel.id),
       );
       ref
           .read(provider.notifier)
@@ -119,7 +119,7 @@ class MobileScreenplaySharedContent extends HookConsumerWidget {
       creating.value = true;
       try {
         if (section == ScreenplayWorkspaceSection.entity_graph) {
-          await RelationEditDialog.show(context, databasePath: path);
+          await RelationEditDialog.show(context, work: localWorkRef(novel.id));
           return;
         }
         if (simple?.isDocument == true) {
@@ -132,12 +132,12 @@ class MobileScreenplaySharedContent extends HookConsumerWidget {
           await handler();
           return;
         }
-        final service = ref.read(novelContentServiceProvider(path));
         final Widget editor;
         if (section == ScreenplayWorkspaceSection.characters) {
-          final id = await service.createCharacterProfile(
-            defaultName: context.t(LocaleKeys.workspaceNewCharacter),
-          );
+          final defaultName = context.t(LocaleKeys.workspaceNewCharacter);
+          final id = await (await ref.read(
+            characterCommandsProvider(localWorkRef(novel.id)).future,
+          )).createCharacterProfile(defaultName: defaultName);
           editor = MobileCharacterEditorPage(
             novelId: novel.id,
             databasePath: path,
@@ -146,27 +146,27 @@ class MobileScreenplaySharedContent extends HookConsumerWidget {
             isScreenplay: true,
           );
         } else if (section == ScreenplayWorkspaceSection.foreshadowings) {
-          final id = await service.createForeshadowing(
-            defaultTitle: context.t(LocaleKeys.workspaceNewForeshadowing),
+          final work = localWorkRef(novel.id);
+          final defaultTitle = context.t(LocaleKeys.workspaceNewForeshadowing);
+          final commands = await ref.read(
+            foreshadowingCommandsProvider(work).future,
           );
+          final id = await commands.create(work, defaultTitle: defaultTitle);
           editor = MobileForeshadowingEditorPage(
             novelId: novel.id,
             databasePath: path,
             foreshadowingId: id,
           );
         } else if (section == ScreenplayWorkspaceSection.maps) {
-          final id = await ref
-              .read(locationsServiceProvider(path))
-              .createLocationWithDefaultName(
-                defaultName: context.t(LocaleKeys.mobileEditorNewWorld),
-                type: locationTypeWorld,
-                parentId: null,
-              );
-          editor = MobileLocationEditorPage(
-            databasePath: path,
-            novelId: novel.id,
-            locationId: id,
+          final work = localWorkRef(novel.id);
+          final defaultName = context.t(LocaleKeys.mobileEditorNewWorld);
+          final commands = await ref.read(mapCommandsProvider(work).future);
+          final id = await commands.createLocationWithDefaultName(
+            work,
+            defaultName: defaultName,
+            type: locationTypeWorld,
           );
+          editor = MobileLocationEditorPage(novelId: novel.id, locationId: id);
         } else if (section == ScreenplayWorkspaceSection.compendium) {
           final entrySection =
               compendiumSection ??
@@ -174,13 +174,16 @@ class MobileScreenplaySharedContent extends HookConsumerWidget {
           if (entrySection == null || !context.mounted) {
             return;
           }
-          final id = await service.createItem(
+          final work = localWorkRef(novel.id);
+          final defaultTitle = context.t(entrySection.newLabelKey);
+          final commands = await ref.read(itemCommandsProvider(work).future);
+          final id = await commands.createItem(
+            work,
             type: entrySection.typeValue,
-            defaultTitle: context.t(entrySection.newLabelKey),
+            defaultTitle: defaultTitle,
           );
           editor = MobileEntryEditorPage(
             novelId: novel.id,
-            databasePath: path,
             section: entrySection,
             entryId: id,
           );
@@ -227,7 +230,6 @@ class MobileScreenplaySharedContent extends HookConsumerWidget {
     if (simple != null) {
       return MobileSectionPanel(
         novelId: novel.id,
-        databasePath: path,
         section: simple,
         onCreate: create,
         onRegisterDocumentCreate: (handler) => documentCreate.value = handler,
@@ -248,7 +250,6 @@ class MobileScreenplaySharedContent extends HookConsumerWidget {
       ),
       ScreenplayWorkspaceSection.compendium => MobileCompendiumPanel(
         novelId: novel.id,
-        databasePath: path,
         onCreate: (entrySection) {
           unawaited(create(compendiumSection: entrySection));
         },
@@ -259,13 +260,12 @@ class MobileScreenplaySharedContent extends HookConsumerWidget {
         onCreate: create,
       ),
       ScreenplayWorkspaceSection.entity_graph => MobileEntityGraphPanel(
-        novelId: novel.id,
-        databasePath: path,
+        key: ValueKey(localWorkRef(novel.id)),
+        work: localWorkRef(novel.id),
         onCreate: create,
       ),
       ScreenplayWorkspaceSection.story_progress => StoryProgressPanel(
-        databasePath: path,
-        chapters: ref.watch(chaptersProvider(path)).value ?? const [],
+        work: localWorkRef(novel.id),
         padding: const EdgeInsets.all(RevericSpacing.x2l),
       ),
       _ => throw StateError('Unsupported shared screenplay section: $section'),

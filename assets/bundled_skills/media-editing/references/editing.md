@@ -13,24 +13,26 @@ editing 负责组织素材并剪辑成片，FFmpeg 负责素材加工。需要�
 | subcommand | 必填 options | 可选 options 与行为 |
 |---|---|---|
 | `list` | 无 | `offset=0`、`limit=50`，limit 为 1..200 |
-| `create` | `title`、`ratio` | ratio 为 21:9、16:9、4:3、1:1、3:4 或 9:16 |
-| `duplicate` | `editing_id` | 可选 `title`、`expected_revision`；克隆整份时间线到独立新工程（画布作品同步建节点） |
+| `create` | `title`、`ratio`；剧本作品还需 `episode_id` | ratio 为 21:9、16:9、4:3、1:1、3:4 或 9:16 |
+| `duplicate` | `editing_id` | 可选 `title`、`expected_revision`；克隆整份时间线，在原剪辑所在画布创建新节点 |
 | `read` | `editing_id` | `track_id` 或 `start_frame` + `end_frame`，两种过滤互斥 |
 | `apply` | `editing_id`、`expected_revision`、`commands` | commands 为 1..100 条且不超过 256 KiB |
 | `undo` / `redo` | `editing_id`、`expected_revision` | 与当前应用界面共用撤销历史 |
 | `inspect_audio` | `editing_id`、`expected_revision`、`start_frame`、`end_frame` | 检查左闭右开区间（最多 10 秒），返回逐帧混音、各发声片段的峰值与 RMS（dBFS）、低电平区间。传 `clip_id` 只列出该片段的统计，混音统计仍包含全部发声片段。 |
+| `visualize_audio` | `editing_id`、`expected_revision`、`start_frame`、`end_frame` | 查看混音的波形、声谱图、RMS 电平曲线和片段边界。可传 `solo_clip_id` 单看一个发声片段。 |
+| `listen_audio` | `editing_id`、`expected_revision`、`start_frame`、`end_frame` | 试听处理后的混音。可传 `solo_clip_id` 单听一个发声片段。 |
 | `frames` | `editing_id`、`expected_revision`、`frames` | 返回合成时间线的画面拼图 |
 | `preview` | `editing_id`、`expected_revision` | 返回 480p MP4 |
-| `export` | `editing_id`、`expected_revision`，可选 `resolution` | 导出画布作品的剪辑工程为关联视频节点 |
+| `export` | `editing_id`、`expected_revision`，可选 `resolution` | 在剪辑所在的制作画布生成关联视频节点 |
 | `cleanup` | `run_id` | 清理已结束预览任务的会话输出，重复执行安全 |
 
 ## 定位与读取
 
-检查接缝声音时先对切点前后取一个短区间。电平用于定位突变；判断台词、声源或异常是否消失需要实际试听。改动后使用新 revision 对同一区间复查。
+`visualize_audio` 和 `listen_audio` 在 Codemode 外调用，区间左闭右开，最长 60 秒。用 `visualize_audio` 查看节奏和切点，用 `inspect_audio` 测量切点两侧的电平。判断台词、声源或异常是否消失需要用 `listen_audio` 试听实际混音；只拿到数值或图时说明依据和限制。排查配乐遮挡对白时可单听相关片段，再与同一段混音比较。改动后使用新 revision 对同一区间复查。
 
-用 `Run editing list` 查当前作品工程，再用 read 取得真实 editing_id、revision、轨道与片段 ID。新工程用 create，提供 title 和 ratio。已有工程局部调整不另建工程。
+先读取当前制作画布的剪辑节点。剧本作品用 `Read /episodes/{episode_id}/production/canvas/nodes`，画布作品用 `Read /production/canvas/nodes`。用节点的 `ref_id` 读取工程及其 revision、轨道与片段 ID。已有工程局部调整直接修改选中的时间线。
 
-画布作品的剪辑工程由剪辑节点持有，节点的 `ref_id` 就是 `editing_id`；`Run editing create` 会同时创建剪辑节点。可从节点进入工程，也可用 list 定位；有多个版本时先确认目标，不能凭标题相似覆盖其他工程。
+`Run editing create` 会同时创建剪辑节点；剧本作品传真实 `episode_id`，画布作品省略。节点的 `ref_id` 就是 `editing_id`。`create` 和 `duplicate` 都返回新工程的 `editing_id`、`revision`、`node_id` 和 `node_path`，用 `read` 获取时间线。`create` 还返回初始轨道的 `track_ids`，复制工程则沿用原轨道和片段的 ID。同一画布有多个版本时，先确认要修改的节点；`Run editing list` 可查看整个作品中的工程。
 
 ```json
 {"command":"editing","subcommand":"read","options":{"editing_id":"{editing_id}"}}
@@ -65,7 +67,7 @@ read 可选 track_id，或同时给 start_frame / end_frame 查询全局帧区�
 | `set_ratio` | `ratio`，取值与 create 相同 |
 | `rename` | `title` |
 
-每次修改前读取最新 revision，以 expected_revision 提交。apply 的 commands 一组最多 100 条、256 KiB；整组成功才提交一个 revision 和一个撤销步骤，失败不保留部分时间线修改。
+每次修改前读取最新 revision，以 expected_revision 提交。apply 的 commands 一组最多 100 条、256 KiB；整组成功才提交一个 revision 和一个撤销步骤，失败不保留部分时间线修改。成功时从 `command_results` 按命令顺序读取 `op`、`created_clip_ids`、`created_track_ids`，从顶层 `changes` 核对整组执行前后的片段区间。
 
 ```json
 {"command":"editing","subcommand":"apply","options":{"editing_id":"{editing_id}","expected_revision":0,"commands":[{"op":"rename","title":"开场剪辑"}]}}
@@ -93,9 +95,12 @@ undo / redo 同样需要最新 expected_revision，历史与当前运行应用�
 
 ## 把生成片段剪成成片
 
-用户要成片时，按顺序把片段加入主轨只是起点。生成片段的头尾常带起势、停顿、重复交代或偏离设定的画面：逐段用 `Run ffmpeg frames`（见「媒体加工」附件）在原素材的开头、结尾和提示词写明的镜头切点前后取带时间标注的拼图，一次看不清就在变化处加密采样；据此裁掉不承担信息的部分，把切点放在动作完成或镜头转换处。素材时间按 fps 换算成时间线帧号后再 trim_clip，修改后用下文的 editing frames 在合成时间线上验收，并按下文检查接缝。成片时长由保留的内容决定，不为凑满计划时长留下有问题的画面；与目标时长的差距在交付时说明。
+用户要成片时，按顺序把片段加入主轨只是起点。生成片段的头尾常带起势、停顿、重复交代或偏离设定的画面，多段原音直接拼接也常出现明显音量断层或底噪突跳：
 
-检查中发现切点附近的道具、姿态或空间矛盾时，先用 trim_clip、split_clip 与 remove_clip 在现有素材内处理并验收，剪辑解决不了再说明需要返修的片段。用户已交代由你决定时直接修改并报告改了什么；时间线修改可以撤销，不把已经发现的问题只写进交付说明。
+- **画面修剪**：逐段用 `Run ffmpeg frames`（见「媒体加工」附件）在原素材的开头、结尾和提示词写明的镜头切点前后取带时间标注的拼图，一次看不清就在变化处加密采样；据此裁掉不承担信息的部分，把切点放在动作完成或镜头转换处。素材时间按 fps 换算成时间线帧号后再 `trim_clip`，修改后用 `editing frames` 在合成时间线上验收，并按下文检查接缝。成片时长由保留的内容决定，不为凑满计划时长留下有问题的画面；与目标时长的差距在交付时说明。
+- **声音与响度收平**：拼接多段生成视频后，用 `inspect_audio` 检查各段及切点两侧的峰值、RMS（dBFS）与低电平区间；发现段间明显音量断层或底噪突跳时，用 `update_clip` 调整 `gain_db`、在切点补短 `fade_in_frames` / `fade_out_frames`，或分离/补充连续环境底噪与音效轨把过渡收平，不直接硬拼存在明显响度跳变的原音交付。
+
+检查中发现切点附近的道具、姿态、空间或声音矛盾时，先用 `trim_clip`、`split_clip`、`remove_clip` 与音频调整在现有素材内处理并验收，剪辑解决不了再说明需要返修的片段。用户已交代由你决定时直接修改并报告改了什么；时间线修改可以撤销，不把已经发现的问题只写进交付说明。
 
 ## 镜头衔接检查
 
@@ -104,10 +109,8 @@ undo / redo 同样需要最新 expected_revision，历史与当前运行应用�
 1. **同时检查两侧。** 读取前段末尾和后段开头的一段范围，优先用 ffmpeg frames 获取带时间标注的画面拼图；原素材的读取方式见「媒体加工」附件。先找到动作、姿态或构图变化的位置，再在候选切点附近加密采样，不只比较末帧与首帧。检查人物位置、动作阶段、视线与运动方向、道具和伤痕是否连续，以及两侧是否重复交代同一信息。每个判断注明素材与采样位置。
 2. **比较可用切点。** 在现有素材内比较剪前段尾部、剪后段头部、两侧各剪一部分的方案，优先保留关键动作、反应和必要信息，去掉重复或无信息的停顿。不能只因某一帧不匹配就认定必须重生成，也不能因用户提出剪某一侧就未经检查断定可行。剪辑仍无法保持叙事连续时，再说明插入镜头或重生成需要补足什么；转场效果不能自动消除姿态、空间或事件矛盾。
 3. **核对时间与关联轨道。** 区分原素材时间、素材入点和时间线帧号；按当前 fps 计算修改，并根据 apply 返回的 changes 和回读结果确认片段起点、素材入点、时长及后续片段位置。素材自带音频随片段裁切，独立对白、音效和字幕不会因此自动完成对齐，需按同一事件的新位置逐项核对。字幕需要整体前移或后移时使用 move_clip，不能用缩短字幕时长代替移动。若素材入点后移 1 秒、片段时间线起点不变，仍保留在片段中的同一事件会提前 1 秒，其对应字幕和独立音轨也应据此核对，而非保留旧位置后宣称同步。
-4. **验收修改后的真实接缝。** 回读最新 revision 与片段位置，重新计算切点；用 editing frames 检查合成时间线，或对新预览用 ffmpeg frames 检查切点两侧。若后一段从第 F 帧开始，至少读取 F−1、F 及两侧邻近的有效帧，确认采样确实跨过接缝；不能沿用修改前的时间戳。原素材入点、时间线帧号与预览秒数要分别标明，不能把前段画面当成后段的证据。裁切或移位后还要检查对应字幕的出现与消失位置。
-5. **按证据报告结果。** 只对实际读取的画面下结论，注明检查范围和仍未验证的部分。抽帧可用于核对构图、姿态、道具和字幕显示，不能证明动态衔接流畅、台词内容正确或音画同步；嘴部张开也不能证明指定台词已念出。没有连续播放或音频证据时，将这些项目明确留待播放确认，不能因渲染成功就宣称整体衔接已验证。
-
-交付时区分“时间线已组装”“采样画面已核对”“动态／声音已验收”。只完成前两项时交付待审剪辑，验收任务保持待确认，不把所有片段标为通过后再让用户检查核心效果。剪辑检查还应关注事件转场是否可理解、相邻镜头是否重复表达、关键结果是否被裁掉；音量设置和淡入淡出参数不能代替试听。
+4. **验收修改后的真实接缝。** 回读最新 revision 与片段位置，重新计算切点；用 `editing frames` 检查合成时间线，并用 `inspect_audio` 核对切点前后短区间的电平过渡，或对新预览用 `ffmpeg frames` 检查切点两侧。若后一段从第 F 帧开始，至少读取 F−1、F 及两侧邻近的有效帧，确认采样确实跨过接缝；不能沿用修改前的时间戳。原素材入点、时间线帧号与预览秒数要分别标明，不能把前段画面当成后段的证据。裁切或移位后还要检查对应字幕的出现与消失位置。
+5. **按证据报告结果。** 只对实际检查过的画面和音频数据下结论，注明检查范围和待确认项。抽帧与电平统计可用于核对构图、姿态、道具、字幕和响度跳变，不能代替试听或完整播放证明动作流畅、台词准确与音画同步；交付时区分“时间线已组装”“画面与电平已核对”“播放与听音已验收”。
 
 ## 预览检查与清理
 
@@ -119,7 +122,7 @@ undo / redo 同样需要最新 expected_revision，历史与当前运行应用�
 
 frames 必须包含 1..16 个整数帧号，范围是 0 到 total_frames - 1，按 read 返回的 fps 换算；空时间线不能检查。示例中的 revision 和帧号必须换成实际值。顺序与重复帧原样保留。命令固定读取该 revision 的时间线，合成主轨、可见叠加和字幕，保留缩放、透明度、淡入淡出效果；不修改工程或创建完整预览视频。
 
-成功结果包含 editing_id、revision、fps、file_path、width、height、cells 和可直接查看的图片 content；cells 记录 label、frame 和 timestamp_ms。单取一帧时按 1080p 合成时间线；多帧使用预览规格。16 帧按 4×4 排列，拼图最长边不超过 2048 像素，保存为会话 JPEG。拼图随会话文件管理，不使用 cleanup 删除。抽帧不包含音频，也不能证明动作连续、对白正确或音画同步。
+成功结果包含 editing_id、revision、fps、file_path、width、height、cells 和可直接查看的图片 content；cells 记录 label、frame 和 timestamp_ms。单取一帧时按 1080p 合成时间线；多帧使用预览规格。16 帧按 4×4 排列，拼图最长边不超过 2048 像素，保存为会话 JPEG。拼图随会话文件管理，不使用 cleanup 删除。
 
 需要完整视频预览时使用 preview 检查实际结果是否符合用户预期，提供 editing_id 和最新 expected_revision。它生成 480p MP4；保存时间线和渲染成功都不代表剪辑质量达标。
 
@@ -127,7 +130,7 @@ frames 必须包含 1..16 个整数帧号，范围是 0 到 total_frames - 1，�
 {"command":"editing","subcommand":"preview","options":{"editing_id":"{editing_id}","expected_revision":0}}
 ```
 
-按后台任务附件保留 run_id、等待终态，检查 result.files 中实际返回的 file_path。检查前读取文件与媒体加工附件：files read-video-metadata 仅返回视频元数据，要用 ffmpeg frames 在开头、末帧之前的有效位置、切点前后和字幕出现位置提帧，观察返回拼图中的构图、衔接与字幕是否符合预期。按发现的问题重新读取时间线、修改并再次预览；不能凭文件名、时长或渲染成功宣称已经看过视频。抽帧只能验证采样画面，不能证明整段动作流畅、对白正确或音画同步；未能验证的部分如实说明。
+按后台任务附件保留 run_id、等待终态，检查 result.files 中实际返回的 file_path。检查前读取文件与媒体加工附件：files read-video-metadata 仅返回视频元数据，要用 ffmpeg frames 在开头、末帧之前的有效位置、切点前后和字幕出现位置提帧，观察返回拼图中的构图、衔接与字幕是否符合预期。按发现的问题重新读取时间线、修改并再次预览；不能凭文件名、时长或渲染成功宣称已经看过视频。
 
 每轮检查结束后，主动用该预览任务返回的 run_id 调用 cleanup，并核对清理结果；无需等待用户另行要求。检查失败或放弃后也要清理已生成的预览。正在读取或提帧时先等待使用者完成，再清理；需要继续检查时重新生成预览。
 
@@ -137,7 +140,7 @@ frames 必须包含 1..16 个整数帧号，范围是 0 到 total_frames - 1，�
 
 cleanup 只删除该已结束预览任务记录的会话视频及其副本；不接受任意文件路径，不删除原素材、已采用资产、其他任务的输出或时间线。重复清理安全，removed 列出本次删除的文件，missing 列出已不存在的文件；失败时如实说明并重试清理，不声称文件已删除。
 
-需要把成片留在画布继续使用时，用 `Run editing export`，传剪辑工程的 `editing_id` 和最新 `expected_revision`。可选 `resolution` 为 `720p`（默认）或 `1080p`，字幕烧录进视频。读取本附件的后台任务流程，用返回的 `run_id` 等待完成，并用终态 `result.output.node_id` 或 `result.output.node_path` 引用新节点。按集剪辑的本地文件导出从剪辑界面操作。
+需要把成片留在画布继续使用时，用 `Run editing export`，传剪辑工程的 `editing_id` 和最新 `expected_revision`。可选 `resolution` 为 `480p`、`720p`（默认）、`1080p`、`1440p`（2K）或 `2160p`（4K）。分辨率指定短边像素数，画幅沿用剪辑工程，字幕烧录进视频。读取本附件的后台任务流程，用返回的 `run_id` 等待完成，并用终态 `result.output.node_id` 或 `result.output.node_path` 引用新节点。从剪辑编辑界面可以另存本地文件。
 
 ### 添加水印
 

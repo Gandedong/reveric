@@ -1,12 +1,13 @@
 // 职责: 验证剪辑导出命名、关闭按钮对齐及经系统确认后的文件覆盖与取消。
 // 关联文件:
-//   lib/desktop/features/editing/export_dialog.dart
-//   lib/desktop/features/editing/support.dart
+//   lib/shared/widgets/editing/export_dialog.dart
+//   lib/shared/widgets/editing/support.dart
 //   lib/shared/localization/locale_keys.dart
 //   assets/translations/en/screenplay.json
 //   assets/translations/zh-CN/screenplay.json
 //   assets/translations/en/common.json
 //   assets/translations/zh-CN/common.json
+import 'package:reveric/desktop/features/editing/platform.dart';
 import 'dart:io';
 import 'dart:async';
 import 'package:easy_localization/easy_localization.dart';
@@ -17,8 +18,8 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:reveric/desktop/features/editing/export_dialog.dart';
-import 'package:reveric/desktop/features/editing/support.dart';
+import 'package:reveric/shared/widgets/editing/export_dialog.dart';
+import 'package:reveric/shared/widgets/editing/support.dart';
 import 'package:reveric/shared/components/reveric_button.dart';
 import 'package:reveric/shared/components/reveric_select.dart';
 import 'package:reveric/shared/localization/merging_asset_loader.dart';
@@ -49,6 +50,7 @@ class _SavePanel extends FileSelectorPlatform {
 class _Renderer implements EditingRenderService {
   _Renderer(this.output);
   final EncodedMedia output;
+  final resolutions = <String>[];
   final watermarks = <EditingWatermarkCorner?>[];
   @override
   Future<EncodedMedia> render(
@@ -60,6 +62,7 @@ class _Renderer implements EditingRenderService {
     EditingWatermarkCorner? watermark,
     bool preview = false,
   }) async {
+    resolutions.add(resolution);
     watermarks.add(watermark);
     return output;
   }
@@ -151,6 +154,7 @@ void main() {
                     zh ? '第一集 雨 夜 风' : 'Episode 1 雨 夜 风',
                   );
                   return EditingExportDialog(
+                    deliverExport: const DesktopEditingPlatform().deliverExport,
                     renderer: renderer,
                     document: fixture(),
                     title: editingEpisodeExportName(context, 1, '一脚踹飞'),
@@ -195,6 +199,7 @@ void main() {
         _wrap(
           const Locale('en'),
           EditingExportDialog(
+            deliverExport: const DesktopEditingPlatform().deliverExport,
             renderer: renderer,
             document: fixture(),
             title: '剪辑成片',
@@ -212,6 +217,10 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Save SRT'), findsNothing);
+      expect(find.textContaining('1280×720'), findsWidgets);
+      await tester.tap(find.text('4K'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('3840×2160'), findsWidgets);
       final watermarkPicker = find.byType(
         RevericSelect<EditingWatermarkCorner?>,
       );
@@ -244,6 +253,7 @@ void main() {
       pending.complete();
       await _until(tester, find.text('Video node added to the canvas.'));
       expect(renderer.watermarks, [EditingWatermarkCorner.bottom_right]);
+      expect(renderer.resolutions, ['2160p']);
       expect(find.widgetWithText(RevericButton, 'Retry'), findsNothing);
       expect(panel.suggestedName, isNull);
       expect(tester.takeException(), isNull);
@@ -267,6 +277,7 @@ void main() {
         _wrap(
           const Locale('en'),
           EditingExportDialog(
+            deliverExport: const DesktopEditingPlatform().deliverExport,
             renderer: renderer,
             document: fixture(),
             title: '第一集 一脚踹飞',
@@ -274,11 +285,15 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await tester.tap(find.text('2K'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('2560×1440'), findsWidgets);
       await tester.tap(find.text('Save SRT'));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(RevericButton, 'Export'));
       await _until(tester, find.widgetWithText(RevericButton, 'Save'));
       expect(renderer.watermarks, [null]);
+      expect(renderer.resolutions, ['1440p']);
 
       // A cancelled system panel must not write either file.
       await tester.tap(find.widgetWithText(RevericButton, 'Save'));

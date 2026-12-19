@@ -25,6 +25,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:reveric/shared/models/optional.dart';
 import 'package:reveric/shared/app_config.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:reveric/shared/widgets/ai/tools/tool_card_descriptor.dart';
@@ -34,6 +35,8 @@ import 'package:reveric/shared/database/app_database.dart' show AppDatabase;
 import 'package:reveric/shared/localization/merging_asset_loader.dart';
 import 'package:reveric/shared/models/ai_message_block.dart';
 import 'package:reveric/shared/models/outline.dart';
+import 'package:reveric/shared/models/work_ref.dart';
+import 'package:reveric/shared/services/outline_queries.dart';
 import 'package:reveric/shared/providers/novel_providers.dart';
 import 'package:reveric/shared/services/novel_content.dart';
 import 'package:reveric/shared/services/screenplay_service.dart';
@@ -64,7 +67,7 @@ void main() {
     var treeReads = 0;
     final container = ProviderContainer.test(
       overrides: [
-        chapterTreeProvider('labels').overrideWith((ref) {
+        chapterTreeProvider(localWorkRef('work')).overrideWith((ref) {
           treeReads++;
           return Stream.value(<Chapter>[]);
         }),
@@ -92,7 +95,9 @@ void main() {
       addTearDown(stream.close);
       final container = ProviderContainer.test(
         overrides: [
-          chapterTreeProvider('labels').overrideWith((ref) => stream.stream),
+          chapterTreeProvider(
+            localWorkRef('work'),
+          ).overrideWith((ref) => stream.stream),
           novelContentServiceProvider(
             'labels',
           ).overrideWithValue(contentService),
@@ -157,6 +162,11 @@ void main() {
         );
         final container = ProviderContainer(
           overrides: [
+            resolvedWorkContentProvider(
+              localWorkRef('current-work'),
+            ).overrideWith(
+              (ref) async => contentService.forNovel('current-work'),
+            ),
             novelContentServiceProvider(
               databasePath,
             ).overrideWithValue(contentService),
@@ -176,8 +186,7 @@ void main() {
         expect(resource.field, 'content');
         await contentService.updateItem(
           entryId: id,
-          title: '改名后的标题',
-          content: '正文',
+          title: const Optional.present('改名后的标题'),
         );
         container.invalidate(
           toolResolvedResourceProvider((
@@ -213,9 +222,10 @@ void main() {
       );
       final container = ProviderContainer(
         overrides: [
-          novelContentServiceProvider(
-            databasePath,
-          ).overrideWithValue(contentService),
+          outlineQueriesProvider(localWorkRef('current-work')).overrideWith(
+            (ref) async =>
+                LocalOutlineQueries(contentService.forNovel('current-work')),
+          ),
         ],
       );
       addTearDown(container.dispose);
@@ -263,9 +273,10 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           appDatabaseProvider.overrideWithValue(app),
-          novelContentServiceProvider(
-            databasePath,
-          ).overrideWithValue(contentService),
+          outlineQueriesProvider(localWorkRef('current-work')).overrideWith(
+            (ref) async =>
+                LocalOutlineQueries(contentService.forNovel('current-work')),
+          ),
         ],
       );
       addTearDown(container.dispose);
@@ -327,9 +338,10 @@ void main() {
 
     final container = ProviderContainer(
       overrides: [
-        novelContentServiceProvider(
-          databasePath,
-        ).overrideWithValue(contentService),
+        outlineQueriesProvider(localWorkRef('current-work')).overrideWith(
+          (ref) async =>
+              LocalOutlineQueries(contentService.forNovel('current-work')),
+        ),
       ],
     );
     addTearDown(container.dispose);
@@ -357,9 +369,10 @@ void main() {
 
       final container = ProviderContainer(
         overrides: [
-          novelContentServiceProvider(
-            databasePath,
-          ).overrideWithValue(contentService),
+          outlineQueriesProvider(localWorkRef('current-work')).overrideWith(
+            (ref) async =>
+                LocalOutlineQueries(contentService.forNovel('current-work')),
+          ),
         ],
       );
       addTearDown(container.dispose);
@@ -393,9 +406,11 @@ void main() {
 
       final container = ProviderContainer(
         overrides: [
-          novelContentServiceProvider(
-            databasePath,
-          ).overrideWithValue(contentService),
+          resolvedWorkContentProvider(
+            localWorkRef('current-work'),
+          ).overrideWith(
+            (ref) async => contentService.forNovel('current-work'),
+          ),
         ],
       );
       final resourceProvider = toolResolvedResourceProvider((
@@ -657,33 +672,31 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets(
-    'canvas path labels localize collection and subcollection',
-    (tester) async {
-      await tester.pumpWidget(
-        _wrapDescriptorAssertions((context) {
-          for (final entry in {
-            '/canvas': '画布',
-            '/canvas/主线': '画布 · 主线',
-            '/canvas/主线/nodes': '画布 · 主线 · 节点',
-            '/canvas/主线/edges': '画布 · 主线 · 连线',
-            '/canvas/主线/layout': '画布 · 主线 · 布局',
-            '/canvas/主线/nodes/node_456': '画布 · 主线 · 节点',
-            '/canvas/主线/nodes/node_456/content': '画布 · 主线 · 节点',
-            '/canvas/主线/edges/edge_456': '画布 · 主线 · 连线',
-          }.entries) {
-            expect(
-              localizedToolPathLabel(context, entry.key),
-              entry.value,
-              reason: 'path ${entry.key} should localize to ${entry.value}',
-            );
-          }
-        }),
-      );
-      await tester.pumpAndSettle();
-    },
-    skip: !ideationCanvasEnabled,
-  );
+  testWidgets('canvas path labels localize collection and subcollection', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _wrapDescriptorAssertions((context) {
+        for (final entry in {
+          '/canvas': '画布',
+          '/canvas/主线': '画布 · 主线',
+          '/canvas/主线/nodes': '画布 · 主线 · 节点',
+          '/canvas/主线/edges': '画布 · 主线 · 连线',
+          '/canvas/主线/layout': '画布 · 主线 · 布局',
+          '/canvas/主线/nodes/node_456': '画布 · 主线 · 节点',
+          '/canvas/主线/nodes/node_456/content': '画布 · 主线 · 节点',
+          '/canvas/主线/edges/edge_456': '画布 · 主线 · 连线',
+        }.entries) {
+          expect(
+            localizedToolPathLabel(context, entry.key),
+            entry.value,
+            reason: 'path ${entry.key} should localize to ${entry.value}',
+          );
+        }
+      }),
+    );
+    await tester.pumpAndSettle();
+  }, skip: !ideationCanvasEnabled);
 
   testWidgets('production paths localize canvas, clips and settings', (
     tester,
@@ -692,7 +705,9 @@ void main() {
     final initial = await ScreenplayService(db).createInitialStructure();
     final container = ProviderContainer(
       overrides: [
-        novelContentDatabaseProvider(databasePath).overrideWithValue(db),
+        resolvedWorkContentProvider(
+          localWorkRef('current-work'),
+        ).overrideWith((ref) async => contentService.forNovel('current-work')),
       ],
     );
     addTearDown(container.dispose);
@@ -972,7 +987,11 @@ void main() {
       );
       final container = ProviderContainer(
         overrides: [
-          novelContentDatabaseProvider(databasePath).overrideWithValue(db),
+          resolvedWorkContentProvider(
+            localWorkRef('current-work'),
+          ).overrideWith(
+            (ref) async => contentService.forNovel('current-work'),
+          ),
         ],
       );
       addTearDown(container.dispose);
@@ -1029,7 +1048,10 @@ void main() {
         }
       });
       await container.read(episodeProvider.future);
-      await service.updateEpisode(episodeId: initial.episodeId, title: '新标题');
+      await service.updateEpisode(
+        episodeId: initial.episodeId,
+        title: const Optional.present('新标题'),
+      );
       await updated.future.timeout(const Duration(seconds: 5));
       subscription.close();
       final missing = await container.read(

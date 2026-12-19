@@ -1,9 +1,9 @@
 // 职责: 按场次组织当前集片段，提供编辑、排序、跨场移动、复制、软删除及 AI 拆片段入口。
 // 关联文件:
-//   lib/desktop/features/storyboard/edit_form.dart
+//   lib/shared/widgets/screenplay/storyboard_edit_form.dart
 //   lib/desktop/features/storyboard/shot_row.dart
 //   lib/shared/providers/storyboard.dart
-//   lib/desktop/features/production/ai_mark.dart
+//   lib/shared/widgets/production/ai_mark.dart
 //   lib/shared/localization/locale_keys.dart
 //   assets/translations/en/screenplay.json
 //   assets/translations/zh-CN/screenplay.json
@@ -18,6 +18,7 @@ import '../../../shared/components/reveric_button.dart';
 import '../../../shared/components/reveric_icon_button.dart';
 import '../../../shared/components/reveric_context_menu.dart';
 import '../../../shared/components/reveric_placeholder.dart';
+import '../../../shared/models/work_ref.dart';
 import '../../../shared/database/app_database.dart' show Novel;
 import '../../../shared/database/novel_content_database.dart';
 import '../../../shared/localization/app_localization.dart';
@@ -35,13 +36,13 @@ import '../../../shared/services/storyboard/edit_orchestrator.dart';
 import '../../../shared/theme/theme.dart';
 import '../../../shared/widgets/screenplay/labels.dart';
 import '../../../shared/widgets/confirm_dialog.dart';
-import 'edit_form.dart';
+import '../../../shared/widgets/screenplay/storyboard_edit_form.dart';
 import 'shot_row.dart';
 import 'inline_editor.dart';
-import '../production/ai_mark.dart';
-import '../production/edit_session.dart';
-import '../production/task_status.dart';
-import 'support.dart';
+import '../../../shared/widgets/production/ai_mark.dart';
+import '../../../shared/widgets/production/edit_session.dart';
+import '../../../shared/widgets/production/task_status.dart';
+import '../../../shared/widgets/screenplay/storyboard_support.dart';
 
 final _log = AppLogger.forModule('Storyboard');
 
@@ -65,7 +66,7 @@ class StoryboardRegion extends HookConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final path = novel.contentDatabasePath!;
     final workspace = ref.watch(
-      screenplayWorkspaceStateControllerProvider(novel.id, path),
+      screenplayWorkspaceStateControllerProvider(localWorkRef(novel.id)),
     );
     final busy = useState(false);
     final episodeId = workspace.episodeId;
@@ -80,7 +81,9 @@ class StoryboardRegion extends HookConsumerWidget {
         : ref.watch(storyboardShotsProvider(path, episodeId));
     final scenesState = episodeId == null
         ? null
-        : ref.watch(screenplayScenesProvider(path, episodeId));
+        : ref.watch(
+            screenplayScenesProvider(localWorkRef(novel.id), episodeId),
+          );
     final shots = shotsState?.value ?? <ProductionClipRow>[];
     final scenes = scenesState?.value ?? <ScreenplaySceneSummary>[];
 
@@ -156,7 +159,12 @@ class StoryboardRegion extends HookConsumerWidget {
     }
 
     Future<void> edit(String sceneId, [ProductionClipRow? shot]) async {
-      final production = episodeId == null ? null : await service.getSettings();
+      final work = localWorkRef(novel.id);
+      final production = episodeId == null
+          ? null
+          : await (await ref.read(
+              screenplayQueriesProvider(work).future,
+            )).getRoot(work);
       if (context.mounted) {
         await showDialog<void>(
           context: context,
@@ -175,7 +183,9 @@ class StoryboardRegion extends HookConsumerWidget {
     void source(String id) {
       ref
           .read(
-            screenplayWorkspaceStateControllerProvider(novel.id, path).notifier,
+            screenplayWorkspaceStateControllerProvider(
+              localWorkRef(novel.id),
+            ).notifier,
           )
           .update(workspace.copyWith(sceneId: id));
       ref
@@ -189,22 +199,32 @@ class StoryboardRegion extends HookConsumerWidget {
     }
 
     Future<void> transfer(ProductionClipRow shot, bool copy) async {
-      final root = await service.database.screenplayDao.getRoot();
+      final work = localWorkRef(novel.id);
+      final container = ProviderScope.containerOf(context, listen: false);
+      final queries = await container.read(
+        screenplayQueriesProvider(work).future,
+      );
+      final root = await queries.getRoot(work);
       if (root == null) {
         return;
       }
       final all = copy
-          ? await service.database.screenplayDao
-                .watchScenesOfScreenplay(root.id)
-                .first
+          ? await (await container.read(
+              screenplaySceneQueriesProvider(work).future,
+            )).watchScenesOfScreenplay((
+              work: work,
+              screenplayId: root.id,
+            )).first
           : {episodeId!: scenes};
       final episodes = <String, String>{};
-      for (final season in await service.database.screenplayDao.getSeasons(
-        root.id,
-      )) {
-        for (final episode in await service.database.screenplayDao.getEpisodes(
-          season.id,
-        )) {
+      for (final season in await queries.getSeasons((
+        work: work,
+        screenplayId: root.id,
+      ))) {
+        for (final episode in await queries.getEpisodes((
+          work: work,
+          seasonId: season.id,
+        ))) {
           episodes[episode.id] =
               '${season.seasonNumber}.${episode.episodeNumber} ${episode.title}';
         }
@@ -363,7 +383,8 @@ class StoryboardRegion extends HookConsumerWidget {
     final database = ref.watch(appDatabaseProvider);
     final locationNames = {
       for (final location
-          in ref.watch(locationsProvider(path)).value ?? const <Location>[])
+          in ref.watch(locationsProvider(localWorkRef(novel.id))).value ??
+              const <Location>[])
         location.id: location.name,
     };
     if (groups.isEmpty) {

@@ -8,6 +8,7 @@
 
 import 'dart:io';
 import 'package:drift/native.dart';
+import 'package:reveric/shared/models/optional.dart';
 import 'package:reveric/shared/models/production/asset_content.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:reveric/shared/services/image_library_service.dart';
@@ -16,13 +17,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:reveric/shared/database/app_database.dart';
 import 'package:reveric/shared/database/novel_content_database.dart';
 import 'package:reveric/shared/services/ai/tools.dart';
-import 'package:reveric/shared/services/novel_actions.dart';
 import 'package:reveric/shared/services/novel_content.dart';
 import 'package:reveric/shared/services/working_overlay.dart';
 import 'package:reveric/shared/utils/storage_paths.dart';
 import 'package:path/path.dart' as p;
 
 import '../../../helpers/resource_contract.dart';
+import '../../../helpers/novel_write_fixture.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -59,12 +60,14 @@ void main() {
     }
     content = NovelContentService(
       db,
+      novelId: 'work',
       imageLibraryService: buildImageLibraryService(appDb),
     );
     overlay = WorkingOverlayService(
       db,
       content,
-      novelActionsService: NovelActionsService(appDb),
+      novelWriteService: buildNovelWriteService(appDb),
+      readNovel: appDb.novelDao.get,
     );
     tools = AiToolManager(content, workingOverlayService: overlay)
       ..registerAllTools();
@@ -116,7 +119,10 @@ void main() {
           SubjectPhoto(assetId: 'images/a.png', name: '白天'),
           SubjectPhoto(assetId: 'images/b.png', name: '夜景'),
         ];
-        await content.locationsService.updateLocation(id: id, photos: before);
+        await content.locationsService.updateLocation(
+          id: id,
+          photos: Optional.present(before),
+        );
         final file = File(p.join(support.path, 'images', 'b.png'));
         await file.parent.create(recursive: true);
         await file.writeAsBytes([1, 2, 3]);
