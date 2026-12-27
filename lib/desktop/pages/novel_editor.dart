@@ -133,7 +133,7 @@
 //      f) FilePicker — 封面/头像文件选择
 // =============================================================================
 import '../../shared/models/character_patch.dart';
-import '../../shared/services/storyboard/service.dart';
+import '../../shared/providers/storyboard.dart';
 import 'package:reveric/shared/models/asset_purpose.dart';
 import 'dart:async';
 import 'dart:io';
@@ -195,7 +195,6 @@ import '../../shared/services/app_initialization.dart'
     show appStateKeyChatOnboardingShown;
 import '../../shared/services/novel_write.dart';
 import '../../shared/utils/text_input_composing.dart';
-import '../../shared/services/working_overlay.dart';
 import '../../shared/theme/theme.dart';
 import '../../shared/logger/app_logger.dart';
 import '../../shared/utils/ai_path_name_check.dart';
@@ -423,7 +422,9 @@ class NovelEditorPage extends HookConsumerWidget {
     final sidebarCollapsed = useState(false);
     final aiPanelCollapsed = useState(openChatOnEntry);
     // 制片画布及剪辑、导演台使用聊天浮窗，右栏状态原样保留。
-    final productionChat = ref.watch(productionChatProvider(novelId));
+    final productionChat = ref.watch(
+      productionChatProvider(localWorkRef(novelId)),
+    );
     final chatPanelKey = useMemoized(GlobalKey.new);
     final contentDatabasePath = useState<String?>(null);
     final initializedNovelId = useState<String?>(null);
@@ -548,11 +549,13 @@ class NovelEditorPage extends HookConsumerWidget {
           } else {
             var episodeId = id;
             if (section == NovelWorkspaceSection.storyboard) {
-              final path = contentDatabasePath.value!;
-              final shot = await StoryboardService(
-                ref.read(novelContentDatabaseProvider(path)),
-              ).getShot(id);
-              if (shot == null || !context.mounted) return;
+              final queries = await ref.read(
+                storyboardQueriesProvider(work).future,
+              );
+              final shot = await queries.getClip((work: work, clipId: id));
+              if (shot == null || !context.mounted) {
+                return;
+              }
               episodeId = shot.episodeId;
             }
             await ref.read(screenplay.notifier).openEpisodeOutline(episodeId);
@@ -738,14 +741,17 @@ class NovelEditorPage extends HookConsumerWidget {
 
     // AI 新建或要求打开画布 → 把它切进主内容区。用户刚让 AI 画图，不该还要
     // 自己去列表里找；画布是工作区的一个 section，不再单开路由页。
-    ref.listen(canvasAiActivityProvider, (previous, next) {
+    ref.listen(canvasAiActivityProvider(localWorkRef(novelId)), (
+      previous,
+      next,
+    ) {
       if (next == null || next.seq == previous?.seq) {
         return;
       }
       final opensCanvas =
           next.kind == CanvasAiActivityKind.create_canvas ||
           next.kind == CanvasAiActivityKind.open_canvas;
-      if (!opensCanvas || databasePath == null) {
+      if (!opensCanvas) {
         return;
       }
       // 已经停在这张画布上就别再打断（AI 连续调用 open 是常见的）。
@@ -958,11 +964,6 @@ class NovelEditorPage extends HookConsumerWidget {
         locationsAsync.asData?.value,
       ],
     );
-    final workingOverlayService = databasePath == null
-        ? null
-        : ref.watch(
-            workOverlayServiceProvider((path: databasePath, novelId: novelId)),
-          );
     final activeAiSessionId = useState<String?>(null);
     final isCreatingAiChatSession = useRef(false);
     final nameAssistantAiService = ref
@@ -1147,18 +1148,17 @@ class NovelEditorPage extends HookConsumerWidget {
 
     Future<bool> commitPendingAiChangesBeforeNewChat() async {
       final sessionId = chatPanelSessionId ?? activeAiSessionId.value;
-      final overlay = workingOverlayService;
-      if (overlay == null ||
-          sessionId == null ||
+      if (sessionId == null ||
           sessionId.isEmpty ||
           isTemporaryAiChatSessionId(sessionId)) {
         return true;
       }
       try {
-        await overlay.commitActiveAiChangesForSession(
-          sessionId,
-          message: 'history.commit_message.auto_commit_ai_changes',
+        final work = localWorkRef(novelId);
+        final commands = await ref.read(
+          workingChangeCommandsProvider(work).future,
         );
+        await commands.commitSession((work: work, sessionId: sessionId));
         return true;
       } catch (error, stackTrace) {
         _log.error(
@@ -1208,32 +1208,11 @@ class NovelEditorPage extends HookConsumerWidget {
       aiSessionListLimit.value += 40;
     }
 
-    Future<void> showPendingChangesDialog() async {
-      final dbPath = databasePath;
-      final activeChanges = dbPath == null
-          ? const <WorkingChange>[]
-          : (ref.read(workingChangesProvider(dbPath)).asData?.value ??
-                    const <WorkingChange>[])
-                .where(
-                  (change) =>
-                      change.status == workingChangeStatusActive &&
-                      change.source == workingChangeSourceAi,
-                )
-                .toList();
-      if (activeChanges.isEmpty) {
-        return;
-      }
-      final path = databasePath;
-      if (path == null) {
-        return;
-      }
-      await PendingChangesDetailDialog.showFromChanges(
-        context,
-        databasePath: path,
-        novelId: novelId,
-        changes: activeChanges,
-      );
-    }
+    Future<void> showPendingChangesDialog() =>
+        PendingChangesDetailDialog.showFromChanges(
+          context,
+          work: localWorkRef(novelId),
+        );
 
     String historyResourceLabel() {
       String lookupItemTitle(
@@ -1375,18 +1354,14 @@ class NovelEditorPage extends HookConsumerWidget {
     }
 
     Future<void> showHistoryDialog() async {
-      final path = databasePath;
-      if (path == null) {
-        return;
-      }
+      final work = localWorkRef(novelId);
       final selectedResourceId = selection.value.itemId;
       if (selectedResourceId != null &&
           !selection.value.section.isReadOnly &&
           selection.value.section != NovelWorkspaceSection.novel_description) {
         await showResourceHistoryDialog(
           context,
-          databasePath: path,
-          novelId: novelId,
+          work: work,
           resourceId: selectedResourceId,
           resourceLabel: historyResourceLabel(),
         );
@@ -1403,8 +1378,7 @@ class NovelEditorPage extends HookConsumerWidget {
               height: 720,
               child: DialogFeedback(
                 builder: (context) => ChangeHistoryPanel(
-                  novelId: novelId,
-                  databasePath: path,
+                  work: work,
                   onClose: () => Navigator.of(dialogContext).pop(),
                 ),
               ),
@@ -1731,8 +1705,7 @@ class NovelEditorPage extends HookConsumerWidget {
 
     Future<void> saveNovelDescription({bool showSuccess = false}) async {
       final currentNovel = novelAsync.asData?.value;
-      final overlay = workingOverlayService;
-      if (currentNovel == null || overlay == null || isSavingEntry.value) {
+      if (currentNovel == null || isSavingEntry.value) {
         return;
       }
       final description = novelDescriptionController.text.trim();
@@ -1742,22 +1715,14 @@ class NovelEditorPage extends HookConsumerWidget {
 
       isSavingEntry.value = true;
       try {
-        final resourcePath = NovelWorkspaceSection.novel_description
-            .aiResourcePath(itemId: currentNovel.id)!;
-        final change = await overlay.stageTextChange(
-          resourcePath: resourcePath,
-          resourceType: 'novel',
-          resourceId: currentNovel.id,
-          field: 'description',
-          oldText: currentNovel.description,
-          newText: description,
-          source: workingChangeSourceManual,
-          summary: 'Update novel description',
+        final work = localWorkRef(currentNovel.id);
+        final commands = await ref.read(
+          workingChangeCommandsProvider(work).future,
         );
-        await overlay.commitManualSave(
-          manualChangeIds: [change.id],
-          resourceScopes: [resourcePath],
-          manualMessage: 'history.commit_message.manual_novel_description_save',
+        await commands.saveDescription(
+          work,
+          currentNovel.description,
+          description,
         );
         if (showSuccess) {
           showSaveSuccess();
@@ -2456,12 +2421,7 @@ class NovelEditorPage extends HookConsumerWidget {
     }
 
     Future<void> saveEntry({bool showSuccess = false}) async {
-      final path = databasePath;
-      final overlay = workingOverlayService;
-      if (path == null ||
-          overlay == null ||
-          isSavingEntry.value ||
-          selection.value.section.isReadOnly) {
+      if (isSavingEntry.value || selection.value.section.isReadOnly) {
         return;
       }
 
@@ -4361,7 +4321,9 @@ class NovelEditorPage extends HookConsumerWidget {
                     contentSelection.value
                         is _EditorWorkspaceContentSelection &&
                     (productionChat.canvas ||
-                        ref.watch(productionSubpageProvider(databasePath)) !=
+                        ref.watch(
+                              productionSubpageProvider(localWorkRef(novelId)),
+                            ) !=
                             null);
                 final mainHeaderTrailingInset = isChatFloating
                     ? DesktopWindowFrame.trailingInset
@@ -4436,7 +4398,7 @@ class NovelEditorPage extends HookConsumerWidget {
                 );
 
                 final productionChatNotifier = ref.read(
-                  productionChatProvider(novelId).notifier,
+                  productionChatProvider(localWorkRef(novelId)).notifier,
                 );
                 Widget buildChatPanel({
                   required bool floating,
@@ -4834,7 +4796,7 @@ class NovelEditorPage extends HookConsumerWidget {
                           (ref
                               .watch(
                                 sessionChangesProvider(
-                                  databasePath,
+                                  localWorkRef(novelId),
                                   currentSessionId,
                                 ),
                               )

@@ -14,6 +14,7 @@
 //   .agents/rules/hooks.md
 //   .agents/rules/design-system.md
 
+import '../../providers/storyboard.dart';
 import 'package:reveric/shared/models/generation/task.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
@@ -26,8 +27,9 @@ import '../../localization/app_localization.dart';
 import '../../localization/locale_keys.dart';
 import '../../providers/video_tasks.dart';
 import '../../services/production/canvas_service.dart';
+import '../../services/production/video_generation.dart';
 import '../../services/ai/video/draft.dart';
-import '../../services/ai/video/task_service.dart';
+import '../../services/production/inputs.dart';
 import '../../theme/theme.dart';
 import 'elapsed_time.dart' show productionElapsedLabel;
 import 'node_card.dart' show ProductionAssetThumb;
@@ -55,13 +57,10 @@ class ProductionHistory extends HookConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tasks = useStream(
       useMemoized(
-        () => service.library.database.generationTaskDao.watchSource(
-          novelId: service.novelId,
-          sourceType: 'production_clip',
-          sourceId: node.clipId!,
-        ),
+        () => service.videoGenerationQueries.watchSource(node.clipId!),
         [service, node.id, node.clipId],
       ),
+      preserveState: false,
     );
     final selected = useProductionAdopted(service, node.clipId!);
     final busy = useState(false);
@@ -76,44 +75,32 @@ class ProductionHistory extends HookConsumerWidget {
       }
     }
 
-    /// 提交前需要上传本地参考素材而存储未配置时，先弹窗配置；取消返回 false。
-    Future<bool> ensureStorage(
-      VideoTaskService taskService,
-      GenerationTask task,
-    ) async {
-      if (task.draftTaskId != null ||
-          !await taskService.needsReferenceUpload(
-            providerId: task.providerId,
-            modelId: task.modelId,
-            assetIds: task.videoInputs.map((input) => input.assetId),
-          )) {
-        return true;
-      }
-      return context.mounted &&
-          await ensureReferenceStorage(
-            context,
-            ref.read(referenceStorageServiceProvider),
-            providerId: task.providerId,
-            modelId: task.modelId,
-            inputs: task.videoInputs,
-          );
+    VideoGenerationCommands commands() {
+      final container = ProviderScope.containerOf(context, listen: false);
+      return service.videoGenerationCommands(
+        () => container.read(videoTaskServiceProvider.future),
+        container.read(productionResultServiceProvider),
+      );
     }
 
-    Future<void> retry(GenerationTask task) async {
-      if (tasks.data?.firstOrNull?.id == task.id) {
-        await service.shots.setErrorDismissed(node.clipId!, false);
+    Future<void> confirm(GenerationTask task) async {
+      final action = commands();
+      if (await action.needsPreparedUpload(node.clipId!, task.id) &&
+          (!context.mounted ||
+              !await ensureReferenceStorage(
+                context,
+                ref.read(referenceStorageServiceProvider),
+                providerId: task.providerId,
+                modelId: task.modelId,
+                inputs: task.videoInputs,
+              ))) {
+        return;
       }
-      final taskService = await ref.read(videoTaskServiceProvider.future);
-      if (task.path != null && task.errorCode == 'asset_registration_failed') {
-        await taskService.retryResultRegistration(task.id);
-      } else if (task.status == GenerationTaskStatus.saving) {
-        await taskService.retryDownload(task.id);
-      } else if (task.status == GenerationTaskStatus.reconciliation_required) {
-        await taskService.refresh(task.id);
-      } else {
-        await taskService.resumeAfterConfigurationFixed(task.id);
-      }
-      await ref.read(productionResultServiceProvider).recover();
+      await action.confirm(
+        node.clipId!,
+        task.id,
+        acknowledgeReferenceUpload: true,
+      );
     }
 
     final list = tasks.data ?? const <GenerationTask>[];
@@ -262,7 +249,10 @@ class ProductionHistory extends HookConsumerWidget {
                       onPressed: busy.value
                           ? null
                           : () => run(() async {
-                              await service.adoptGenerated(node.id, task.id);
+                              await commands().adopt(
+                                service.inputTarget(node),
+                                task.id,
+                              );
                               onAdopted();
                             }),
                     ),
@@ -272,24 +262,7 @@ class ProductionHistory extends HookConsumerWidget {
                       size: RevericButtonSize.compact,
                       onPressed: busy.value
                           ? null
-                          : () => run(() async {
-                              final taskService = await ref.read(
-                                videoTaskServiceProvider.future,
-                              );
-                              if (!await ensureStorage(taskService, task)) {
-                                return;
-                              }
-                              if (tasks.data?.firstOrNull?.id == task.id) {
-                                await service.shots.setErrorDismissed(
-                                  node.clipId!,
-                                  false,
-                                );
-                              }
-                              await taskService.submit(
-                                task.id,
-                                acknowledgeReferenceUpload: true,
-                              );
-                            }),
+                          : () => run(() => confirm(task)),
                     ),
                   if (retryable)
                     RevericButton.secondary(
@@ -299,7 +272,9 @@ class ProductionHistory extends HookConsumerWidget {
                       size: RevericButtonSize.compact,
                       onPressed: busy.value
                           ? null
-                          : () => run(() => retry(task)),
+                          : () => run(
+                              () => commands().retry(node.clipId!, task.id),
+                            ),
                     ),
                 ],
               );
@@ -314,13 +289,12 @@ class ProductionHistory extends HookConsumerWidget {
 String? useProductionAdopted(ProductionCanvasService service, String clipId) =>
     useStream(
       useMemoized(
-        () =>
-            (service.db.select(service.db.productionClips)
-                  ..where((t) => t.id.equals(clipId)))
-                .watchSingleOrNull()
-                .map((row) => row?.adoptedAssetId),
+        () => service.clipQueries
+            .watchClip(service.clipRef(clipId))
+            .map((row) => row?.adoptedAssetId),
         [service, clipId],
       ),
+      preserveState: false,
     ).data;
 
 /// 当天只显示时分，跨天带上月日。

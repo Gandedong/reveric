@@ -5,6 +5,12 @@
 //   lib/shared/models/ai_message_block.dart
 import '../../models/ai_message_block.dart';
 
+/// 将 Run <命令> help 归一为 Run help <命令>，沿用当前会话的帮助范围。
+(String, String) normalizeRunHelp(String command, String subcommand) =>
+    subcommand == 'help' && command.isNotEmpty && command != '--help'
+    ? ('help', command)
+    : (command, subcommand);
+
 /// Run 命令在 UI 上是否已能展示具体子命令卡片（而非 loading）。
 enum RunCommandUiPhase { pending, awaitingSubcommand, ready }
 
@@ -45,7 +51,7 @@ RunCommandUiResolution resolveRunCommandUi(Map<String, dynamic> arguments) {
       parsed: parsed,
     );
   }
-  if (topLevel == 'character' || topLevel == 'item') {
+  if (topLevel == 'characters' || topLevel == 'items') {
     final sub = parsed.subcommand?.trim() ?? '';
     if (sub.isEmpty) {
       return RunCommandUiResolution(
@@ -57,8 +63,9 @@ RunCommandUiResolution resolveRunCommandUi(Map<String, dynamic> arguments) {
       phase: RunCommandUiPhase.ready,
       parsed: parsed,
       imageToolName: switch ('$topLevel $sub') {
-        'character generate-avatar' => 'GenerateAvatar',
-        'character generate-photo' || 'item generate-photo' => 'GeneratePhoto',
+        'characters generate-avatar' => 'GenerateAvatar',
+        'characters generate-photo' ||
+        'items generate-photo' => 'GeneratePhoto',
         _ => null,
       },
     );
@@ -70,7 +77,7 @@ RunCommandUiResolution resolveRunCommandUi(Map<String, dynamic> arguments) {
     'themes',
     'agent-rules',
     'sessions',
-    'map',
+    'maps',
   };
   if (needsSubcommand.contains(topLevel)) {
     final sub = parsed.subcommand?.trim() ?? '';
@@ -135,18 +142,20 @@ class ParsedRunCommand {
   }
 
   static ParsedRunCommand fromArguments(Map<String, dynamic> arguments) {
-    final command = arguments['command']?.toString().trim();
-    if (command == null || command.isEmpty) {
+    final (command, subcommand) = normalizeRunHelp(
+      arguments['command']?.toString().trim() ?? '',
+      arguments['subcommand']?.toString().trim() ?? '',
+    );
+    if (command.isEmpty) {
       return const ParsedRunCommand();
     }
-    final subcommand = arguments['subcommand']?.toString().trim();
     final rawOptions = arguments['options'];
     final options = rawOptions is Map
         ? Map<String, dynamic>.from(rawOptions)
         : const <String, dynamic>{};
     return ParsedRunCommand(
       topLevel: command,
-      subcommand: subcommand == null || subcommand.isEmpty ? null : subcommand,
+      subcommand: subcommand.isEmpty ? null : subcommand,
       options: options,
     );
   }

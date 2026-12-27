@@ -25,7 +25,6 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
-import 'package:drift/drift.dart' show BooleanExpressionOperators;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -40,7 +39,11 @@ import '../../../shared/localization/app_localization.dart';
 import '../../../shared/localization/locale_keys.dart';
 import '../../../shared/logger/app_logger.dart';
 import '../../../shared/providers/canvas_gallery_providers.dart';
+import '../../../shared/providers/storyboard.dart';
 import '../../../shared/providers/production_media.dart';
+import '../../../shared/providers/asset_resources.dart';
+import '../../../shared/models/work_ref.dart';
+import '../../../shared/services/production/asset_resources.dart';
 import '../../../shared/services/canvas_gallery/orchestrator.dart';
 import '../../../shared/services/canvas_gallery/service.dart';
 import '../../../shared/services/production/canvas_package.dart';
@@ -347,7 +350,18 @@ class _GalleryCanvasWorkspace extends HookConsumerWidget {
         ],
       ),
       body: opened?.canvas != null && opened?.canvasId != null
-          ? _ReadOnlyCanvasStage(preview: opened!)
+          ? ProviderScope(
+              key: ObjectKey(opened!.canvas),
+              overrides: [
+                assetQueriesProvider(
+                  localSource,
+                ).overrideWithValue(opened.canvas!.libraryQueries),
+                assetResourcesProvider(localSource).overrideWithValue(
+                  LocalAssetResources(opened.canvas!.library),
+                ),
+              ],
+              child: _ReadOnlyCanvasStage(preview: opened),
+            )
           : failure.value == null && cached.value != false
           ? const SizedBox.shrink()
           : _GalleryOpeningStage(
@@ -408,14 +422,10 @@ class _ReadOnlyCanvasStage extends HookWidget {
       useMemoized(
         () => selected?.clipId == null
             ? const Stream<ProductionClipRow?>.empty()
-            : (service.db.select(service.db.productionClips)..where(
-                    (t) =>
-                        t.id.equals(selected!.clipId!) &
-                        t.deletedAt.equals(notDeletedSentinel),
-                  ))
-                  .watchSingleOrNull(),
+            : service.clipQueries.watchClip(service.clipRef(selected!.clipId!)),
         [service, selected?.clipId],
       ),
+      preserveState: false,
     ).data;
 
     final selectedGeneration = selected == null

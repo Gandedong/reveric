@@ -1,8 +1,9 @@
-// 职责: 验证视频节点命令的当前素材解析、无需文件审批、派生产物及取消边界。
+// 职责: 验证视频处理和转写的素材归属、审批、派生产物、取消与恢复。
 // 关联文件:
 //   lib/shared/services/ai/media/nodes.dart
 //   lib/shared/services/production/video_tool_orchestrator.dart
 //   lib/shared/services/ai/tools_run.dart
+//   lib/shared/services/production/transcription_service.dart
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -22,7 +23,10 @@ import 'package:reveric/shared/database/app_database.dart' as app;
 import 'package:reveric/shared/database/novel_content_database.dart';
 import 'package:reveric/shared/models/production/asset_content.dart';
 import 'package:reveric/shared/models/production/media.dart';
+import 'package:reveric/shared/models/transcription/result.dart';
 import 'package:reveric/shared/models/tool_permission.dart';
+import 'package:reveric/shared/models/work_ref.dart';
+import 'package:reveric/shared/services/production/video_tool_orchestrator.dart';
 import 'package:reveric/shared/services/ai/media/production.dart';
 import 'package:reveric/shared/services/ai/tool_operations.dart';
 import 'package:reveric/shared/services/ai/tools.dart';
@@ -330,6 +334,270 @@ void main() {
     },
   );
 
+  group('work-scoped transcription', () {
+    const model = 'sample/transcription';
+    late TranscriptionAccess access;
+    late TranscriptionPreview preview;
+    Matcher failure(String code) => throwsA(
+      isA<TranscriptionException>().having((e) => e.code, 'code', code),
+    );
+
+    setUp(() async {
+      await appDb.aiProviderDao.upsert(
+        aiProviderBuiltinById('openai')!.copyWith(
+          type: 'openrouter',
+          enabled: true,
+          apiKey: 'fixture',
+          asrModels: const [model],
+        ),
+      );
+      access = transcription.forWork(localWorkRef('work'));
+      preview = await access.queries.preview(
+        node.id,
+        nodeScope: true,
+        providerId: 'openai',
+        modelId: model,
+      );
+    });
+
+    test(
+      'same ids in another source or work cannot reuse an approval',
+      () async {
+        expect(
+          () => transcription.forWork((
+            source: (sourceId: 'remote'),
+            workId: 'work',
+          )),
+          failure('work_mismatch'),
+        );
+        final other = transcription.forWork(localWorkRef('other'));
+        await expectLater(
+          other.queries.preview(
+            node.id,
+            nodeScope: true,
+            providerId: 'openai',
+            modelId: model,
+          ),
+          failure('work_mismatch'),
+        );
+        await expectLater(
+          other.commands.submit(
+            preview,
+            cancellation: AgentCancellationController().token,
+          ),
+          failure('invalid_reference'),
+        );
+        expect(runner.probes, 0);
+      },
+    );
+
+    test('missing files have a domain error before showing approval', () async {
+      await (appDb.update(
+        appDb.assets,
+      )..where((row) => row.id.equals('source'))).write(
+        const app.AssetsCompanion(
+          path: Value('file_workspaces/work/videos/missing.mp4'),
+        ),
+      );
+      await expectLater(
+        access.queries.preview(
+          node.id,
+          nodeScope: true,
+          providerId: 'openai',
+          modelId: model,
+        ),
+        failure('file_unavailable'),
+      );
+      expect(runner.probes, 0);
+    });
+
+    test(
+      'a replaced resource cannot reuse an approval for the same asset id',
+      () async {
+        await (appDb.update(appDb.assets)
+              ..where((row) => row.id.equals('source')))
+            .write(const app.AssetsCompanion(sha256: Value('changed-version')));
+        await expectLater(
+          access.commands.submit(
+            preview,
+            cancellation: AgentCancellationController().token,
+          ),
+          failure('conflict'),
+        );
+        expect(runner.probes, 0);
+      },
+    );
+
+    test('a change of owner during preparation prevents any upload', () async {
+      runner.encode = (args, _) async {
+        await (appDb.update(appDb.assets)
+              ..where((row) => row.id.equals('source')))
+            .write(const app.AssetsCompanion(novelId: Value('other')));
+        await File(args.last).writeAsString('prepared');
+        return '';
+      };
+      await expectLater(
+        access.commands.submit(
+          preview,
+          cancellation: AgentCancellationController().token,
+        ),
+        failure('invalid_asset'),
+      );
+      expect(await appDb.select(appDb.generationTasks).get(), isEmpty);
+    });
+
+    test(
+      'cancellation after registration but before HTTP is not an unknown submission',
+      () async {
+        final controller = AgentCancellationController();
+        late String taskId;
+        await expectLater(
+          access.commands.submit(
+            preview,
+            cancellation: controller.token,
+            onTask: (id) {
+              taskId = id;
+              controller.cancel();
+            },
+          ),
+          failure('cancelled'),
+        );
+        final task = await access.queries.task(taskId);
+        expect(task?.status, app.GenerationTaskStatus.cancelled);
+        final request = task!.requestJson as app.TranscriptionGenerationRequest;
+        expect(request.canvasId, node.canvasId);
+        expect(request.episodeId, episode);
+        expect(request.assetVersion, preview.source.resource.version);
+        final other = transcription.forWork(localWorkRef('other'));
+        expect(await other.queries.task(taskId), isNull);
+      },
+    );
+
+    test(
+      'recovery ignores an active submission and only replays its original target',
+      () async {
+        final started = Completer<void>();
+        final finish = Completer<void>();
+        transcriptionTransport = (_) => MockClient((request) async {
+          started.complete();
+          await finish.future;
+          return http.Response(
+            '{"text":"hello","segments":[{"start":0.1,"end":0.4,"text":"hello"}]}',
+            200,
+          );
+        });
+        final pending = access.commands.submit(
+          preview,
+          cancellation: AgentCancellationController().token,
+        );
+        await started.future.timeout(const Duration(seconds: 5));
+        try {
+          await transcription.recover();
+        } finally {
+          finish.complete();
+        }
+        final output = await pending;
+        final host = await tools.operationHost!.production!();
+        final interrupted = <String, dynamic>{
+          'kind': 'production.transcribe',
+          'work_id': 'work',
+          'task_id': output.taskId,
+          'status': 'interrupted',
+          'target_path':
+              '/episodes/$episode/production/canvas/nodes/${node.id}',
+        };
+        final replay = await host.transcriptionOperation(interrupted);
+        expect(replay['status'], 'completed');
+        expect(replay['result']['node_id'], output.nodeId);
+        for (final target in [
+          '/episodes/other/production/canvas/nodes/${node.id}',
+          '/episodes/$episode/production/canvas/nodes/other',
+        ]) {
+          final wrong = {...interrupted, 'target_path': target};
+          expect(await host.transcriptionOperation(wrong), wrong);
+        }
+        expect(await db.select(db.canvasEdges).get(), hasLength(1));
+      },
+    );
+
+    test(
+      'a late result cannot attach to a node moved to another canvas',
+      () async {
+        final second = await ScreenplayService(db).createEpisode(
+          seasonId: (await db.screenplayDao.getEpisode(episode))!.seasonId,
+        );
+        final other = await canvas.ensureCanvas(second);
+        transcriptionTransport = (_) => MockClient((request) async {
+          await db.canvasDao.updateActiveNodeFields(
+            node.id,
+            CanvasNodesCompanion(canvasId: Value(other.id)),
+          );
+          return http.Response(
+            '{"text":"hello","segments":[{"start":0.1,"end":0.4,"text":"hello"}]}',
+            200,
+          );
+        });
+        await expectLater(
+          access.commands.submit(
+            preview,
+            cancellation: AgentCancellationController().token,
+          ),
+          failure('request_conflict'),
+        );
+        expect(await db.select(db.canvasEdges).get(), isEmpty);
+        final task = (await appDb.select(appDb.generationTasks).get()).single;
+        expect(task.status, app.GenerationTaskStatus.failed);
+        expect(await File('${root.path}/${task.path}').exists(), isTrue);
+      },
+    );
+
+    for (final workId in ['work', 'other']) {
+      test(
+        'legacy saving receipt for $workId verifies the recovered canvas',
+        () async {
+          const id = 'legacy';
+          final path = 'file_workspaces/$workId/transcriptions/$id.json';
+          final file = File('${root.path}/$path');
+          await file.parent.create(recursive: true);
+          await file.writeAsString('{"text":"existing","segments":[]}');
+          await appDb.generationTaskDao.create(
+            app.GenerationTasksCompanion.insert(
+              id: id,
+              kind: app.GenerationKind.transcription,
+              novelId: workId,
+              sourceType: 'transcription',
+              sourceId: node.id,
+              providerId: 'openai',
+              providerType: 'openrouter',
+              modelId: model,
+              path: Value(path),
+              status: app.GenerationTaskStatus.saving,
+              requestJson: app.TranscriptionGenerationRequest(
+                modelId: model,
+                nodeId: node.id,
+                assetId: 'source',
+                audioOffsetUs: 0,
+                channelFingerprint: 'legacy',
+              ),
+            ),
+          );
+          await transcription.recover();
+          final task = await appDb.generationTaskDao
+              .watchTask(id)
+              .firstWhere((row) => row?.status.isTerminal == true)
+              .timeout(const Duration(seconds: 5));
+          if (workId == 'work') {
+            expect(task?.status, app.GenerationTaskStatus.completed);
+            expect(await db.select(db.canvasEdges).get(), hasLength(1));
+          } else {
+            expect(task?.errorCode, 'work_mismatch');
+            expect(await db.select(db.canvasEdges).get(), isEmpty);
+          }
+        },
+      );
+    }
+  });
+
   test(
     'canvas transcription uses the requested model and restores its video offset',
     () async {
@@ -589,7 +857,7 @@ void main() {
       expect(queries, 4);
 
       available = true;
-      await transcription.recover();
+      await Future.wait([transcription.recover(), transcription.recover()]);
       await appDb.generationTaskDao
           .watchTask(taskId)
           .firstWhere(
@@ -763,6 +1031,105 @@ void main() {
       expect(response['ok'], true, reason: '$response');
       expect(response['result']['source_asset_id'], 'next');
       expect(approvals.pending, isEmpty);
+    },
+  );
+
+  test(
+    'video tools reject another source, work and canvas before probing',
+    () async {
+      for (final work in [
+        (source: (sourceId: 'remote'), workId: 'work'),
+        localWorkRef('other'),
+      ]) {
+        expect(() => LocalVideoTools(canvas, work), throwsStateError);
+        await expectLater(
+          canvas.videoToolQueries.source((
+            work: work,
+            canvasId: node.canvasId,
+          ), node.id),
+          throwsStateError,
+        );
+      }
+      await expectLater(
+        canvas.videoToolQueries.source((
+          work: localWorkRef('work'),
+          canvasId: 'other',
+        ), node.id),
+        throwsA(isA<StoryboardException>()),
+      );
+      expect(runner.probes, 0);
+    },
+  );
+
+  test(
+    'a trim selection and audio extraction cannot follow a replaced video version',
+    () async {
+      final source = await canvas.videoToolQueries.source((
+        work: localWorkRef('work'),
+        canvasId: node.canvasId,
+      ), node.id);
+      await (appDb.update(
+        appDb.assets,
+      )..where((row) => row.id.equals('source'))).write(
+        const app.AssetsCompanion(sha256: Value('replacement-version')),
+      );
+      await expectLater(
+        canvas.videoToolCommands.process(
+          source,
+          const TrimVideo(Duration.zero, Duration(seconds: 1)),
+        ),
+        throwsA(isA<StoryboardException>()),
+      );
+      await expectLater(
+        canvas.videoToolCommands.separateAudioAsset(
+          source.resource,
+          cancellation: MediaCancellation(),
+        ),
+        throwsA(isA<StoryboardException>()),
+      );
+      expect(runner.probes, 0);
+      expect(runner.encodes, 0);
+    },
+  );
+
+  test(
+    'a video moved to another work during encoding cannot produce a new asset',
+    () async {
+      runner.encode = (args, _) async {
+        await (appDb.update(appDb.assets)
+              ..where((row) => row.id.equals('source')))
+            .write(const app.AssetsCompanion(novelId: Value('other')));
+        await File(args.last).writeAsString('processed original');
+        return '';
+      };
+      final response = await run('mute-video');
+      expect(response['error_code'], 'failed_precondition');
+      expect(await appDb.select(appDb.assets).get(), hasLength(1));
+      expect(await db.select(db.canvasEdges).get(), isEmpty);
+    },
+  );
+
+  test(
+    'moving a source node to another valid canvas never redirects its output',
+    () async {
+      final second = await ScreenplayService(db).createEpisode(
+        seasonId: (await db.screenplayDao.getEpisode(episode))!.seasonId,
+      );
+      final other = await canvas.ensureCanvas(second);
+      runner.encode = (args, _) async {
+        await db.canvasDao.updateActiveNodeFields(
+          node.id,
+          CanvasNodesCompanion(canvasId: Value(other.id)),
+        );
+        await File(args.last).writeAsString('processed original');
+        return '';
+      };
+      final response = await run('mute-video');
+      expect(response['error_code'], 'failed_precondition');
+      expect(response['result']['failures'][0]['stage'], 'attach_output');
+      expect(response['result']['registered_assets'], hasLength(1));
+      expect(await db.select(db.canvasEdges).get(), isEmpty);
+      expect(await db.canvasDao.getNodesByCanvas(other.id), hasLength(1));
     },
   );
 
@@ -1053,12 +1420,14 @@ class _Canvas extends ProductionCanvasService {
     String assetId, {
     ProductionNodePlacement? placement,
     String? title,
+    String? expectedCanvasId,
   }) async {
     final node = await super.addDerivedOutput(
       sourceNodeId,
       assetId,
       placement: placement,
       title: title,
+      expectedCanvasId: expectedCanvasId,
     );
     onDerived?.call();
     return node;

@@ -25,13 +25,15 @@
 
 ## 把已有文件加入画布
 
-将截帧、FFmpeg 导出或其他已有的图片、视频、音频放到画布时，用 Create 在当前制作画布的 `nodes` 集合创建素材节点。外层 `path` 填节点集合路径，`fields.path` 填最终文件的作品相对路径，例如：
+将已有图片、视频或音频加入画布，或要把尚无素材 ID 的文件用作片段结果时，用 Create 在当前制作画布的 `nodes` 集合创建素材节点。外层 `path` 填节点集合路径，`fields.path` 填文件路径。
 
 ```json
 {"path":"{当前画布的 nodes 集合路径}","fields":{"type":"media","path":"images/cover.png"}}
 ```
 
-已有素材 ID 时，改用 `fields.asset_id`；它与 `fields.path` 二选一。多个成品分别建节点，用 Create 成功返回的节点路径交付。若还要用作生成输入，再把素材节点连接到目标片段。
+截帧、FFmpeg 导出和会话附件优先沿用工具返回的作品相对路径。桌面端可直接传用户指定的外部文件绝对路径，由工具申请读取授权，无需用户先手动入库。拒绝或取消后停止导入该文件。已有素材 ID 且需要放上画布时，改用 `fields.asset_id`，与 `fields.path` 二选一。
+
+每个文件分别 Create。成功后核对 `type=media`、`ref_type=asset`，取 `ref_id` 作为素材 ID。用返回的 `path` 交付节点，需要作为生成输入时用节点 `id` 连接到目标片段。仅要求导入时不自动连线或替换片段的采用结果。
 
 ## 批量调整
 
@@ -82,7 +84,7 @@
 
 两个 `transcribe` 命令都必须在 options 中同时传入已启用的渠道 ID `provider_id` 和该渠道配置的转录模型 ID `model_id`。用 `Run providers models` 按 `provider_id` 和 `kind=asr` 查询，取 `available=true` 的条目，其 `id` 即 `model_id`。
 
-用 `Run operations read/wait` 跟踪返回的 `run_id`。转录开始执行后不能取消；尚未向渠道提交、仍在等待审批时可以取消。成功的转录结果含 `transcript_path` 和 `segment_count`。用 `Run files read-text` 读取 `transcript_path`，需要时按其分页参数继续读取。画布命令还会返回结果的 `node_id` 和 `node_path`。
+后台返回 `run_id` 后，按「媒体处理与剪辑」的后台任务附件等待完成通知或查询状态，不重复提交。转录开始执行后不能取消；尚未向渠道提交、仍在等待审批时可以取消。成功的转录结果含 `transcript_path` 和 `segment_count`。用 `Run files read-text` 读取 `transcript_path`，需要时按其分页参数继续读取。画布命令还会返回结果的 `node_id` 和 `node_path`。
 
 ## 视频节点操作
 
@@ -101,9 +103,9 @@
 {"command":"production","subcommand":"capture-frame","options":{"node_id":"{node_id}","position":"last"}}
 ```
 
-后台返回 run_id 后，使用 `Run operations read/wait/cancel` 跟踪同一次操作，不重复提交来查询。最终 result 含 source_node_id、source_asset_id、outputs；每项含 node_id、node_path、type、asset_id、file_path 及可用的 width/height/duration_ms，node_path 与画布读取结果中的节点路径一致。以最终 ok 和状态判断成功；取消等待媒体执行退出，已完成输出仍保留并返回。若资产登记后节点挂接失败，registered_assets 保留已登记的资产身份，不能把它当作已完成节点或盲目重试。
+后台返回 `run_id` 后，按「媒体处理与剪辑」的后台任务附件等待完成通知、查询或取消同一次操作，不重复提交来查询。最终 result 含 source_node_id、source_asset_id、outputs；每项含 node_id、node_path、type、asset_id、file_path 及可用的 width/height/duration_ms，node_path 与画布读取结果中的节点路径一致。以最终 ok 和状态判断成功；取消等待媒体执行退出，已完成输出仍保留并返回。若资产登记后节点挂接失败，registered_assets 保留已登记的资产身份，不能把它当作已完成节点或盲目重试。
 
-只检查少量画面时优先 `Run ffmpeg frames`，检查拼图不是正式首尾帧。需要从前段视频取衔接帧时：确认源视频实际采用结果 → 挑选动作完整、画面清晰的出点时刻（末帧干净用 `capture-frame position=last`，末帧糊、切黑或多余收势时先抽帧定位再用 `position=at` + `at_ms`）→ 等待最终图片节点与资产。若下段同机位续拍，直接将该节点作为 `first_frame` 写入 `inputs` 并对齐起始提示词；若下段需换机位、换景别或切画风，先以该帧配合布局参考经图片生成或 `derive-view` 产出并验收目标首帧，再将新关键帧绑为下段 `first_frame`。派生来源边本身不等于下一段的生成输入；取帧与绑定不会自动提交生成。
+已知位置用 `Run videos frames`，未知时先用 `Run videos visualize` 找到候选区间，再用 `Run videos watch` 复查连续画面。检查拼图仅供核对。需要从前段视频取衔接帧时：确认源视频实际采用结果 → 挑选动作完整、画面清晰的出点时刻（末帧干净用 `capture-frame position=last`，末帧糊、切黑或多余收势时先抽帧定位再用 `position=at` + `at_ms`）→ 等待最终图片节点与资产。若下段同机位续拍，直接将该节点作为 `first_frame` 写入 `inputs` 并对齐起始提示词；若下段需换机位、换景别或切画风，先以该帧配合布局参考经图片生成或 `derive-view` 产出并验收目标首帧，再将新关键帧绑为下段 `first_frame`。派生来源边本身不等于下一段的生成输入；取帧与绑定不会自动提交生成。
 
 
 ## 图片派生、预设与宫格
@@ -122,7 +124,7 @@ image-preset 的 method 为现有非 free 枚举：upscale、blocking_storyboard
 
 cells 是从0开始按行优先的原图格号，禁止重复或越界；省略或空数组表示全部。返回按原格号排序，不按传入 cells 的先后重新编号。高清必须显式选择格子，不能在纯裁切失败后自动转收费生成。除各行列出的字段外不接收其他参数。
 
-作品内节点的本地图片处理无需 files.read 审批。只有派生生成和宫格高清申请 generation.image，审批展示节点、动作及调用参数中的模型；生成批准前不裁切、上传或生成。image-preset 只写元数据草稿。每次执行组装好请求后使用该请求，后续编辑不会改写已经开始的任务。图片处理使用共享离屏服务，不因界面位于桌面端而禁止 Android；实际平台能力失败会返回诊断，不把源码可调用当作三端实机验收。
+作品内节点的本地图片处理无需 files.read 审批。只有派生生成和宫格高清申请 generation.image，审批展示节点、动作及调用参数中的模型；生成批准前不裁切、上传或生成。image-preset 只写元数据草稿。每次执行组装好请求后使用该请求，后续编辑不会改写已经开始的任务。
 
 最终 result 沿用 source_node_id、source_asset_id、outputs。生成项带 clip_id、generated、真实 task_id、result_applied；成功时另有资产及可用规格。宫格另含 group_node_id、members 的 cell→node_id 映射，每个 output 的 cell 保留原格号。资产已登记但建组失败时 registered_assets 保留已登记身份，不把它说成已完成节点。
 
@@ -149,4 +151,4 @@ options 只接受 `node_id`、`views`。views 必填1..4项，每项只接受必
 
 最终result沿用source_node_id/source_asset_id/outputs；每个输出带view_index及归一化view、node_id/node_path、asset_id/file_path与规格，views数组保存所有请求视角与已完成节点的对应。title可重复，身份与失败始终按从0开始的view_index区分。部分失败返回ok=false、已完成outputs和逐视角failures（阶段、错误码、实际诊断）；资产已登记但挂接失败时保留registered_assets。取消等待当前离屏渲染释放资源后返回，保留已完成截图，不继续渲染剩余视角。
 
-通过Run operations查询已有run_id，不重发整组来查询或重试；只重试未完成视角。查看全景和打开结果面板属于界面导航，本命令只生成业务资产。Windows/macOS/Android共用离屏处理路径，具体运行能力失败会返回诊断；离屏测试通过不代表三端实机已经验收。
+通过Run operations查询已有run_id，不重发整组来查询或重试；只重试未完成视角。查看全景和打开结果面板属于界面导航，本命令只生成业务资产。

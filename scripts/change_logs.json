@@ -1,4 +1,172 @@
 {
+  "0.15.0": {
+    "summary": {
+      "zh": "对话可用卡片、图表和时间轴展示作品内容，移动端画布更灵活",
+      "en": "Show work details with cards, charts, and timelines in chat, with more flexible mobile canvases"
+    },
+    "added": [
+      {
+        "zh": "作品对话中可展示角色、章节、大纲、伏笔、世界观、制作画布、画布节点和媒体素材卡片，点击卡片可打开详情、全屏预览或播放媒体，或在画布中定位节点。",
+        "en": "Work chats can display cards for characters, chapters, outlines, foreshadowings, lore, production canvases, canvas nodes, and media, with links to details, fullscreen media preview or playback, and the matching canvas node."
+      },
+      {
+        "zh": "AI 可用指标卡、柱状/条形/堆叠柱/折线/环形/雷达图、区间时间轴和热力矩阵展示已核实的数据，并内置引导选择合适的图表与排版。",
+        "en": "AI can present verified data with stat cards, bar, horizontal bar, stacked bar, line, pie, and radar charts, range timelines, and heatmaps, with bundled guidance for choosing visuals and layouts."
+      },
+      {
+        "zh": "移动端画布作品默认从对话进入，可随时点顶部按钮打开画布工作台；独立画布可重命名，并可设置整部作品共用的风格、比例和分辨率。",
+        "en": "On mobile, canvas works now open in chat with a button to launch the canvas workspace; standalone canvases can be renamed and share style, aspect ratio, and resolution settings across the work."
+      }
+    ],
+    "improved": [
+      {
+        "zh": "移动端画布与媒体预览改为跟随设备方向，不再强制横屏；仅导演台和剪辑保持横屏，窄画布上的工具改为纵向排列，添加按钮居中显示。",
+        "en": "Mobile canvases and media previews now follow device orientation instead of forcing landscape; only the director and editor stay landscape, and tools stack vertically on narrow canvases with the add button centered."
+      },
+      {
+        "zh": "AI 的长时后台任务完成后会自动提醒并继续处理，不再反复等待超时；子智能体可接收自己启动的任务结果，退出后会把未处理的任务连同来源交给主对话。",
+        "en": "AI now receives automatic completion reminders for long background tasks instead of timing out while waiting; subagents consume results from their own tasks and pass remaining ones, with their source, to the main chat after exiting."
+      },
+      {
+        "zh": "AI 可通过素材 ID 检查其他作品的素材，以便复用或先共享再引用；读取导演台时默认返回摘要，并支持分页查看集合和单独读取对象、环境与灯光。",
+        "en": "AI can inspect assets in other works by ID before sharing and referencing them, and director reads now return a summary by default with paged collections and dedicated reads for objects, world, and lighting."
+      }
+    ],
+    "fixed": [
+      {
+        "zh": "修复 AI 提问既未提供选项又禁止自由输入时无法作答的问题；现在会校验并要求提供可选项或允许自由输入。",
+        "en": "Fixed AI questions that could not be answered because they offered no options while disallowing free text; such calls are now rejected until choices are provided or free text is allowed."
+      }
+    ]
+  },
+  "0.14.1": {
+    "summary": {
+      "zh": "新增 ModelGo 供应商与 Seedance 视频编辑和延长，并优化聊天流畅度与图片任务稳定性",
+      "en": "Added the ModelGo provider and Seedance video editing and extension, alongside smoother chat streaming and more reliable image tasks"
+    },
+    "added": [
+      {
+        "zh": "新增内置供应商 ModelGo，用一个 API Key 即可调用对话、图像、视频和语音模型，并支持拉取模型目录。",
+        "en": "Added ModelGo as a built-in provider for chat, image, video, and speech models with one API key, including catalog discovery."
+      },
+      {
+        "zh": "支持的 Seedance 2.5 与 2.6（含 Flash）渠道现已开放「AI 视频编辑」和「延长视频」，并在提交前校验 4 到 30 秒的源视频时长；Seedance 2.0 继续通过全参考提示词完成编辑与续拍。",
+        "en": "Supported Seedance 2.5 and 2.6 channels (including Flash) now support AI Video Editing and Extend Video, validating source video lengths between 4 and 30 seconds before submission. Seedance 2.0 continues to edit and extend through prompt-based reference generation."
+      }
+    ],
+    "improved": [
+      {
+        "zh": "优化桌面端与移动端长对话的流式回复体验，流式输出仅更新当前活跃消息，工具调用记录改为按需渲染，减轻对话界面卡顿。",
+        "en": "Improved streaming performance in long desktop and mobile chats by limiting updates to the active message row and rendering tool operation rows on demand."
+      },
+      {
+        "zh": "媒体素材选择器与 AI 素材列表查询改为按作品和类型分页加载，素材较多时打开与筛选更顺畅；视频任务轮询与文件下载解耦，慢速下载不再拖慢其他任务的进度更新。",
+        "en": "The asset picker and AI asset list queries now paginate with work and type filtering for smoother browsing in large libraries. Video task polling now runs separately from downloads so slow transfers do not block other tasks."
+      },
+      {
+        "zh": "制片技能现支持按模型系列引导提示词写法，并在角色缺少音色时优先用音频模型生成参考音频，无可用音频模型时再确认配置模型或改用系统内置音色。",
+        "en": "Production skills now route prompt guidance by model family and prioritize generating a reference audio clip for characters without a voice, asking whether to configure an audio model or use a built-in voice when none is available."
+      },
+      {
+        "zh": "Windows 端会记录窗口响应状态，手动上传诊断时自动附带该记录，便于排查界面无响应问题。",
+        "en": "On Windows, window responsiveness is now recorded and included in manual diagnostic uploads to help investigate UI hangs."
+      }
+    ],
+    "fixed": [
+      {
+        "zh": "修复生图暂存文件在登记入库前可能被清理误删的问题，并优先报告原始失败原因而非回滚异常。",
+        "en": "Fixed staged image files being prematurely removed before registration, and ensured the original failure is reported ahead of rollback errors."
+      },
+      {
+        "zh": "修复发送消息后若先收到系统提醒，对话等待与思考占位气泡消失、直到首条流式内容到达前界面空白的问题。",
+        "en": "Fixed the waiting and thinking placeholder disappearing when a pre-request system reminder arrives, which left the chat blank until the first stream event."
+      },
+      {
+        "zh": "修复 Android 端从「首页」选好模型创建新小说时，重复打开两个对话页的问题。",
+        "en": "Fixed an issue on Android where starting a novel from Home with a selected model pushed two chat pages."
+      },
+      {
+        "zh": "修复剪辑台在较矮的横屏窗口中，空预览提示可能溢出或被裁切的问题。",
+        "en": "Fixed the empty preview hint overflowing or clipping in short landscape Editing layouts."
+      }
+    ]
+  },
+  "0.14.0": {
+    "summary": {
+      "zh": "桌面端宽屏剪辑台换用三栏布局，应用会在后台检查并下载更新，导演台可添加临时角色",
+      "en": "A three-pane wide-screen desktop editor, background update downloads, and temporary actors in 3D Director"
+    },
+    "added": [
+      {
+        "zh": "在「3D 导演台」的「角色」面板点「＋」可直接添加临时角色，设置名称并选择「男性角色」或「女性角色」；临时角色仅随当前布景保存，添加后可在「对象」中管理。",
+        "en": "In 3D Director, click + in the Actors panel to add a temporary actor, enter a name, and choose Male actor or Female actor. Temporary actors are saved only with the current scene and can be managed in Objects."
+      },
+      {
+        "zh": "AI 和桌面端本地 MCP 服务可通过「图片」「音频」「视频」命令检查素材或文件，支持分析视频画面变化、生成自适应概览、连续查看帧和提取指定时间点画面，也可检查音频电平、查看波形或试听原声；查看画面和试听需要模型支持相应输入。",
+        "en": "AI and the desktop local MCP server can inspect assets or files with the Images, Audio, and Videos commands, including video change analysis, adaptive overviews, consecutive frame viewing, frame extraction at exact timestamps, audio level checks, waveforms, and audio listening; viewing and listening require a model that supports those inputs."
+      },
+      {
+        "zh": "千问 Token Plan 新增 Wan 3.0 和 HappyWan 视频模型。",
+        "en": "Qwen Token Plan adds Wan 3.0 and HappyWan video models."
+      }
+    ],
+    "improved": [
+      {
+        "zh": "桌面端宽屏剪辑台改为可收起的「素材」、预览和「属性」三栏布局，素材栏按「视频」「图片」「音频」分页，时间线新增跟随播放头的浮动时间码，并用不同颜色区分轨道类型。",
+        "en": "On wide desktop screens, Editing now uses a collapsible three-pane layout with Media, preview, and Properties. The media bin has Video, Images, and Audio tabs, and the timeline adds a floating playhead timecode with color-coded track roles."
+      },
+      {
+        "zh": "应用每小时检查一次更新，发现新版本后会在后台下载并校验安装包，重启后也会复用已下载的安装包。安装包就绪时，提醒中可直接「立刻重启」或「安装更新」。",
+        "en": "The app checks for updates hourly, downloads and verifies new packages in the background, and reuses a downloaded package after restarting. When a package is ready, the reminder offers Restart now or Install Update."
+      },
+      {
+        "zh": "在支持通用接口的供应商上，可选用未内置的视频、音频和转写模型；OpenRouter 拉取的音视频模型不再被目录过滤，New API 视频、插件和工作流仍需匹配已知模型映射。自定义视频模型可将「生成音频」设为「默认」「音频已开启」或「音频已关闭」，切换模型时会保留该选择。",
+        "en": "Providers with compatible APIs can use video, audio, and transcription models that aren't built in, and OpenRouter audio and video models are no longer filtered out; New API video, plugin, and workflow models still need a known mapping. Custom video models can set Generate audio to Default, Audio on, or Audio off, and the choice is kept when switching models."
+      },
+      {
+        "zh": "AI 可将本地图片、视频或音频经读取授权加入画布；采用素材失败时会区分素材不存在、属于其他作品、类型不符或文件缺失并给出处理提示。生成结果不明时会先说明原任务状态，避免重复提交造成重复计费。",
+        "en": "AI can add local images, videos, or audio to the canvas after requesting read access. When adopting media fails, it now identifies whether the asset is missing, belongs to another work, has the wrong type, or its file is missing, and explains how to recover. When a generation result is uncertain, it explains the task status first to avoid duplicate submissions and charges."
+      },
+      {
+        "zh": "Run 和本地 MCP 的媒体检查已统一为「图片」「音频」「视频」命令，原先分散在素材、文件和媒体处理中的音视频检查操作已合并；角色、物品和地图命令改用复数名称。",
+        "en": "Media inspection in Run and the local MCP server is now unified under the Images, Audio, and Videos commands, replacing media actions previously spread across Assets, Files, and Media processing; the Characters, Items, and Maps commands now use plural names."
+      }
+    ],
+    "fixed": [
+      {
+        "zh": "修复 Windows 上导出封面、地图、素材、技能包、导演台或制片成片时，保存对话框可能无法确认保存的问题。",
+        "en": "Fixed an issue on Windows where save dialogs could fail to confirm exports for covers, maps, assets, skill packages, or director and production outputs."
+      },
+      {
+        "zh": "修复打开、关闭或切换视频预览时可能卡住或失败的问题。",
+        "en": "Fixed video previews sometimes stalling or failing when opening, closing, or switching."
+      },
+      {
+        "zh": "修复 Windows 上视频播放可能加载外部 FFmpeg 或因安装路径含非 ASCII 字符而失败的问题；播放崩溃诊断会记录播放阶段，并在导出或上传诊断时正确收集崩溃转储。",
+        "en": "Fixed Windows playback sometimes using an external FFmpeg or failing under non-ASCII install paths. Playback crash diagnostics now record the playback phase and collect crash dumps correctly when exporting or uploading diagnostics."
+      },
+      {
+        "zh": "修复制片提示词包含 emoji 或生僻字时，插入素材标签、移动光标或输入法组字可能出现异常的问题。",
+        "en": "Fixed production prompts with emoji or rare characters breaking inline reference insertion, cursor movement, or IME composition."
+      },
+      {
+        "zh": "修复多个作品共用内容库时，变更审阅、提交历史和回滚可能混入或影响其他作品的改动；回滚对话现在只影响当前会话的改动。",
+        "en": "Fixed change review, commit history, and rollback mixing in or affecting changes from other works when they share a content library, and conversation rollback now only affects the current session's changes."
+      },
+      {
+        "zh": "修复不同作品中 ID 或名称相同的画布可能互相影响编辑、导出和 AI 活动提示的问题。",
+        "en": "Fixed canvases with the same ID or name in different works affecting each other's edits, exports, and AI activity indicators."
+      },
+      {
+        "zh": "修复在画布列表中重命名画布时修改的说明未保存的问题。",
+        "en": "Fixed canvas description edits not being saved when renaming a canvas from the canvas list."
+      },
+      {
+        "zh": "修复不在内置目录中的自定义音频模型无法生成或保存结果，以及空音色设置未回退到协议默认值的问题。",
+        "en": "Fixed custom audio models not in the built-in catalog failing to generate or save results, and blank voice settings not falling back to the protocol default."
+      }
+    ]
+  },
   "0.13.0": {
     "summary": {
       "zh": "3D 导演台可以套用场景模板、布置道具，并预演走位和运镜",

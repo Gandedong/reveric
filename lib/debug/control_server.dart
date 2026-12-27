@@ -35,6 +35,8 @@ import '../shared/providers/ai_providers.dart';
 import '../shared/providers/novel_providers.dart';
 import '../shared/providers/production_audio.dart';
 import '../shared/providers/production_media.dart';
+import '../shared/models/work_ref.dart';
+import '../shared/providers/production_canvas.dart';
 import '../shared/providers/storyboard.dart';
 import '../shared/providers/video_tasks.dart';
 import '../shared/services/ai/headless_session_turn.dart';
@@ -43,7 +45,7 @@ import '../shared/services/novel_content.dart';
 import '../shared/services/production/canvas_service.dart';
 import '../shared/services/production/ffmpeg_runner.dart'
     show MediaCancellation;
-import '../shared/services/production/generate_orchestrator.dart';
+import '../shared/services/production/video_generation.dart';
 import '../shared/services/screenplay/narration_service.dart';
 import '../shared/services/screenplay_metrics.dart';
 import '../shared/services/storyboard/service.dart';
@@ -1501,8 +1503,8 @@ class DebugControlServer {
     }
     final work = await _requireWork(workId);
     final episodeId = _stringOption(body, 'episodeId');
-    final service = _container.read(
-      storyboardServiceProvider(work.databasePath),
+    final service = await _container.read(
+      storyboardServiceProvider(localWorkRef(work.id)).future,
     );
     final created = <Map<String, dynamic>>[];
     for (final raw in shots) {
@@ -1645,17 +1647,10 @@ class DebugControlServer {
     }
     final work = await _requireWork(workId);
     final library = _container.read(mediaLibraryServiceProvider);
-    final service = _container.read(
-      storyboardServiceProvider(work.databasePath),
+    final service = await _container.read(
+      storyboardServiceProvider(localWorkRef(work.id)).future,
     );
-    final production = ProductionCanvasService(
-      StoryboardService(
-        _container.read(novelContentDatabaseProvider(work.databasePath)),
-        contentKind: work.contentKind,
-      ),
-      library,
-      workId,
-    );
+    final production = ProductionCanvasService(service, library, workId);
     final created = <Map<String, dynamic>>[];
     for (final raw in items) {
       if (raw is! Map) {
@@ -1709,8 +1704,8 @@ class DebugControlServer {
     if (item == null) {
       throw _ControlError('item_not_found', 'No compendium item $itemId');
     }
-    final service = _container.read(
-      storyboardServiceProvider(work.databasePath),
+    final service = await _container.read(
+      storyboardServiceProvider(localWorkRef(work.id)).future,
     );
     final clip = await service.createImage(
       episodeId,
@@ -1723,7 +1718,7 @@ class DebugControlServer {
       final assetId = (photos.first as Map)['asset_id'] as String?;
       if (assetId != null && assetId.isNotEmpty) {
         final production = ProductionCanvasService(
-          StoryboardService(database, contentKind: work.contentKind),
+          service,
           _container.read(mediaLibraryServiceProvider),
           workId,
         );
@@ -1746,21 +1741,18 @@ class DebugControlServer {
     final timeoutSec = (body['timeoutSec'] as num?)?.toInt() ?? 600;
     final adopt = body['adopt'] != false;
     final work = await _requireWork(workId);
-    final database = _container.read(
-      novelContentDatabaseProvider(work.databasePath),
+    final service = await _container.read(
+      productionCanvasServiceProvider(localWorkRef(work.id)).future,
     );
-    final service = ProductionCanvasService(
-      StoryboardService(database, contentKind: work.contentKind),
-      _container.read(mediaLibraryServiceProvider),
-      workId,
-    );
-    final tasks = await _container.read(videoTaskServiceProvider.future);
     final node = await service.shots.ensureClipNode(clipId);
-    final orchestrator = ProductionGenerateOrchestrator();
-    final preview = await orchestrator.preview(service, node.id);
-    final taskId = await orchestrator.submit(
-      service,
-      tasks,
+    final preview = await service.videoGenerationQueries.preview(node.id);
+    final runtime = _container.read(videoTaskServiceProvider.future);
+    final commands = service.videoGenerationCommands(
+      () => runtime,
+      _container.read(productionResultServiceProvider),
+    );
+    final taskId = await commands.submit(
+      clipId,
       preview,
       acknowledgeReferenceUpload: true,
     );
@@ -1784,7 +1776,7 @@ class DebugControlServer {
     if (done.status == GenerationTaskStatus.completed &&
         done.resultAssetId != null) {
       if (adopt) {
-        await service.adopt(node.id, done.resultAssetId!);
+        await commands.adopt(preview.target, taskId);
         adopted = true;
       }
       final asset = await (appDb.select(

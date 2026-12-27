@@ -808,6 +808,8 @@ abstract final class LocaleKeys {
       'production.video_edit_source_spec';
   static const productionVideoEditFollowSource =
       'production.video_edit_follow_source';
+  static const productionVideoEditSeedanceDuration =
+      'production.video_edit_seedance_duration';
   static const productionVideoEditDuration = 'production.video_edit_duration';
   static const productionVideoEditOneVideo = 'production.video_edit_one_video';
   static const providerDescriptionBach = 'provider.description_bach';
@@ -884,6 +886,10 @@ abstract final class LocaleKeys {
   static const a2uiPreviewStored = 'a2ui.preview_stored';
   static const a2uiPreviewSubmissions = 'a2ui.preview_submissions';
   static const a2uiPreviewNoSubmissions = 'a2ui.preview_no_submissions';
+  static const a2uiViewInCanvas = 'a2ui.view_in_canvas';
+  static const a2uiNotGenerated = 'a2ui.not_generated';
+  static const a2uiChartTotal = 'a2ui.chart_total';
+  static const a2uiChartTarget = 'a2ui.chart_target';
 
   // ── account ────────────────────────────────────────
   static const accountUsageCached = 'account.usage_cached';
@@ -4156,6 +4162,32 @@ abstract final class LocaleKeys {
   static const providerApi88PricingNote = 'provider.api88_pricing_note';
   static const providerToken91Category = 'provider.token91_category';
   static const providerToken91Title = 'provider.token91_title';
+  static const providerModelgoCategory = 'provider.modelgo_category';
+  static const providerModelgoTitle = 'provider.modelgo_title';
+  static const providerModelgoSummary = 'provider.modelgo_summary';
+  static const providerModelgoListTagline = 'provider.modelgo_list_tagline';
+  static const providerModelgoBonusTitle = 'provider.modelgo_bonus_title';
+  static const providerModelgoBonusBadge = 'provider.modelgo_bonus_badge';
+  static const providerModelgoBonusDetail = 'provider.modelgo_bonus_detail';
+  static const providerModelgoBonusPrefix = 'provider.modelgo_bonus_prefix';
+  static const providerModelgoBonusValue = 'provider.modelgo_bonus_value';
+  static const providerModelgoChatDiscountBadge =
+      'provider.modelgo_chat_discount_badge';
+  static const providerModelgoChatDiscountDetail =
+      'provider.modelgo_chat_discount_detail';
+  static const providerModelgoChatDiscountValue =
+      'provider.modelgo_chat_discount_value';
+  static const providerModelgoSeedanceBadge = 'provider.modelgo_seedance_badge';
+  static const providerModelgoSeedanceDetail =
+      'provider.modelgo_seedance_detail';
+  static const providerModelgoSeedanceDiscountValue =
+      'provider.modelgo_seedance_discount_value';
+  static const providerModelgoDiscountUnit = 'provider.modelgo_discount_unit';
+  static const providerModelgoImageModels = 'provider.modelgo_image_models';
+  static const providerModelgoMediaModels = 'provider.modelgo_media_models';
+  static const providerModelgoLink = 'provider.modelgo_link';
+  static const providerModelgoDocsLink = 'provider.modelgo_docs_link';
+  static const providerModelgoNote = 'provider.modelgo_note';
   static const providerToken91Summary = 'provider.token91_summary';
   static const providerToken91ListTagline = 'provider.token91_list_tagline';
   static const providerToken91ChatModels = 'provider.token91_chat_models';
@@ -4257,6 +4289,7 @@ abstract final class LocaleKeys {
   static const providerDescriptionApi88 = 'provider.description_api88';
   static const providerDescriptionOoki = 'provider.description_ooki';
   static const providerDescriptionToken91 = 'provider.description_token91';
+  static const providerDescriptionModelgo = 'provider.description_modelgo';
   static const providerDescriptionOpenrouter =
       'provider.description_openrouter';
   static const providerDescriptionXai = 'provider.description_xai';
@@ -5466,8 +5499,11 @@ abstract final class LocaleKeys {
       'settings.debug_trigger_update_reminder';
   static const settingsDebugTriggerUpdateReminderDescription =
       'settings.debug_trigger_update_reminder_description';
+  static const settingsDebugPreviewReleased = 'settings.debug_preview_released';
+  static const settingsDebugPreviewReady = 'settings.debug_preview_ready';
   static const settingsUpdateReleased = 'settings.update_released';
   static const settingsUpdateView = 'settings.update_view';
+  static const settingsUpdateRestartNow = 'settings.update_restart_now';
   static const settingsUpdateEntry = 'settings.update_entry';
   static const settingsAboutUpdateAvailable = 'settings.about_update_available';
   static const settingsAboutUpdateNewBadge = 'settings.about_update_new_badge';
@@ -5489,6 +5525,7 @@ abstract final class LocaleKeys {
   static const settingsAboutDownloadUpdate = 'settings.about_download_update';
   static const settingsAboutDownloadingProgress =
       'settings.about_downloading_progress';
+  static const settingsAboutVerifyingUpdate = 'settings.about_verifying_update';
   static const settingsAboutApplyingUpdate = 'settings.about_applying_update';
   static const settingsAboutInstallUpdate = 'settings.about_install_update';
   static const settingsAboutRestartToUpdate =
@@ -5802,12 +5839,23 @@ abstract final class LocaleKeys {
   static const toolRunProductionDeriveView = 'tool.run_production_derive_view';
   static const toolRunProductionImagePreset =
       'tool.run_production_image_preset';
+  static const toolRunImages = 'tool.run_images';
+  static const toolRunImagesInspect = 'tool.run_images_inspect';
+  static const toolRunImagesView = 'tool.run_images_view';
+  static const toolRunAudios = 'tool.run_audios';
+  static const toolRunAudiosMetadata = 'tool.run_audios_metadata';
+  static const toolRunAudiosInspect = 'tool.run_audios_inspect';
+  static const toolRunAudiosVisualize = 'tool.run_audios_visualize';
+  static const toolRunAudiosListen = 'tool.run_audios_listen';
+  static const toolRunVideos = 'tool.run_videos';
+  static const toolRunVideosMetadata = 'tool.run_videos_metadata';
+  static const toolRunVideosInspect = 'tool.run_videos_inspect';
+  static const toolRunVideosVisualize = 'tool.run_videos_visualize';
+  static const toolRunVideosWatch = 'tool.run_videos_watch';
+  static const toolRunVideosFrames = 'tool.run_videos_frames';
   static const toolRunAssets = 'tool.run_assets';
   static const toolRunAssetsList = 'tool.run_assets_list';
   static const toolRunAssetsRead = 'tool.run_assets_read';
-  static const toolRunAssetsInspectAudio = 'tool.run_assets_inspect_audio';
-  static const toolRunAssetsVisualizeAudio = 'tool.run_assets_visualize_audio';
-  static const toolRunAssetsListenAudio = 'tool.run_assets_listen_audio';
   static const toolRunMcp = 'tool.run_mcp';
   static const toolRunMcpList = 'tool.run_mcp_list';
   static const toolRunMcpSearch = 'tool.run_mcp_search';
@@ -5824,6 +5872,9 @@ abstract final class LocaleKeys {
   static const toolRunDirectorSample = 'tool.run_director_sample';
   static const toolRunDirectorList = 'tool.run_director_list';
   static const toolRunDirectorRead = 'tool.run_director_read';
+  static const toolRunDirectorReadCollection =
+      'tool.run_director_read_collection';
+  static const toolRunDirectorReadObject = 'tool.run_director_read_object';
   static const toolRunDirectorCreate = 'tool.run_director_create';
   static const toolRunDirectorDuplicate = 'tool.run_director_duplicate';
   static const toolRunDirectorApply = 'tool.run_director_apply';
@@ -5832,16 +5883,13 @@ abstract final class LocaleKeys {
   static const toolRunDirectorPreview = 'tool.run_director_preview';
   static const toolRunDirectorOutput = 'tool.run_director_output';
   static const toolRunDirectorFrames = 'tool.run_director_frames';
+  static const toolRunUi = 'tool.run_ui';
+  static const toolRunUiRender = 'tool.run_ui_render';
   static const toolRunDebugLog = 'tool.run_debug_log';
   static const toolRunFiles = 'tool.run_files';
   static const toolRunFilesList = 'tool.run_files_list';
   static const toolRunFilesReadText = 'tool.run_files_read_text';
   static const toolRunFilesGrep = 'tool.run_files_grep';
-  static const toolRunViewImage = 'tool.run_view_image';
-  static const toolRunFilesReadVideoMetadata =
-      'tool.run_files_read_video_metadata';
-  static const toolRunFilesReadAudioMetadata =
-      'tool.run_files_read_audio_metadata';
   static const toolRunStyles = 'tool.run_styles';
   static const toolNameCodemode = 'tool.name_codemode';
   static const toolPending = 'tool.pending';
@@ -6092,10 +6140,6 @@ abstract final class LocaleKeys {
   static const toolRunFfmpeg = 'tool.run_ffmpeg';
   static const toolRunFfmpegCapabilities = 'tool.run_ffmpeg_capabilities';
   static const toolRunFfmpegProbe = 'tool.run_ffmpeg_probe';
-  static const toolRunFfmpegInspectAudio = 'tool.run_ffmpeg_inspect_audio';
-  static const toolRunFfmpegVisualizeAudio = 'tool.run_ffmpeg_visualize_audio';
-  static const toolRunFfmpegListenAudio = 'tool.run_ffmpeg_listen_audio';
-  static const toolRunFfmpegFrames = 'tool.run_ffmpeg_frames';
   static const toolRunFfmpegExecute = 'tool.run_ffmpeg_execute';
 
   // ── workspace ────────────────────────────────────────
@@ -7646,6 +7690,9 @@ abstract final class LocaleKeys {
   static const directorRecognizeConfirm = 'director.recognize_confirm';
   static const directorDefaultActorMale = 'director.default_actor_male';
   static const directorDefaultActorFemale = 'director.default_actor_female';
+  static const directorAddTemporaryActor = 'director.add_temporary_actor';
+  static const directorTemporaryActorHint = 'director.temporary_actor_hint';
+  static const directorActorNameLength = 'director.actor_name_length';
   static const directorSearchActors = 'director.search_actors';
   static const directorActorCatalogHint = 'director.actor_catalog_hint';
   static const directorActorsLoading = 'director.actors_loading';

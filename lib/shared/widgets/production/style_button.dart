@@ -10,6 +10,7 @@
 // 遵循的 Rules:
 //   .agents/rules/hooks.md
 //   .agents/rules/design-system.md
+import '../../providers/storyboard.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import '../../database/app_database.dart';
@@ -18,6 +19,7 @@ import '../../localization/locale_keys.dart';
 import '../../models/production/style.dart';
 import '../../services/production/canvas_service.dart';
 import '../../theme/theme.dart';
+import 'platform_adapter.dart';
 import 'popover.dart';
 import 'style_picker.dart';
 import 'style_thumb.dart';
@@ -73,19 +75,22 @@ _StyleState _useStyle(
   String? clipId,
 ) {
   final screenplay = useStream(
-    useMemoized(() => service.shots.watchSettings(), [service]),
+    useMemoized(() => service.clipQueries.watchSettings(service.clipWork), [
+      service,
+    ]),
   );
   final clip = useStream(
     useMemoized(
-      () => (service.db.select(
-        service.db.productionClips,
-      )..where((t) => t.id.equals(clipId ?? ''))).watchSingleOrNull(),
+      () => clipId == null
+          ? null
+          : service.clipQueries.watchClip(service.clipRef(clipId)),
       [service, clipId],
     ),
+    preserveState: false,
   );
   final styles = useStream(
     useMemoized(
-      () => service.library.database.productionStyleDao.watchStyles(),
+      () => service.styleQueries.watchStyles(service.clipWork.source),
       [service],
     ),
   );
@@ -99,11 +104,9 @@ _StyleState _useStyle(
     busy.value = true;
     try {
       if (clipId == null) {
-        await service.setScreenplayStyle(
-          next is NoProductionStyle ? null : next.stored,
-        );
+        await service.styleCommands.setDefault(service.clipWork, next);
       } else {
-        await service.setClipStyle(clipId, next);
+        await service.styleCommands.setClip(service.clipRef(clipId), next);
       }
     } finally {
       if (context.mounted) {
@@ -141,7 +144,7 @@ String? useProductionStyleNote(
     useMemoized(
       () => styleId == null
           ? Future.value()
-          : service.library.database.productionStyleDao.getStyle(styleId),
+          : service.styleQueries.getStyle(service.clipWork.source, styleId),
       [service, styleId],
     ),
   );
@@ -207,6 +210,7 @@ class ProductionScreenplayStyle extends HookWidget {
     final colors = RevericTheme.colorsOf(context);
     final typo = RevericTheme.typographyOf(context);
     final style = _useStyle(context, service, null);
+    final touch = ProductionPlatformAdapter.maybeOf(context)?.touch == true;
     Widget buildPill({required bool open, required VoidCallback? onTap}) {
       final label = ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 160),
@@ -223,10 +227,11 @@ class ProductionScreenplayStyle extends HookWidget {
       return ProductionPill(
         open: open,
         tooltip: context.t(LocaleKeys.productionStyleScreenplayHint),
-        padding: const EdgeInsets.fromLTRB(
-          RevericSpacing.xxs,
+        radius: touch ? RevericRadius.capsule : RevericRadius.large,
+        padding: EdgeInsets.fromLTRB(
+          touch ? RevericSpacing.sm : RevericSpacing.xxs,
           0,
-          RevericSpacing.sm,
+          touch ? RevericSpacing.md : RevericSpacing.sm,
           0,
         ),
         onTap: onTap,
@@ -236,12 +241,12 @@ class ProductionScreenplayStyle extends HookWidget {
             ProductionStyleThumb(
               kind: style.look.kind,
               seed: style.look.seed,
-              size: 22,
-              radius: 11,
+              size: touch ? 28 : 22,
+              radius: touch ? 14 : 11,
             ),
             const SizedBox(width: RevericSpacing.sm),
             if (readOnly) label else Flexible(child: label),
-            if (!readOnly) ...[
+            if (!readOnly && !touch) ...[
               const SizedBox(width: RevericSpacing.sm),
               ProductionCaret(open: open, size: 11),
             ],
@@ -262,8 +267,10 @@ class ProductionScreenplayStyle extends HookWidget {
             service: service,
             style: style,
             forNode: false,
-            trigger: (context, open, toggle) =>
-                buildPill(open: open, onTap: toggle),
+            trigger: (context, open, toggle) => SizedBox(
+              height: touch ? RevericSizes.touchTargetSize : null,
+              child: buildPill(open: open, onTap: toggle),
+            ),
           ),
         ),
       ],

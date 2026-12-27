@@ -17,6 +17,7 @@ enum AudioProtocol {
   seed_audio,
   minimax_music,
   openrouter_speech,
+  openai_speech,
   new_api_speech,
   qwen_tts,
   atlascloud_audio,
@@ -36,16 +37,22 @@ class AudioChannelModel {
   const AudioChannelModel({
     required this.catalogId,
     this.discovered,
+    this._unlisted,
     this._capabilities = const AudioModelCapabilities(),
     this._requestDefaults = const AudioRequestDefaults(),
     this.protocolOptions = const AudioProtocolOptions(),
   });
   final String catalogId;
   final OpenRouterSpeechSpec? discovered;
+  final AudioModelCatalogEntry? _unlisted;
+  bool get isUnlisted => _unlisted != null;
+  bool get supportsVoiceSelection =>
+      isUnlisted ? capabilities.speech : capabilities.requiresVoice;
   final AudioModelCapabilities _capabilities;
   final AudioRequestDefaults _requestDefaults;
   final AudioProtocolOptions protocolOptions;
   AudioModelCatalogEntry get model =>
+      _unlisted ??
       audioModelsCatalog[catalogId] ??
       AudioModelCatalogEntry(
         capabilities: AudioModelCapabilities(
@@ -88,6 +95,24 @@ final audioChannelModels = <AudioProtocol, Map<String, AudioChannelModel>>{
       'moss-voice-generator-1.0',
     ])
       id: AudioChannelModel(catalogId: id),
+  },
+  // https://modelgo.ai/docs/models/audio/speech
+  AudioProtocol.openai_speech: {
+    for (final id in ['tts-1', 'tts-1-hd', 'gpt-4o-mini-tts'])
+      id: AudioChannelModel(catalogId: id),
+    for (final id in ['speech-2.8-hd', 'speech-2.8-turbo'])
+      id: AudioChannelModel(
+        catalogId: 'minimax/speech-2.8-hd',
+        capabilities: AudioModelCapabilities(
+          voices: [
+            'female-shaonv',
+            ...speechModels['minimax/speech-2.8-hd']!.voices,
+          ],
+        ),
+        requestDefaults: const AudioRequestDefaults(
+          voice: ConfigValue('female-shaonv'),
+        ),
+      ),
   },
   AudioProtocol.new_api_speech: {
     for (final id in ['tts-1', 'tts-1-hd', 'gpt-4o-mini-tts'])
@@ -209,6 +234,85 @@ AudioChannelModel? lookupAudioChannelModel(
   return models.values
       .where((channel) => channel.catalogId == catalogId)
       .firstOrNull;
+}
+
+/// 未登记的型号只继承协议的编码方式，不借用其他型号的限制。
+AudioChannelModel? audioModelOptions(
+  String type,
+  String? id, {
+  String? providerId,
+}) {
+  final protocol = aiProviderTypeConfigFor(type)?.audioProtocol;
+  if (protocol == null || id == null || id.trim().isEmpty) {
+    return null;
+  }
+  final known = lookupAudioChannelModel(type, id, providerId: providerId);
+  if (known != null) {
+    return known;
+  }
+  final gemini =
+      protocol == AudioProtocol.new_api_speech && id.contains('gemini-');
+  final speech = switch (protocol) {
+    AudioProtocol.seed_audio => false,
+    AudioProtocol.minimax_music => id.startsWith('speech-'),
+    AudioProtocol.atlascloud_audio => !id.startsWith('minimax/music-'),
+    _ => true,
+  };
+  final media =
+      protocol == AudioProtocol.openrouter_speech ||
+      protocol == AudioProtocol.seed_audio;
+  final format = switch (protocol) {
+    AudioProtocol.seed_audio ||
+    AudioProtocol.mimo_tts ||
+    AudioProtocol.qwen_tts ||
+    AudioProtocol.compshare_tts => 'wav',
+    _ => gemini ? 'wav' : 'mp3',
+  };
+  final voice = switch (protocol) {
+    AudioProtocol.openai_speech => 'alloy',
+    AudioProtocol.new_api_speech => gemini ? 'Kore' : 'alloy',
+    AudioProtocol.compshare_tts => 'auto',
+    _ => null,
+  };
+  return AudioChannelModel(
+    catalogId: id,
+    unlisted: AudioModelCatalogEntry(
+      capabilities: AudioModelCapabilities(
+        speech: speech,
+        requiresVoice: false,
+        voices: [?voice],
+        supportsInstructions:
+            protocol == AudioProtocol.new_api_speech ||
+            protocol == AudioProtocol.openrouter_speech ||
+            protocol == AudioProtocol.mimo_tts,
+        allowsMixedReferences: media,
+        references: {
+          if (media || protocol == AudioProtocol.compshare_tts)
+            'audio': AudioReferenceLimits(
+              maxCount: media ? null : 1,
+              mimeTypes: const {
+                'audio/wav',
+                'audio/x-wav',
+                'audio/mpeg',
+                'audio/mp3',
+                'audio/ogg',
+                'audio/flac',
+                'audio/mp4',
+                'audio/x-m4a',
+              },
+            ),
+          if (media)
+            'image': const AudioReferenceLimits(
+              mimeTypes: {'image/jpeg', 'image/png', 'image/webp'},
+            ),
+        },
+      ),
+      requestDefaults: AudioRequestDefaults(
+        responseFormat: ConfigValue(format),
+        voice: voice == null ? null : ConfigValue(voice),
+      ),
+    ),
+  );
 }
 
 List<String> audioModelsForProvider(String providerType) =>

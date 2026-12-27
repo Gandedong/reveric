@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 0.13.0
+version: 0.15.0
 
 environment:
   sdk: ^3.12.0
@@ -36,8 +36,7 @@ dependencies:
   flutter_scene: 0.24.6
   fvp:
     path: third/fvp
-  video_player:
-    path: third/video_player
+  video_player: ^2.14.1
   ffmpeg_kit_flutter_new:
     path: third/ffmpeg_kit_flutter_new
   file_selector: ^1.1.0
@@ -85,7 +84,9 @@ dependencies:
   freezed_annotation: ^3.1.0
   gpt_markdown: ^1.4.1
   # A2UI 协议层（0.x 频繁变更，锁定版本，只在 lib/shared/widgets/a2ui/ 内使用）
-  a2ui_core: 0.4.0
+  a2ui_core: 0.12.0
+  a2ui_flutter: 0.8.0
+  a2ui_agent: 0.8.0
   json_schema_builder: ^0.1.7
   intl: ">=0.19.0 <1.0.0"
   meta: ^1.16.0
@@ -144,6 +145,9 @@ dev_dependencies:
   native_toolchain_rust: ^1.0.7
 
 dependency_overrides:
+  # a2ui_flutter 也依赖 video_player，统一使用项目的本地实现。
+  video_player:
+    path: third/video_player
   mcp_dart:
     path: third/mcp_dart
   irondash_engine_context:
@@ -236,6 +240,7 @@ flutter:
     - assets/bundled_skills/screenplay-tools/references/
     - assets/bundled_skills/media-editing/SKILL.md
     - assets/bundled_skills/media-editing/references/
+    - assets/bundled_skills/work-display/SKILL.md
     - assets/bundled_skills/story-continuity/SKILL.md
     - assets/bundled_skills/story-continuity/references/novel.md
     - assets/bundled_skills/story-continuity/references/relations.md

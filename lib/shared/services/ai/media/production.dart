@@ -7,11 +7,18 @@
 //   lib/shared/localization/locale_keys.dart
 //   assets/translations/en/screenplay.json
 //   assets/translations/zh-CN/screenplay.json
+import '../../storyboard/queries.dart';
+import '../../production/canvas_queries.dart';
+import '../../production/generation_tasks.dart';
+import '../../production/video_generation.dart';
+import '../../production/image_generation.dart';
 import 'dart:async';
 import 'dart:ui' as ui;
 import 'package:easy_localization/easy_localization.dart';
 import '../../../localization/locale_keys.dart';
-import '../../../models/content_kind.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import '../../../utils/platform.dart';
+import '../../../models/work_ref.dart';
 import '../../../models/video/task_result.dart';
 import '../assets/certification.dart';
 import '../video/draft.dart';
@@ -35,8 +42,12 @@ import '../../../database/app_database.dart' as app;
 import '../../../database/novel_content_database.dart';
 import '../../../models/tool_permission.dart';
 import '../../production/canvas_service.dart';
+import '../../production/asset_queries.dart';
+import '../../production/asset_commands.dart';
+import '../../novel_queries.dart';
 import '../../production/image_generate_orchestrator.dart';
 import '../../production/audio_generate_orchestrator.dart';
+import '../../production/audio_generation.dart';
 import '../../production/generate_orchestrator.dart';
 import '../../production/image_service.dart';
 import '../../production/audio_service.dart';
@@ -58,30 +69,20 @@ class ToolOperationHost {
     this.media = true,
     this.externalAssetAccess = false,
     this.production,
-    this.audioOnlyProduction,
     this.restrictFfmpegToWork = false,
     this.openSettings,
-  }) : assert(media ? audioOnlyProduction == null : production == null);
+  }) : assert(media || production == null);
 
   factory ToolOperationHost.forChat(
     ToolOperationManager operations, {
-    required bool mediaSupported,
-    required bool android,
-    required String contentKind,
     required Future<ProductionToolHost> Function()? production,
     required void Function(String section) openSettings,
   }) {
-    final productionWork =
-        contentKind == contentKindCanvas ||
-        contentKind == contentKindScreenplay;
-    final media =
-        mediaSupported && (!android || (productionWork && production != null));
     return ToolOperationHost(
       operations,
-      media: media,
-      production: media ? production : null,
-      audioOnlyProduction: android && !media ? production : null,
-      restrictFfmpegToWork: android,
+      media: production != null,
+      production: production,
+      restrictFfmpegToWork: isMobilePlatform(defaultTargetPlatform),
       openSettings: openSettings,
     );
   }
@@ -92,7 +93,7 @@ class ToolOperationHost {
   /// The host provides production, editing and asset commands.
   final bool media;
 
-  /// Android 的 FFmpeg 输入及其依赖仅接受当前作品内的相对路径。
+  /// 移动端的 FFmpeg 输入及其依赖仅接受当前作品内的相对路径。
   final bool restrictFfmpegToWork;
 
   /// 外部客户端可查询小说生成素材，分享操作限定在本次明确指定的作品。
@@ -100,11 +101,6 @@ class ToolOperationHost {
 
   /// Absent when the session has no work content database.
   final Future<ProductionToolHost> Function()? production;
-
-  /// 普通小说会话可检查音频，但不提供制片服务给其他命令。
-  final Future<ProductionToolHost> Function()? audioOnlyProduction;
-  Future<ProductionToolHost> Function()? get audioProduction =>
-      production ?? audioOnlyProduction;
 }
 
 class ProductionToolHost {
@@ -117,7 +113,7 @@ class ProductionToolHost {
     this.editingSessions,
     this.transcription,
     this.assets,
-    PanoramaService? panorama,
+    PanoramaAccess? panorama,
   }) : panorama = panorama ?? PanoramaService(canvas);
   final ProductionCanvasService canvas;
   final ImageTaskService images;
@@ -125,34 +121,53 @@ class ProductionToolHost {
   final Future<VideoTaskService> Function() video;
   final ProductionResultService results;
   final EditingSessions? editingSessions;
-  final TranscriptionService? transcription;
+  final TranscriptionRuntime? transcription;
 
   /// 渠道私域素材认证；宿主不提供时 `assets certify` 返回 unavailable。
   final ProviderAssetService? assets;
-  final PanoramaService panorama;
+  final PanoramaAccess panorama;
   app.AppDatabase get database => canvas.library.database;
 
+  NovelQueries get workQueries => LocalNovelQueries(database);
+  LocalAssetQueries get assetQueries => LocalAssetQueries(database);
+  LocalWorkAssets workAssets(String workId) =>
+      LocalWorkAssets(database, localWorkRef(workId));
+  LocalAssetCommands get assetCommands => LocalAssetCommands(canvas.library);
+
+  ProductionCanvasQueries get canvasQueries =>
+      LocalProductionCanvasQueries(localWorkRef(canvas.novelId), canvas.shots);
+
+  Future<ProductionClipRow?> _clip(String id) {
+    final work = localWorkRef(canvas.novelId);
+    return LocalStoryboardQueries(
+      work,
+      canvas.shots,
+    ).getClip((work: work, clipId: id));
+  }
+
   Future<CanvasNode> nodeForClip(String id) async {
-    final clip = await canvas.shots.getShot(id);
+    final work = localWorkRef(canvas.novelId);
+    final clipRef = (work: work, clipId: id);
+    final clip = await _clip(id);
     if (clip == null) {
       throw const ToolOperationException(
         'not_found',
         'The production clip does not exist.',
       );
     }
-    await canvas.shots.requireEpisode(clip.episodeId);
-    final canvasId = clip.episodeId.isEmpty
-        ? (await canvas.ensureCanvas('')).id
-        : (await canvas.db.screenplayDao.getEpisode(clip.episodeId))!.canvasId;
-    if (canvasId == null) {
+    final entry = clip.episodeId.isEmpty
+        ? await canvas.ensureCanvas('')
+        : await canvasQueries.forEpisode((
+            work: work,
+            episodeId: clip.episodeId,
+          ));
+    if (entry == null) {
       throw const ToolOperationException(
         'failed_precondition',
         'The production canvas has not been created.',
       );
     }
-    final node = (await canvas.db.canvasDao.getNodesByCanvas(
-      canvasId,
-    )).where((n) => n.clipId == id).firstOrNull;
+    final node = await canvasQueries.clipNode(clipRef);
     if (node == null) {
       throw const ToolOperationException(
         'not_found',
@@ -216,7 +231,7 @@ class ProductionToolHost {
         'The file contents do not match the media type.',
       );
     }
-    final owner = await database.assetDao.findByPath(file.path);
+    final owner = await assetQueries.findFileOwner(file.path);
     if (owner?.novelId != null && owner!.novelId != canvas.novelId) {
       throw const ToolPermissionException(
         'permission_denied',
@@ -309,34 +324,29 @@ class ProductionToolHost {
     try {
       if (draftTaskId != null) {
         final node = await canvas.requireNode(nodeId);
-        final source = await database.generationTaskDao.getById(draftTaskId);
-        if (source == null ||
-            source.novelId != canvas.novelId ||
-            source.sourceType != 'production_clip' ||
-            source.sourceId != node.clipId) {
+        final clipId = node.clipId;
+        if (clipId == null ||
+            await canvas.generationTasks.get(
+                  draftTaskId,
+                  clipId: clipId,
+                  kind: app.GenerationKind.video,
+                ) ==
+                null) {
           throw const ToolOperationException(
             'not_found',
             'The draft task does not belong to this clip.',
           );
         }
         return _DraftCompletionPreview(
-          await (await video()).inspectDraftCompletion(source.id),
+          await canvas
+              .videoGenerationQueriesWith(video)
+              .inspectDraft(clipId, draftTaskId),
         );
       }
       return await switch (kind) {
-        'image' => ProductionImageGenerateOrchestrator().preview(
-          canvas,
-          nodeId,
-        ),
-        'audio' => ProductionAudioGenerateOrchestrator().preview(
-          canvas,
-          nodeId,
-        ),
-        'video' => ProductionGenerateOrchestrator().preview(
-          canvas,
-          nodeId,
-          draft: draft,
-        ),
+        'image' => canvas.imageGenerationQueries.preview(nodeId),
+        'audio' => canvas.audioQueries.preview(nodeId),
+        'video' => canvas.videoGenerationQueries.preview(nodeId, draft: draft),
         _ => throw const FormatException('Unknown generation kind'),
       };
     } on VideoException catch (error) {
@@ -368,10 +378,11 @@ class ProductionToolHost {
         'provider_id': providerId,
         'draft': draft,
         'request': request.toJson(),
+        'input_versions': value.inputVersions,
         'inputs': [
           for (final input in inputs)
             {
-              'path': input.file.path,
+              'asset_id': input.assetId,
               'role': input.role.name,
               'mime_type': input.mimeType,
             },
@@ -407,11 +418,20 @@ class ProductionToolHost {
   }
 
   Future<Map<String, dynamic>> summary(app.GenerationTask task) async {
-    final clip = await canvas.shots.getShot(task.sourceId);
+    if (task.novelId != canvas.novelId ||
+        task.sourceType != 'production_clip') {
+      throw const ToolOperationException(
+        'not_found',
+        'Production task not found.',
+      );
+    }
+    final clip = await _clip(task.sourceId);
     String? draftBlockedReason = 'not_draft';
     if (task.kind == app.GenerationKind.video && task.draft) {
       try {
-        await (await video()).inspectDraftCompletion(task.id);
+        await canvas
+            .videoGenerationQueriesWith(video)
+            .inspectDraft(task.sourceId, task.id);
         draftBlockedReason = null;
       } on VideoException catch (error) {
         draftBlockedReason = error.field ?? error.code.name;
@@ -471,8 +491,7 @@ class ProductionToolHost {
       );
     }
     return runTranscriptionCommand(
-      service: service,
-      canvas: canvas,
+      access: service.forWork(localWorkRef(canvas.novelId)),
       context: context,
       operations: operations,
       callId: callId,
@@ -497,19 +516,35 @@ class ProductionToolHost {
             operation['error_code'] != 'polling_interrupted')) {
       return operation;
     }
-    final task = await database.generationTaskDao.getById(id);
+    final access = transcription?.forWork(localWorkRef(canvas.novelId));
+    final task = await access?.queries.task(id);
     final request = task?.requestJson;
-    if (task == null ||
-        task.novelId != canvas.novelId ||
-        request is! app.TranscriptionGenerationRequest) {
+    if (task == null || request is! app.TranscriptionGenerationRequest) {
       return operation;
+    }
+    final sourceNodeId = request.nodeId;
+    final target = operation['target_path'];
+    if (target is! String) {
+      return operation;
+    }
+    if (sourceNodeId == null) {
+      if (operation['kind'] != 'assets.transcribe' ||
+          target != '/assets/${request.assetId}') {
+        return operation;
+      }
+    } else {
+      final episode = request.episodeId ?? operation['episode_id'];
+      if (operation['kind'] != 'production.transcribe' ||
+          episode is! String ||
+          target != productionNodePath(episode, sourceNodeId)) {
+        return operation;
+      }
     }
     final result = {...operation}
       ..remove('error')
       ..remove('error_code');
     if (task.status == app.GenerationTaskStatus.completed) {
       final nodeId = task.providerState?['node_id'] as String?;
-      final target = operation['target_path'] as String;
       final nodePath = nodeId == null
           ? null
           : target.replaceRange(target.lastIndexOf('/') + 1, null, nodeId);
@@ -641,7 +676,13 @@ class ProductionToolHost {
     final target =
         '${await canvas.shots.isCanvasWork ? '/production' : ''}/clips/$clipId';
     final node = await nodeForClip(clipId);
-    final clip = (await canvas.shots.getShot(clipId))!;
+    final clip = await _clip(clipId);
+    if (clip == null) {
+      throw const ToolOperationException(
+        'not_found',
+        'The production clip does not exist.',
+      );
+    }
     if (clip.kind != kind) {
       throw const FormatException(
         'The generation action does not match the clip kind',
@@ -710,7 +751,7 @@ class ProductionToolHost {
     Future<void>? cancelling;
     Future<void> cancel(String id) async {
       try {
-        final task = await database.generationTaskDao.getById(id);
+        final task = await canvas.generationTasks.get(id, clipId: clipId);
         if (task == null) {
           if (!cancelled.isCompleted) {
             cancelled.complete({
@@ -723,9 +764,12 @@ class ProductionToolHost {
         }
         final decision = await results.requestCancellation(task.id);
         if (task.kind == app.GenerationKind.image) {
-          await images.cancel(task.id);
+          await canvas.imageGenerationCommands(images).cancel(clipId, task.id);
         }
-        final current = (await database.generationTaskDao.getById(task.id))!;
+        final current = (await canvas.generationTasks.get(
+          task.id,
+          clipId: clipId,
+        ))!;
         if (!decision.accepted && !current.status.isTerminal) {
           return;
         }
@@ -772,56 +816,44 @@ class ProductionToolHost {
     Future<app.GenerationTask?> generate() async {
       operation.checkCancelled();
       switch (frozen) {
-        case ProductionImagePreview(:final request):
-          taskId = await images.submit(
-            novelId: canvas.novelId,
-            sourceType: 'production_clip',
-            sourceId: clipId,
-            request: request,
-            onPrepared: prepared,
-            onFailure: (diagnostic, code) {
-              failure = {'error': diagnostic, 'error_code': ?code};
-            },
-          );
-        case ProductionAudioPreview(:final request):
-          taskId = await audio.submit(
-            novelId: canvas.novelId,
-            sourceType: 'production_clip',
-            sourceId: clipId,
-            request: request,
-            onPrepared: prepared,
-          );
-        case ProductionPreview(
-          :final request,
-          :final providerId,
-          :final inputs,
-          :final draft,
-        ):
-          final video = await this.video();
-          operation.checkCancelled();
-          final id = await video.create(
-            novelId: canvas.novelId,
-            sourceType: 'production_clip',
-            sourceId: clipId,
-            providerId: providerId,
-            request: request,
-            inputs: inputs,
-            draft: draft,
-          );
-          await prepared(id);
-          if (!operation.cancellation.isCancellationRequested) {
-            await video.submit(id, acknowledgeReferenceUpload: true);
-            await video.start();
+        case final ProductionImagePreview preview:
+          if (preview.sourceId != clipId) {
+            throw const StoryboardException('source_missing');
           }
+          taskId = await canvas
+              .imageGenerationCommands(images)
+              .submit(
+                preview,
+                onPrepared: prepared,
+                onFailure: (diagnostic, code) {
+                  failure = {'error': diagnostic, 'error_code': ?code};
+                },
+              );
+        case final ProductionAudioPreview preview:
+          taskId = await canvas
+              .audioCommands(audio)
+              .submit(clipId, preview, onPrepared: prepared);
+        case final ProductionPreview preview:
+          taskId = await canvas
+              .videoGenerationCommands(video, results)
+              .submit(
+                clipId,
+                preview,
+                acknowledgeReferenceUpload: true,
+                beforeCreate: operation.checkCancelled,
+                onPrepared: prepared,
+                cancelled: () => operation.cancellation.isCancellationRequested,
+              );
         case _DraftCompletionPreview(:final source):
-          final video = await this.video();
-          operation.checkCancelled();
-          final id = await video.createDraftCompletion(source.id);
-          await prepared(id);
-          if (!operation.cancellation.isCancellationRequested) {
-            await video.submit(id);
-            await video.start();
-          }
+          taskId = await canvas
+              .videoGenerationCommands(video, results)
+              .completeDraft(
+                clipId,
+                source.id,
+                beforeCreate: operation.checkCancelled,
+                onPrepared: prepared,
+                cancelled: () => operation.cancellation.isCancellationRequested,
+              );
         default:
           throw StateError('Unknown generation preview');
       }
@@ -831,14 +863,16 @@ class ProductionToolHost {
         return null;
       }
       final stream = updates = StreamIterator(
-        database.generationTaskDao.watchTask(taskId!),
+        canvas.generationTasks.watchTask(taskId!, clipId: clipId),
       );
       while (await stream.moveNext()) {
         final task = stream.current;
-        if (task != null &&
-            (task.status.isTerminal ||
-                task.status == app.GenerationTaskStatus.action_required ||
-                task.status == app.GenerationTaskStatus.submission_unknown)) {
+        if (task == null) {
+          throw const StoryboardException('source_missing');
+        }
+        if (task.status.isTerminal ||
+            task.status == app.GenerationTaskStatus.action_required ||
+            task.status == app.GenerationTaskStatus.submission_unknown) {
           return task;
         }
       }
@@ -858,7 +892,7 @@ class ProductionToolHost {
     } on VideoException catch (error) {
       final task = taskId == null
           ? null
-          : await database.generationTaskDao.getById(taskId!);
+          : await canvas.generationTasks.get(taskId!, clipId: clipId);
       return {
         if (task != null) ...await summary(task),
         'ok': false,
@@ -910,7 +944,7 @@ class ProductionToolHost {
     final nodeIds = _parsePreviewNodeIds(options['node_ids']);
     final bounds = _parsePreviewBounds(options['bounds']);
 
-    final isCanvasWork = canvas.shots.contentKind == contentKindCanvas;
+    final isCanvasWork = await canvas.shots.isCanvasWork;
     final String canvasId;
     if (isCanvasWork) {
       if (options.containsKey('episode_id')) {
@@ -926,28 +960,28 @@ class ProductionToolHost {
         throw const FormatException('episode_id must be a non-empty string.');
       }
       final episodeId = rawEpisodeId.trim();
+      final CanvasEntry? entry;
       try {
-        await canvas.shots.requireEpisode(episodeId);
+        entry = await canvasQueries.forEpisode((
+          work: localWorkRef(canvas.novelId),
+          episodeId: episodeId,
+        ));
       } on StoryboardException catch (error) {
+        if (error.code == 'invalid_reference') {
+          throw const ToolOperationException(
+            'failed_precondition',
+            'Target canvas is not a production canvas.',
+          );
+        }
         throw ToolOperationException(
           error.code == 'not_found' ? 'not_found' : 'failed_precondition',
           'Episode not found or invalid (${error.reason}).',
         );
       }
-      final episode = await canvas.db.screenplayDao.getEpisode(episodeId);
-      final entry = episode?.canvasId == null
-          ? null
-          : await canvas.db.canvasDao.getCanvasById(episode!.canvasId!);
       if (entry == null) {
         throw const ToolOperationException(
           'not_found',
           'Production canvas has not been created for this episode.',
-        );
-      }
-      if (entry.kind != canvasKindProduction) {
-        throw const ToolOperationException(
-          'failed_precondition',
-          'Target canvas is not a production canvas.',
         );
       }
       canvasId = entry.id;

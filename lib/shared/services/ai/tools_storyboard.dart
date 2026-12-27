@@ -1,7 +1,8 @@
 // 职责: 执行制片片段根集合的静态资源工具读写。
 // 关联文件:
 //   lib/shared/services/ai/tools.dart
-//   lib/shared/services/storyboard/service.dart
+//   lib/shared/services/storyboard/queries.dart
+//   lib/shared/services/storyboard/commands.dart
 //   lib/shared/services/storyboard/edit_orchestrator.dart
 // 遵循的 Rules:
 //   .agents/rules/ai-calling.md
@@ -19,6 +20,14 @@ extension _StoryboardTools on _AiToolManagerScreenplayMixin {
       _contentService.database,
       contentKind: _targetContentKind,
     );
+    final work = _work;
+    final queries = LocalStoryboardQueries(work, service);
+    late final commands = LocalStoryboardCommands(
+      _contentService.forNovel(work.workId),
+      service,
+      workingOverlayService,
+    );
+    ProductionClipRef clipRef(String id) => (work: work, clipId: id);
     final canvasWork = _targetContentKind == contentKindCanvas;
     try {
       Map<String, dynamic> data(ProductionClipRow row) => {
@@ -87,16 +96,13 @@ extension _StoryboardTools on _AiToolManagerScreenplayMixin {
         final episodeId = parsed.queryParameters['episode_id'];
         final rows = <ProductionClipRow>[];
         if (canvasWork) {
-          rows.addAll(await service.episodeClips(''));
+          rows.addAll(await queries.episodeClips(_episodeRef('')));
         } else if (sceneId != null) {
-          final scene = await service.requireScene(sceneId);
-          if (episodeId != null && episodeId != scene.episodeId) {
-            throw const StoryboardException('source_missing');
-          }
-          rows.addAll(await service.sceneShots(sceneId));
+          rows.addAll(
+            await queries.sceneShots(_sceneRef(sceneId), episodeId: episodeId),
+          );
         } else if (episodeId != null) {
-          await service.requireEpisode(episodeId);
-          rows.addAll(await service.episodeClips(episodeId));
+          rows.addAll(await queries.episodeClips(_episodeRef(episodeId)));
         } else {
           final root = await _screenplayQueries.getRoot(_work);
           if (root == null) {
@@ -106,7 +112,7 @@ extension _StoryboardTools on _AiToolManagerScreenplayMixin {
               in await _screenplayQueries.getEpisodesOfScreenplay(
                 _screenplayRef(root.id),
               )) {
-            rows.addAll(await service.episodeClips(episode.id));
+            rows.addAll(await queries.episodeClips(_episodeRef(episode.id)));
           }
         }
         final filtered = _applyListingFilters(
@@ -138,6 +144,23 @@ extension _StoryboardTools on _AiToolManagerScreenplayMixin {
               turnId: _currentToolExecutionContext?.sourceTurnId,
               tool: operation.tool.name,
             );
+      Optional<T> field<T>(Map<String, dynamic> values, String key) =>
+          values.containsKey(key)
+          ? Optional.present(values[key] as T)
+          : const Optional.absent();
+      ClipChanges changes(Map<String, dynamic> values) => ClipChanges(
+        title: field(values, 'title'),
+        prompt: field(values, 'prompt'),
+        styleSelection: field(values, 'style_selection'),
+        providerId: field(values, 'provider_id'),
+        modelId: field(values, 'model_id'),
+        referenceMode: field(values, 'reference_mode'),
+        durationMs: field(values, 'duration_ms'),
+        generateAudio: field(values, 'generate_audio'),
+        ratio: field(values, 'ratio'),
+        resolution: field(values, 'resolution'),
+      );
+
       Future<void> validateStyle(String kind) async {
         if (!fields.containsKey('style_selection')) {
           return;
@@ -151,7 +174,10 @@ extension _StoryboardTools on _AiToolManagerScreenplayMixin {
           fields['style_selection'] as String?,
         );
         if (choice case PresetProductionStyle() || CustomProductionStyle()) {
-          await (await _productionStyleService()).requireStyle(choice.stored!);
+          final styles = LocalStoryboardStyleQueries(
+            await _productionStyleService(),
+          );
+          await styles.requireStyle(work, choice.stored!);
         }
       }
 
@@ -166,7 +192,8 @@ extension _StoryboardTools on _AiToolManagerScreenplayMixin {
           );
         }
         final host = await build();
-        if (!identical(host.canvas.db, service.database)) {
+        if (host.canvas.novelId != work.workId ||
+            !identical(host.canvas.db, service.database)) {
           throw const ToolPermissionException(
             'permission_denied',
             'Cross-work production editing is unavailable.',
@@ -192,27 +219,32 @@ extension _StoryboardTools on _AiToolManagerScreenplayMixin {
             .toList();
         if (inputs.isNotEmpty) {
           final host = await productionHost();
-          final row = await host.canvas.createClipWithInputs(
-            overlay: workingOverlayService,
-            sceneId: sceneId,
-            episodeId: episodeId,
-            values: values,
-            inputs: inputs,
-            origin: origin,
-          );
+          final row = await host.canvas
+              .inputCommands(workingOverlayService)
+              .createClipWithInputs(
+                sceneId: sceneId,
+                episodeId: episodeId,
+                values: values,
+                inputs: inputs,
+                origin: origin,
+              );
           return changeSummary(row, 'created', fields);
         }
-        final row = await StoryboardEditOrchestrator().create(
-          service: service,
-          overlay: workingOverlayService,
-          sceneId: sceneId,
-          episodeId: episodeId,
-          values: values,
+        final row = await commands.create(
+          work,
+          scene: sceneId == null ? null : _sceneRef(sceneId),
+          episode: episodeId == null ? null : _episodeRef(episodeId),
+          kind: values['kind'] as String? ?? 'video',
+          characterId: values['character_id'] as String?,
+          locationId: values['location_id'] as String?,
+          itemId: values['item_id'] as String?,
+          changes: changes(values),
           origin: origin,
         );
         return changeSummary(row, 'created', fields);
       }
-      var row = await service.getShot(parsed.locator('clip_id')!);
+      final target = clipRef(parsed.locator('clip_id')!);
+      final row = await queries.getClip(target);
       if (row == null) {
         return _resourceError(
           parsed.displayPath,
@@ -223,7 +255,7 @@ extension _StoryboardTools on _AiToolManagerScreenplayMixin {
       if (operation.tool == _ResourceTool.read) {
         final detail = {
           ...data(row),
-          'inputs': await service.inputSnapshot(row.id),
+          'inputs': [for (final input in row.inputs) input.toJson()],
         };
         return parsed.hasField ? {'value': detail[parsed.field]} : detail;
       }
@@ -266,21 +298,36 @@ extension _StoryboardTools on _AiToolManagerScreenplayMixin {
           final referencedIds = prompt.references
               .map((ref) => ref.inputId)
               .toSet();
-          await host.canvas.validateInputs(
-            node: await host.nodeForClip(row.id),
-            values: {...service.snapshot(row), ...values},
-            inputs: row.inputs
-                .where((input) => referencedIds.contains(input.id))
-                .toList(),
-            origin: origin,
-          );
+          await host.canvas
+              .inputCommands(workingOverlayService)
+              .validate(
+                host.canvas.inputTarget(await host.nodeForClip(row.id)),
+                values: {...service.snapshot(row), ...values},
+                inputs: row.inputs
+                    .where((input) => referencedIds.contains(input.id))
+                    .toList(),
+                origin: origin,
+              );
         }
       }
+      Future<ProductionClipRow> update() {
+        final sceneId = values['scene_id'] as String?;
+        return commands.update(
+          target,
+          changes: changes(values),
+          scene: values.containsKey('scene_id')
+              ? Optional.present(sceneId == null ? null : _sceneRef(sceneId))
+              : const Optional.absent(),
+          sortOrder: field(values, 'sort_order'),
+          origin: origin,
+        );
+      }
+
       if (values.containsKey('inputs') ||
           values.containsKey('adopted_asset_id')) {
         final host = await productionHost();
         final node = await host.nodeForClip(row.id);
-        return await service.write('AI_INPUTS', row.id, () async {
+        return await _withWorkingChangeTransaction(() async {
           if (values.containsKey('inputs')) {
             final inputs = <ProductionInput>[];
             for (final value in values.remove('inputs') as List) {
@@ -292,30 +339,25 @@ extension _StoryboardTools on _AiToolManagerScreenplayMixin {
             }
             final selected = values.remove('adopted_asset_id');
             final hasSelected = fields.containsKey('adopted_asset_id');
-            await host.canvas.saveDraft(
-              nodeId: node.id,
-              values: {...service.snapshot(row!), ...values},
-              inputs: inputs,
-              overlay: workingOverlayService,
-              origin: origin,
-            );
+            await host.canvas
+                .inputCommands(workingOverlayService)
+                .saveDraft(
+                  host.canvas.inputTarget(node),
+                  values: values,
+                  inputs: inputs,
+                  origin: origin,
+                );
             if (hasSelected) {
-              await host.adopt(row!.id, selected as String?);
+              await host.adopt(row.id, selected as String?);
             }
           } else {
             final selected = values.remove('adopted_asset_id') as String?;
             if (values.isNotEmpty) {
-              row = await StoryboardEditOrchestrator().moveOrSave(
-                service: service,
-                overlay: workingOverlayService,
-                shotId: row!.id,
-                values: values,
-                origin: origin,
-              );
+              await update();
             }
-            await host.adopt(row!.id, selected);
+            await host.adopt(row.id, selected);
           }
-          final current = (await service.getShot(node.clipId!))!;
+          final current = (await queries.getClip(target))!;
           return changeSummary(
             current,
             changed,
@@ -324,21 +366,70 @@ extension _StoryboardTools on _AiToolManagerScreenplayMixin {
           );
         });
       }
-      row = await StoryboardEditOrchestrator().moveOrSave(
-        service: service,
-        overlay: workingOverlayService,
-        shotId: row.id,
-        values: values,
-        origin: origin,
-      );
+      final saved = edit == null
+          ? await update()
+          : await _withWorkingChangeTransaction(() async {
+              final latest = await queries.getClip(target);
+              if (latest == null ||
+                  service.snapshot(latest)[parsed.field] !=
+                      service.snapshot(row)[parsed.field]) {
+                throw WorkingOverlayConflictException(
+                  resourcePath: parsed.displayPath,
+                  resourceId: row.id,
+                );
+              }
+              return update();
+            });
       return changeSummary(
-        row,
+        saved,
         changed,
         edit == null ? fields : {parsed.field!: values[parsed.field]},
         matchCount: matchCount,
       );
     } on ToolOperationException catch (error) {
       return {'ok': false, 'error_code': error.code, 'error': error.message};
+    } on AudioException catch (e) {
+      final field = switch (e.code) {
+        'audio_reference_count' || 'audio_reference_mixed' => 'inputs',
+        'invalid_config' => 'model_id',
+        _ => null,
+      };
+      if (field == null) {
+        rethrow;
+      }
+      return _resourceValidationResult(
+        parsed,
+        operation.tool,
+        [_ResourceInputIssue(e.code, field: field)],
+        error: _resourceError(
+          parsed.displayPath,
+          ToolErrorCode.invalid_argument,
+          e.detail ??
+              'Choose an audio model supported by the selected provider.',
+        ),
+      );
+    } on AssetAdoptionException catch (e) {
+      const field = 'adopted_asset_id';
+      final error = _resourceError(
+        parsed.displayPath,
+        ToolErrorCode.invalid_argument,
+        e.detail!,
+        hint:
+            'Use Run assets list/read to find an id matching the clip kind. '
+            'If you only have a file, use Create on the current canvas nodes '
+            'with type=media and path, then use its ref_id as adopted_asset_id. '
+            'Do not write a path, node ID or clip ID.',
+      );
+      // Codemode 保留 recovery，不转发完整的字段校验列表。
+      error['recovery'] = {
+        'field': field,
+        'reason': e.issue,
+        'tool': 'Run',
+        'input': {'command': 'assets', 'subcommand': 'list'},
+      };
+      return _resourceValidationResult(parsed, operation.tool, [
+        _ResourceInputIssue(e.issue, field: field),
+      ], error: error);
     } on StoryboardException catch (e) {
       final (field, message) = switch ((e.code, e.field)) {
         ('invalid_config', 'model') => (
@@ -360,7 +451,7 @@ extension _StoryboardTools on _AiToolManagerScreenplayMixin {
         ),
         ('invalid_config', 'reference_mode') => (
           'reference_mode',
-          'Use reference or first_last_frame for reference_mode.',
+          'Use reference or first_last_frame. Video clips also accept video_edit and video_extend when supported by the model.',
         ),
         ('invalid_config', 'duplicate') => (
           'inputs',

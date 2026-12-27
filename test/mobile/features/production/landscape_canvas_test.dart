@@ -1,4 +1,4 @@
-// 职责: 验证移动横屏共享画布手势，以及生成和文本节点的侧边编辑面板。
+// 职责: 验证移动画布竖屏/横屏触控手势、底部/侧边编辑弹层与规格面板适配。
 // 关联文件:
 //   lib/shared/widgets/production/region.dart
 //   lib/shared/widgets/production/board.dart
@@ -321,6 +321,59 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets(
+    'custom video audio can return to default within the mobile sheet',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(800, 380);
+      addTearDown(tester.view.reset);
+      final audio = ValueNotifier<bool?>(null);
+      addTearDown(audio.dispose);
+      await tester.pumpWidget(
+        directorTestApp(
+          ProductionPlatformScope(
+            adapter: const MobileProductionPlatformAdapter(),
+            child: Center(
+              child: ValueListenableBuilder(
+                valueListenable: audio,
+                builder: (context, value, _) => ProductionSpecPill(
+                  ratios: const ['16:9'],
+                  resolutions: const ['720P'],
+                  ratio: '16:9',
+                  resolution: '720P',
+                  audio: value,
+                  onAudio: (value) => audio.value = value,
+                  onAudioDefault: () => audio.value = null,
+                  onChanged: ({ratio, resolution}) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(ProductionSpecPill));
+      await tester.pumpAndSettle();
+      for (final (label, expected) in [
+        ('Audio off', false),
+        ('Audio on', true),
+        ('Default', null),
+      ]) {
+        final option = find.descendant(
+          of: find.byType(ProductionSpecPanel),
+          matching: find.text(label),
+        );
+        await tester.ensureVisible(option);
+        await tester.pumpAndSettle();
+        await tester.tap(option);
+        await tester.pumpAndSettle();
+        expect(audio.value, expected);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
   testWidgets('all Bach specs remain reachable at 640×320 with large text', (
     tester,
   ) async {
@@ -380,6 +433,178 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
   });
+
+  testWidgets(
+    'portrait canvas opens bottom sheets for composer, menu, text view and asset picker',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 780);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final main = AppDatabase.forTest(NativeDatabase.memory());
+      final db = NovelContentDatabase.forTest(NativeDatabase.memory());
+      final library = MediaLibraryService(
+        main,
+        MediaService(FfmpegRunner()),
+        Directory.systemTemp,
+      );
+      const id = 'portrait-mobile-canvas';
+      const path = 'memory:portrait-mobile-canvas';
+      await ScreenplayService(db).createCanvasStructure();
+      await main.novelDao.create(
+        id: id,
+        title: 'Portrait mobile canvas',
+        description: '',
+        contentKind: contentKindCanvas,
+        contentDatabasePath: path,
+      );
+      final novel = (await main.novelDao.get(id))!;
+      final service = ProductionCanvasService(
+        StoryboardService(db, contentKind: contentKindCanvas),
+        library,
+        id,
+      );
+      final canvas = await service.ensureCanvas('');
+      final notes = await service.addText(
+        canvas.id,
+        title: 'Portrait notes',
+        content: 'Initial note',
+      );
+      final image = await service.addImage(canvas.id);
+      await service.move(notes.id, 40, 120);
+      await service.move(image.id, 40, 380);
+
+      try {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              appDatabaseProvider.overrideWithValue(main),
+              appSettingsDatabaseProvider.overrideWithValue(main),
+              novelContentDatabaseProvider(path).overrideWithValue(db),
+              mediaLibraryServiceProvider.overrideWithValue(library),
+              appBackgroundActiveProvider.overrideWithValue(false),
+            ],
+            child: directorTestApp(
+              ProductionHistoryRegion(
+                novel: novel,
+                episodeId: '',
+                child: ProductionCanvasRegion(
+                  platform: const MobileProductionPlatformAdapter(),
+                  novel: novel,
+                  episodeId: '',
+                  registerFlush: (_) {},
+                  sceneActions: ProductionSceneActions(
+                    openDirector: (_, {canvas}) async {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final board = find.byType(flow.NodeFlowEditor<String, String>);
+        final editor = tester.widget<flow.NodeFlowEditor<String, String>>(
+          board,
+        );
+        Offset point(String nodeId) {
+          final node = editor.controller.getNode(nodeId)!;
+          return tester.getTopLeft(board) +
+              editor.controller.viewport
+                  .toScreen(
+                    flow.GraphPosition(
+                      node.position.value + const Offset(14, 14),
+                    ),
+                  )
+                  .offset;
+        }
+
+        await tester.tapAt(point(image.id));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('production-open-composer')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(BottomSheet), findsOneWidget);
+        expect(find.byType(ProductionImageComposer), findsOneWidget);
+        expect(
+          tester.getSize(find.byType(ProductionImageComposer)).width,
+          lessThanOrEqualTo(360),
+        );
+        tester.view.viewInsets = const FakeViewPadding(bottom: 240);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        tester.view.resetViewInsets();
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+
+        await tester.longPressAt(point(notes.id));
+        await tester.pumpAndSettle();
+        expect(find.byType(BottomSheet), findsOneWidget);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byTooltip('Asset library'));
+        await tester.pumpAndSettle();
+        expect(find.byType(BottomSheet), findsOneWidget);
+        expect(find.byType(ProductionAssetPicker), findsOneWidget);
+        expect(find.byType(VerticalDivider), findsNothing);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+        await tester.runAsync(() async {
+          await db.close();
+          await main.close();
+        });
+      }
+    },
+  );
+
+  testWidgets(
+    'all Bach specs fit cleanly in a portrait bottom sheet at 360x780',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 780);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final bach = videoModelsCatalog['Bach-1.0-Pro']!;
+      final audio = ValueNotifier(bach.requestDefaults.audio!);
+      addTearDown(audio.dispose);
+      await tester.pumpWidget(
+        directorTestApp(
+          ProductionPlatformScope(
+            adapter: const MobileProductionPlatformAdapter(),
+            child: Center(
+              child: ValueListenableBuilder(
+                valueListenable: audio,
+                builder: (context, value, _) => ProductionSpecPill(
+                  ratios: bach.capabilities.ratios.toList(),
+                  resolutions: bach.capabilities.resolutions.toList(),
+                  ratio: '16:9',
+                  resolution: '1080p',
+                  audio: value,
+                  onAudio: (value) => audio.value = value,
+                  onChanged: ({ratio, resolution}) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('16:9 · 1080P · '));
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(find.byType(ProductionRatioBox), findsNWidgets(7));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
 
   testWidgets('mobile preview opens audio paused and honors video autoplay', (
     tester,

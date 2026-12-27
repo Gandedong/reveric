@@ -74,7 +74,11 @@ Map<String, dynamic> providerModelResource(
     'provider_id': provider.id,
     'kind': kind,
     'available': reason == null,
-    'capabilities_known': capabilities != null,
+    'capabilities_known':
+        capabilities != null && capabilities['generic'] != true,
+    if (capabilities?['generic'] == true)
+      'capabilities_reason':
+          'Generic protocol options. Model-specific limits are checked by the provider.',
     // 渠道型号 ID 各异，目录 ID 让 Agent 按统一型号选择提示词格式。
     if (kind == 'video')
       'catalog_model_id': lookupVideoChannelModel(
@@ -139,13 +143,15 @@ Map<String, dynamic>? _image(AiProvider provider, String model) {
 }
 
 Map<String, dynamic>? _video(AiProvider provider, String model) {
-  final channel = resolveVideoModel(provider, model);
+  final channel = videoModelOptions(provider, model);
+  final generic = resolveVideoModel(provider, model) == null;
   if (channel == null) {
     return null;
   }
   final caps = channel.capabilities;
   final kinds = caps.references.keys.toSet();
   return {
+    'generic': generic,
     'capabilities': {
       'modes': caps.modes
           .where(
@@ -160,7 +166,8 @@ Map<String, dynamic>? _video(AiProvider provider, String model) {
                     caps.frameRoles.contains(VideoInputRole.first_frame) &&
                         caps.frameRoles.contains(VideoInputRole.last_frame),
                   VideoMode.reference => kinds.isNotEmpty,
-                  VideoMode.video_edit || VideoMode.video_extend => false,
+                  VideoMode.video_edit || VideoMode.video_extend =>
+                    kinds.contains(VideoMediaKind.video),
                 },
           )
           .map((mode) => mode.name)
@@ -170,6 +177,10 @@ Map<String, dynamic>? _video(AiProvider provider, String model) {
       'durations': channel.durations.toList(),
       if (channel.maxDurationByResolution.isNotEmpty)
         'max_duration_by_resolution': channel.maxDurationByResolution,
+      if (caps.modes.contains(VideoMode.video_edit))
+        'min_edit_source_duration_ms': ?caps.minEditSourceDurationMs,
+      if (caps.modes.contains(VideoMode.video_extend))
+        'supports_extension_references': caps.supportsExtensionReferences,
       'supports_draft': channel.capabilities.draft != null,
       if (channel.capabilities.draft != null)
         'draft': {
@@ -184,7 +195,7 @@ Map<String, dynamic>? _video(AiProvider provider, String model) {
           ...kinds.map((kind) => 'reference_${kind.name}'),
       ],
       'max_middle_frames': caps.maxMiddleFrames,
-      'max_references': caps.maxReferences,
+      'max_references': generic ? null : caps.maxReferences,
       'max_prompt_characters': caps.maxPromptCharacters,
       'supports_audio_only_reference': caps.supportsAudioOnlyReference,
       'supports_last_frame_only': caps.supportsLastFrameOnly,
@@ -198,7 +209,7 @@ Map<String, dynamic>? _video(AiProvider provider, String model) {
         for (final entry in caps.references.entries)
           if (kinds.contains(entry.key))
             entry.key.name: {
-              'max_count': entry.value.maxCount,
+              'max_count': generic ? null : entry.value.maxCount,
               'mime_types': entry.value.mimeTypes?.toList(),
               'max_size_mb': entry.value.maxSizeMb,
               'exclusive_max_size': entry.value.exclusiveMaxSize,
@@ -219,6 +230,11 @@ Map<String, dynamic>? _video(AiProvider provider, String model) {
       },
     },
     'defaults': {
+      if (generic) ...{
+        'resolution': channel.resolutions.first,
+        'ratio': channel.ratios.first,
+        'duration': 5,
+      },
       'audio': channel.requestDefaults.audio,
       'prompt_extend': channel.requestDefaults.promptExtend,
     },
@@ -226,7 +242,7 @@ Map<String, dynamic>? _video(AiProvider provider, String model) {
 }
 
 Map<String, dynamic>? _audio(AiProvider provider, String model) {
-  final channel = lookupAudioChannelModel(
+  final channel = audioModelOptions(
     provider.type,
     model,
     providerId: provider.id,
@@ -236,6 +252,7 @@ Map<String, dynamic>? _audio(AiProvider provider, String model) {
   }
   final caps = channel.capabilities;
   return {
+    'generic': channel.isUnlisted,
     'capabilities': {
       'speech': caps.speech,
       'requires_voice': caps.requiresVoice,
@@ -258,7 +275,9 @@ Map<String, dynamic>? _audio(AiProvider provider, String model) {
         AudioProtocol.atlascloud_audio => [
           channel.requestDefaults.responseFormat!,
         ],
-        AudioProtocol.moss_audio || AudioProtocol.mimo_tts => ['mp3', 'wav'],
+        AudioProtocol.openai_speech ||
+        AudioProtocol.moss_audio ||
+        AudioProtocol.mimo_tts => ['mp3', 'wav'],
         AudioProtocol.minimax_music => ['mp3'],
         AudioProtocol.openrouter_speech => ['pcm', 'mp3'],
         AudioProtocol.new_api_speech =>
@@ -267,9 +286,11 @@ Map<String, dynamic>? _audio(AiProvider provider, String model) {
       'references': {
         for (final entry in caps.references.entries)
           entry.key: {
-            'max_count': entry.value.maxCount,
+            'max_count': channel.isUnlisted && entry.value.maxCount == 0
+                ? null
+                : entry.value.maxCount,
             'mime_types': entry.value.mimeTypes.toList(),
-            'max_bytes': entry.value.maxBytes,
+            'max_bytes': channel.isUnlisted ? null : entry.value.maxBytes,
             'max_duration_ms': entry.value.maxDurationMs,
           },
       },
@@ -279,11 +300,12 @@ Map<String, dynamic>? _audio(AiProvider provider, String model) {
 }
 
 Map<String, dynamic>? _asr(AiProvider provider, String modelId) {
-  final model = lookupAsrModel(provider.type, modelId);
+  final model = resolveAsrModel(provider.type, modelId);
   if (model == null) {
     return null;
   }
   return {
+    'generic': lookupAsrModel(provider.type, modelId) == null,
     'capabilities': {
       'input_formats': model.formats.toList(),
       'max_input_bytes': model.maxBytes,

@@ -15,6 +15,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:image/image.dart' as img;
 import 'package:reveric/shared/models/work_ref.dart';
+import 'package:reveric/shared/models/production/library_asset.dart';
+import 'package:reveric/shared/providers/asset_resources.dart';
+import 'package:reveric/shared/widgets/production/asset_picker.dart';
+import 'package:reveric/shared/providers/production_media.dart';
 import 'package:reveric/shared/providers/novel_providers.dart';
 import 'package:reveric/shared/services/novel_queries.dart';
 import 'package:path/path.dart' as p;
@@ -34,6 +38,91 @@ import '../../director/harness.dart';
 void main() {
   setUpAll(initializeDirectorTest);
   setUp(() => rootBundle.clear());
+
+  testWidgets('pages eligible assets and resets on a type change', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final app = AppDatabase.forTest(NativeDatabase.memory());
+    addTearDown(app.close);
+    for (var i = 0; i < 65; i++) {
+      final owner = i == 0
+          ? null
+          : i == 64
+          ? 'other'
+          : 'current';
+      final type = i == 0
+          ? 'image'
+          : i == 63
+          ? 'video'
+          : 'audio';
+      await app.assetDao.insertAsset(
+        AssetsCompanion.insert(
+          id: 'item$i',
+          novelId: Value(owner),
+          type: type,
+          purpose: 'upload',
+          name: Value('Item $i'),
+          path: Value(RevericPaths.mediaPath(owner, type, 'item$i')),
+          inLibrary: Value(i != 62),
+          content: Value(switch (type) {
+            'image' => const ImageAssetContent(mimeType: 'image/png'),
+            'video' => const VideoAssetContent(mimeType: 'video/mp4'),
+            _ => const AudioAssetContent(mimeType: 'audio/wav'),
+          }),
+          createdAt: Value(DateTime(2026).add(Duration(seconds: i))),
+        ),
+      );
+    }
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(app),
+          assetFileProvider.overrideWith(
+            (ref, resource) => const AsyncLoading<File>(),
+          ),
+        ],
+        child: directorTestApp(
+          ProductionAssetPicker(
+            work: localWorkRef('current'),
+            types: const {'image', 'audio'},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final grid = find.byType(GridView);
+    int? count() =>
+        tester.widget<GridView>(grid).childrenDelegate.estimatedChildCount;
+    ScrollPosition position() => tester
+        .state<ScrollableState>(
+          find.descendant(of: grid, matching: find.byType(Scrollable)),
+        )
+        .position;
+    expect(count(), 60);
+    expect(find.text('Item 61'), findsOneWidget);
+    final firstEnd = position().maxScrollExtent;
+    position().jumpTo(firstEnd);
+    await tester.pumpAndSettle();
+    expect(count(), 62);
+    expect(position().pixels, firstEnd);
+    position().jumpTo(position().maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(find.text('Item 0'), findsOneWidget);
+    await tester.tap(find.text('Images').first);
+    await tester.pumpAndSettle();
+    expect(count(), 1);
+    expect(position().pixels, 0);
+    expect(find.text('Item 0'), findsOneWidget);
+    await tester.tap(find.text('Audio').first);
+    await tester.pumpAndSettle();
+    expect(count(), 60);
+    expect(find.text('Item 61'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
 
   testWidgets('keeps sharing explicit and retries only the canvas placement', (
     tester,
@@ -76,11 +165,13 @@ void main() {
       MediaLibraryService(app, MediaService(FfmpegRunner()), root),
       'current',
     );
-    late Completer<AssetRow> initialAttempt;
-    final placements = <AssetRow>[];
+    late Completer<LibraryAsset> initialAttempt;
+    final placements = <LibraryAsset>[];
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          appDatabaseProvider.overrideWithValue(app),
+          mediaLibraryServiceProvider.overrideWithValue(service.library),
           novelQueriesProvider(
             localSource,
           ).overrideWithValue(LocalNovelQueries(app)),
@@ -134,7 +225,7 @@ void main() {
 
     await selectForeignAsset();
     final shared = (await tester.runAsync(() async {
-      initialAttempt = Completer<AssetRow>.sync();
+      initialAttempt = Completer<LibraryAsset>.sync();
       await tester.tap(find.text('Share and add'));
       return initialAttempt.future.timeout(const Duration(seconds: 5));
     }))!;
@@ -144,7 +235,10 @@ void main() {
     expect(find.textContaining('The asset was shared but'), findsOneWidget);
     await tester.tap(find.text('Add to canvas'));
     await tester.pumpAndSettle();
-    expect(placements, [shared, shared]);
+    expect(placements.map((item) => item.resource), [
+      shared.resource,
+      shared.resource,
+    ]);
     expect(find.text('Shared assets'), findsNothing);
 
     await tester.pumpWidget(const SizedBox.shrink());

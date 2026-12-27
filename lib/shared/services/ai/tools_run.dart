@@ -142,7 +142,10 @@ class _RunCodemodeAccess {
 }
 
 const _generateImage = RunPermission.required('generation.image');
-const _audioCommands = {'assets', 'editing', 'ffmpeg'};
+const _mediaCommands = {'images', 'audios', 'videos'};
+const _directImage = _RunCodemodeAccess.denied(
+  'Image content must be viewed through a direct Run call.',
+);
 const _audioAccess = {
   'inspect_audio': _RunCodemodeAccess.read(),
   'visualize_audio': _RunCodemodeAccess.denied(
@@ -156,15 +159,70 @@ const _audioAccess = {
 /// Folder rows shown in a file removal approval; the rest are only counted.
 const _approvalFolderLimit = 20;
 
+// 仅归一 Run 顶层 options 的目标 ID。嵌套命令中的 id 可能是新对象的 ID。
+Map<String, dynamic> _runIdAlias(
+  Map<String, dynamic> options,
+  String canonical,
+  String alias,
+) {
+  if (!options.containsKey(alias)) {
+    return options;
+  }
+  final value = options[alias];
+  if (options.containsKey(canonical) && options[canonical] != value) {
+    throw FormatException('$canonical and $alias must match.');
+  }
+  return Map<String, dynamic>.of(options)
+    ..remove(alias)
+    ..[canonical] = value;
+}
+
+Map<String, dynamic> _normalizeRunIds(
+  String command,
+  String action,
+  Map<String, dynamic> options,
+) {
+  final keys = switch ((command, action)) {
+    ('assets', 'resolve-path') ||
+    ('images' || 'videos' || 'audios', _) => ('asset_id', 'id'),
+    ('assets', != 'list') => ('id', 'asset_id'),
+    ('editing', 'cleanup') => ('run_id', 'id'),
+    ('editing', != 'list' && != 'create') => ('editing_id', 'id'),
+    ('styles', 'read' || 'update') => ('style_id', 'id'),
+    ('production', 'generate-image' || 'generate-video' || 'generate-audio') =>
+      ('clip_id', 'id'),
+    ('production', != 'canvas-preview') => ('node_id', 'id'),
+    ('operations', 'read' || 'wait' || 'cancel') => ('run_id', 'id'),
+    ('providers', 'read' || 'models') => ('provider_id', 'id'),
+    ('agent-skills', 'read' || 'update' || 'delete') => ('id', 'skill_id'),
+    ('subagents', 'read' || 'update' || 'delete') => ('id', 'subagent_id'),
+    ('themes', 'read' || 'update' || 'apply' || 'delete') => ('id', 'theme_id'),
+    ('sessions', 'get') => ('id', 'message_id'),
+    _ => null,
+  };
+  return keys == null ? options : _runIdAlias(options, keys.$1, keys.$2);
+}
+
 mixin _AiToolManagerRunMixin
     on _AiToolManagerImageMixin, _AiToolManagerAgentRulesRunMixin {
   bool get _mediaOperations => operationHost?.media == true;
-  bool get _audioOnly => operationHost?.audioOnlyProduction != null;
   bool _mediaAvailable(String command, String action) =>
       _mediaOperations ||
-      (_audioOnly &&
-          _audioCommands.contains(command) &&
-          _audioAccess.containsKey(action));
+      command == 'images' ||
+      action == 'metadata' && _mediaCommands.contains(command);
+
+  _RunCommandDefinition _mediaReader(Map<String, _RunCodemodeAccess> actions) =>
+      _RunCommandDefinition(
+        (spec, options, _) => _runMediaCommand(spec, options),
+        session: true,
+        media: true,
+        codemode: actions,
+        subcommands: {
+          for (final action in actions.keys)
+            action: const RunPermission.required('files.read'),
+        },
+      );
+
   bool get _sessionOperations => operationHost != null;
 
   Map<String, _RunCommandDefinition> get _runCommands => {
@@ -188,15 +246,30 @@ mixin _AiToolManagerRunMixin
           'call': _RunCodemodeAccess.denied('Use tools[name](arguments).'),
         },
       ),
+    'images': _mediaReader(const {
+      'inspect': _RunCodemodeAccess.read(),
+      'view': _directImage,
+    }),
+    'audios': _mediaReader(const {
+      'metadata': _RunCodemodeAccess.read(),
+      'inspect': _RunCodemodeAccess.read(),
+      'visualize': _directImage,
+      'listen': _RunCodemodeAccess.denied(
+        'Audio clips require a direct Run call.',
+      ),
+    }),
+    'videos': _mediaReader(const {
+      'metadata': _RunCodemodeAccess.read(),
+      'inspect': _RunCodemodeAccess.read(),
+      'visualize': _directImage,
+      'watch': _directImage,
+      'frames': _directImage,
+    }),
     'assets': _RunCommandDefinition(
       codemode: const {
-        ..._audioAccess,
         'list': _RunCodemodeAccess.read(),
         'read': _RunCodemodeAccess.read(),
         'resolve-path': _RunCodemodeAccess.read(),
-        'view-image': _RunCodemodeAccess.denied(
-          'Image content must be viewed through a direct Run call.',
-        ),
         'certify': _RunCodemodeAccess.write(),
         'share': _RunCodemodeAccess.write(),
         'transcribe': _RunCodemodeAccess.write(),
@@ -207,10 +280,6 @@ mixin _AiToolManagerRunMixin
         'list': RunPermission.none(),
         'read': RunPermission.none(),
         'resolve-path': RunPermission.none(),
-        'inspect_audio': RunPermission.none(),
-        'visualize_audio': RunPermission.none(),
-        'listen_audio': RunPermission.none(),
-        'view-image': RunPermission.none(),
         'certify': RunPermission.none(),
         'share': RunPermission.none(),
         'transcribe': RunPermission.required('media.transcribe'),
@@ -226,6 +295,8 @@ mixin _AiToolManagerRunMixin
         'inspect': _RunCodemodeAccess.read(),
         'list': _RunCodemodeAccess.read(),
         'read': _RunCodemodeAccess.read(),
+        'read-collection': _RunCodemodeAccess.read(),
+        'read-object': _RunCodemodeAccess.read(),
         'create': _RunCodemodeAccess.write(),
         'duplicate': _RunCodemodeAccess.write(),
         'apply': _RunCodemodeAccess.write(),
@@ -249,6 +320,8 @@ mixin _AiToolManagerRunMixin
         'create': RunPermission.none(),
         'duplicate': RunPermission.none(),
         'read': RunPermission.none(),
+        'read-collection': RunPermission.none(),
+        'read-object': RunPermission.none(),
         'apply': RunPermission.none(),
         'write': RunPermission.none(),
         'restore': RunPermission.none(),
@@ -286,6 +359,22 @@ mixin _AiToolManagerRunMixin
       },
       (spec, options, _) => _runSettingsCommand(options),
     ),
+    'ui': _RunCommandDefinition(
+      subcommands: const {'render': RunPermission.none()},
+      codemode: const {
+        'render': _RunCodemodeAccess.denied(
+          'Display cards through a direct Run call.',
+        ),
+      },
+      (spec, options, _) async {
+        if (options.length != 1 || !options.containsKey('components')) {
+          throw const FormatException('Expected only options.components.');
+        }
+        // 回放直接读取工具参数，回执只标记已校验并已渲染，避免模型再用 <a2ui> 重复输出。
+        loadChatComponents(options['components']).dispose();
+        return {'ok': true, 'command': 'ui render', 'rendered': true};
+      },
+    ),
     'debug': _RunCommandDefinition(
       subcommands: const {'log': RunPermission.none()},
       codemode: const {'log': _RunCodemodeAccess.read()},
@@ -322,20 +411,12 @@ mixin _AiToolManagerRunMixin
         'list': _RunCodemodeAccess.read(),
         'read-text': _RunCodemodeAccess.read(),
         'grep': _RunCodemodeAccess.read(),
-        'read-video-metadata': _RunCodemodeAccess.read(),
-        'read-audio-metadata': _RunCodemodeAccess.read(),
         'remove': _RunCodemodeAccess.write(),
-        'view-image': _RunCodemodeAccess.denied(
-          'Image content must be viewed through a direct Run call.',
-        ),
       },
       session: true,
       subcommands: const {
         'read-text': RunPermission.required('files.read'),
         'grep': RunPermission.required('files.read'),
-        'view-image': RunPermission.required('files.read'),
-        'read-video-metadata': RunPermission.required('files.read'),
-        'read-audio-metadata': RunPermission.required('files.read'),
         'list': RunPermission.required('files.read'),
         'remove': RunPermission.required('files.remove'),
       },
@@ -346,19 +427,11 @@ mixin _AiToolManagerRunMixin
         'capabilities': _RunCodemodeAccess.read(),
         'probe': _RunCodemodeAccess.read(),
         'execute': _RunCodemodeAccess.write(),
-        ..._audioAccess,
-        'frames': _RunCodemodeAccess.denied(
-          'Frame images must be viewed through a direct Run call.',
-        ),
       },
       media: true,
       subcommands: const {
         'capabilities': RunPermission.none(),
         'probe': RunPermission.required('files.read'),
-        'inspect_audio': RunPermission.required('files.read'),
-        'visualize_audio': RunPermission.required('files.read'),
-        'listen_audio': RunPermission.required('files.read'),
-        'frames': RunPermission.required('files.read'),
         'execute': RunPermission.required('files.read'),
       },
       (spec, options, _) => _runFfmpegCommand(spec, options),
@@ -436,7 +509,7 @@ mixin _AiToolManagerRunMixin
       },
       (spec, options, _) => _runEditingCommand(spec.subcommand, options),
     ),
-    'character': _RunCommandDefinition(
+    'characters': _RunCommandDefinition(
       codemode: const {
         'generate-avatar': _RunCodemodeAccess.write(),
         'generate-photo': _RunCodemodeAccess.write(),
@@ -447,7 +520,7 @@ mixin _AiToolManagerRunMixin
       },
       _runSubjectImageCommand,
     ),
-    'item': _RunCommandDefinition(
+    'items': _RunCommandDefinition(
       codemode: const {'generate-photo': _RunCodemodeAccess.write()},
       subcommands: const {'generate-photo': _generateImage},
       _runSubjectImageCommand,
@@ -517,7 +590,7 @@ mixin _AiToolManagerRunMixin
       (spec, options, startedAt) =>
           _runSessionsCommand(spec.subcommand, options, startedAt),
     ),
-    'map': _RunCommandDefinition(
+    'maps': _RunCommandDefinition(
       codemode: const {
         'draft': _RunCodemodeAccess.denied(
           'Map drafts require user review in Cartographer.',
@@ -582,6 +655,7 @@ mixin _AiToolManagerRunMixin
       );
     }
 
+    (command, subcommand) = normalizeRunHelp(command, subcommand);
     try {
       if (command == 'help' || command == '--help') {
         return _runTextResult(
@@ -649,11 +723,11 @@ mixin _AiToolManagerRunMixin
         );
       }
       if (definition.media) {
-        _checkAudioInput(subcommand);
+        _checkMediaInput(command, subcommand);
       }
       return await definition.run(
         RunCommandSpec(command, subcommand, permission),
-        options,
+        _normalizeRunIds(command, subcommand, options),
         startedAt,
       );
     } on ToolOperationException catch (error) {
@@ -697,21 +771,32 @@ mixin _AiToolManagerRunMixin
     }
   }
 
-  void _checkAudioInput(String action) {
-    if (action == 'visualize_audio' && !supportsImageInput) {
-      throw const ToolOperationException(
-        'unsupported',
-        'This model does not accept audio charts.',
-        hint: 'Use inspect_audio for numeric levels or select a vision model.',
-      );
-    }
-    if (action == 'listen_audio' && !supportsAudioInput) {
+  void _checkMediaInput(String command, String action) {
+    final timeline = command == 'editing';
+    final audio = command == 'audios';
+    final inspect = timeline ? 'editing inspect_audio' : 'audios inspect';
+    if ((audio && action == 'listen' || timeline && action == 'listen_audio') &&
+        !supportsAudioInput) {
       throw ToolOperationException(
         'unsupported',
         'The current model or provider cannot receive audio.',
-        hint: supportsImageInput
-            ? 'Use visualize_audio for a chart or inspect_audio for numeric levels.'
-            : 'Use inspect_audio for numeric levels or select an audio model.',
+        hint: 'Use $inspect for numeric levels or select an audio model.',
+      );
+    }
+    final chart =
+        audio && action == 'visualize' ||
+        timeline && action == 'visualize_audio';
+    final visual =
+        command == 'images' && action == 'view' ||
+        command == 'videos' &&
+            const {'frames', 'watch', 'visualize'}.contains(action);
+    if ((chart || visual) && !supportsImageInput) {
+      throw ToolOperationException(
+        'unsupported',
+        'This model does not accept images.',
+        hint: chart
+            ? 'Use $inspect for numeric levels or select a vision model.'
+            : 'Use $command inspect for data or select a vision model.',
       );
     }
   }
@@ -827,16 +912,12 @@ mixin _AiToolManagerRunMixin
       return mcpRunHelp;
     }
     if (_currentToolExecutionContext?.parentToolCallId == null) {
-      if (_audioOnly && _audioCommands.contains(command)) {
-        return command == 'assets'
-            ? _assetAudioHelp
-            : 'Only inspect_audio, visualize_audio and listen_audio are available. '
-                  '${_bundledSkillCommandGuidance(command!, contentKind: contentKind)}';
+      if (_sessionOperations &&
+          !_mediaOperations &&
+          (command == 'videos' || command == 'audios')) {
+        return 'Only metadata is available. ${_bundledSkillCommandGuidance(command!, contentKind: contentKind)}';
       }
-      final audioHelp = _audioOnly && command == null
-          ? '\n  assets, editing, ffmpeg: only inspect_audio, visualize_audio and listen_audio. Load AgentSkill "${bundledControlRunCommandToCallName['ffmpeg']}".'
-          : '';
-      return '${mcpRunHandler != null && mcpAllowed?.call() == true && (command == null || command.isEmpty) ? 'mcp: discover and call enabled MCP tools. Use Run help mcp.\n' : ''}${_helpFor(command, operations: _mediaOperations, sessionOperations: _sessionOperations, contentKind: contentKind)}$audioHelp';
+      return '${mcpRunHandler != null && mcpAllowed?.call() == true && (command == null || command.isEmpty) ? 'mcp: discover and call enabled MCP tools. Use Run help mcp.\n' : ''}${_helpFor(command, operations: _mediaOperations, sessionOperations: _sessionOperations, contentKind: contentKind)}';
     }
     final lines = <String>[];
     for (final entry in _runCommands.entries) {
@@ -859,19 +940,19 @@ mixin _AiToolManagerRunMixin
       lines.add('${entry.key}: ${actions.join(', ')}');
       if (command != null) {
         // Script help must not suggest direct-only actions.
-        if (_audioOnly && _audioCommands.contains(entry.key)) {
-          lines.add(switch (entry.key) {
-            'editing' =>
-              'inspect_audio options={editing_id, expected_revision, start_frame, end_frame, clip_id?}.',
-            'assets' =>
-              'inspect_audio options={id, start_ms, end_ms, window_ms?}.',
-            _ => 'inspect_audio options={path, start_ms, end_ms, window_ms?}.',
-          });
+        if (_mediaCommands.contains(entry.key)) {
+          lines.add(
+            'Use exactly one of asset_id or path. With asset_id, work_id is optional.',
+          );
+          if (entry.key != 'images' && actions.contains('inspect')) {
+            lines.add(
+              'inspect requires start_ms and end_ms.${entry.key == 'audios' ? ' Optional window_ms.' : ''}',
+            );
+          }
         } else if (entry.key == 'assets') {
           lines.add(
-            'list options={type?, search?, work_id?}; read options={id}; '
-            'resolve-path options={asset_id} returns absolute_path; '
-            'inspect_audio options={id, start_ms, end_ms, window_ms?}; '
+            'list options={type?, search?, work_id?, offset?, limit?}; read options={id, work_id?}; '
+            'resolve-path options={asset_id, work_id?} returns absolute_path; '
             'certify options={id, provider_id}; share options={id}; '
             'transcribe options={id, provider_id, model_id}.',
           );
@@ -896,9 +977,7 @@ mixin _AiToolManagerRunMixin
     String subcommand,
     Map<String, dynamic> options,
   ) async {
-    final build = _audioAccess.containsKey(subcommand)
-            ? operationHost?.audioProduction
-            : operationHost?.production,
+    final build = operationHost?.production,
         manager = operationHost?.operations,
         context = _currentToolExecutionContext;
     if (build == null || manager == null || context == null) {
@@ -985,29 +1064,12 @@ mixin _AiToolManagerRunMixin
         );
       }
     }
-    final extracting = subcommand == 'frames';
-    final audio = _audioAccess.containsKey(subcommand);
-    final fileInput = extracting || audio;
-    final allowed = switch (subcommand) {
-      'frames' => {'path', 'timestamps_ms'},
-      'inspect_audio' => {'path', 'start_ms', 'end_ms', 'window_ms'},
-      'visualize_audio' || 'listen_audio' => {'path', 'start_ms', 'end_ms'},
-      _ => {'args'},
-    };
-    if (options.keys.any((key) => !allowed.contains(key))) {
+    final fileInput = spec.command != 'ffmpeg';
+    if (!fileInput && options.keys.any((key) => key != 'args')) {
       throw const FormatException('Unsupported FFmpeg option');
     }
-    final timestamps = extracting
-        ? contactSheetPositions(options['timestamps_ms'], 'timestamps_ms')
-        : null;
     final source = fileInput ? _productionCommandText(options, 'path') : null;
-    final workOnly = _audioOnly || operationHost?.restrictFfmpegToWork == true;
-    if (workOnly && source != null && CommandPaths.isAbsolute(source)) {
-      throw const ToolPermissionException(
-        'permission_denied',
-        'On Android, use an audio or video file in this work’s directory.',
-      );
-    }
+    final workOnly = operationHost?.restrictFfmpegToWork == true;
     final parsed = FfmpegArguments.parse(
       fileInput ? [source!] : options['args'],
       probe: fileInput || subcommand == 'probe',
@@ -1019,7 +1081,7 @@ mixin _AiToolManagerRunMixin
       throw const FormatException('FFmpeg requires an active chat session');
     }
     await command.validateOutputs(id, parsed);
-    final target = 'ffmpeg/$subcommand';
+    final target = '${spec.command}/$subcommand';
     return manager.start(
       context: context,
       callId: _activeRunCallId ?? '',
@@ -1027,7 +1089,7 @@ mixin _AiToolManagerRunMixin
       kind: spec.operation,
       targetPath: target,
       toolName: 'Run',
-      // 抽帧与 probe 很快且结果要立即查看；任意命令耗时不定，固定后台。
+      // 素材检查直接交付结果，任意加工命令耗时不定，固定后台。
       background: subcommand == 'execute',
       input: options,
       verifyTarget: () => command.validateOutputs(id, parsed),
@@ -1069,26 +1131,20 @@ mixin _AiToolManagerRunMixin
           );
           await plan.verify();
           operation.checkCancelled();
-          if (audio) {
+          if (fileInput) {
             return commandFileResult(
-              subcommand == 'inspect_audio'
-                  ? await command.inspectAudio(source!, options, cancellation)
-                  : await command.audioContent(
-                      id,
-                      source!,
-                      options,
-                      cancellation,
-                      listen: subcommand == 'listen_audio',
-                    ),
+              await _decodeMedia(
+                command,
+                spec,
+                id,
+                source!,
+                operation.input,
+                cancellation,
+              ),
               command.files,
             );
           }
-          return extracting
-              ? commandFileResult(
-                  await command.frames(id, source!, timestamps!, cancellation),
-                  command.files,
-                )
-              : await command.run(id, plan, cancellation);
+          return await command.run(id, plan, cancellation);
         } on FileSystemException catch (error) {
           throw ToolOperationException(
             'file_unavailable',
@@ -1124,11 +1180,11 @@ mixin _AiToolManagerRunMixin
       return _runManagedFilesCommand(spec, options);
     }
     final isGrep = spec.subcommand == 'grep';
-    final mode = switch (spec.subcommand) {
-      'read-text' || 'grep' => 'text',
-      'view-image' => 'image',
-      'read-video-metadata' => 'video',
-      'read-audio-metadata' => 'audio',
+    final mode = switch (spec.command) {
+      'files' => 'text',
+      'images' => 'image',
+      'videos' => 'video',
+      'audios' => 'audio',
       _ => throw const FormatException('Unknown file reading command.'),
     };
     final accepted = {
@@ -1222,11 +1278,12 @@ mixin _AiToolManagerRunMixin
                   ...operation.input,
                   'path': source.path,
                 }, cancellation)
-              : reader.read(id, {
-                  ...operation.input,
-                  'path': source.path,
-                  'mode': mode,
-                }, cancellation);
+              : reader.read(
+                  id,
+                  {...operation.input, 'path': source.path, 'mode': mode},
+                  cancellation,
+                  imageInfoOnly: spec.operation == 'images.inspect',
+                );
           final result = await future.timeout(
             const Duration(seconds: 30) - elapsed.elapsed,
             onTimeout: () async {
@@ -1424,12 +1481,10 @@ mixin _AiToolManagerRunMixin
           );
         }
         final host = await build();
-        final task = await host.database.generationTaskDao.getById(
+        final task = await host.canvas.generationTasks.get(
           options['task_id'] as String,
         );
-        if (task == null ||
-            task.novelId != host.canvas.novelId ||
-            task.sourceType != 'production_clip') {
+        if (task == null || host.canvas.novelId != _work.workId) {
           throw const ToolOperationException(
             'not_found',
             'Production task not found.',
@@ -1438,7 +1493,10 @@ mixin _AiToolManagerRunMixin
         final receipt = await host.results.requestCancellation(task.id);
         return {
           ...await host.summary(
-            (await host.database.generationTaskDao.getById(task.id))!,
+            (await host.canvas.generationTasks.get(
+              task.id,
+              clipId: task.sourceId,
+            ))!,
           ),
           'ok': true,
           'accepted': receipt.accepted,
@@ -1463,12 +1521,13 @@ mixin _AiToolManagerRunMixin
             );
       // A completed operation can replay a snapshot after a model switch.
       if (fileContentPayload(response) != null && response['kind'] is String) {
-        final action = (response['kind'] as String).split('.').last;
-        final denial = _audioAccess[action]?.deniedReason;
+        final parts = (response['kind'] as String).split('.');
+        final command = parts.first, action = parts.last;
+        final denial = _runCommands[command]?.codemode[action]?.deniedReason;
         if (denial != null && context.parentToolCallId != null) {
           throw ToolPermissionException('permission_denied', denial);
         }
-        _checkAudioInput(action);
+        _checkMediaInput(command, action);
       }
       final build = operationHost?.production;
       if (build != null &&
@@ -1508,11 +1567,11 @@ mixin _AiToolManagerRunMixin
     if (subcommand != 'draft') {
       return _runTextResult(
         stdout:
-            'Unknown map command: $subcommand\n'
+            'Unknown maps command: $subcommand\n'
             'Available: draft',
         exitCode: 127,
         startedAt: startedAt,
-        error: 'unknown map command: $subcommand',
+        error: 'unknown maps command: $subcommand',
         errorCode: ToolErrorCode.invalid_argument.name,
       );
     }
@@ -1588,13 +1647,13 @@ mixin _AiToolManagerRunMixin
       return <String, dynamic>{
         ...result,
         'ok': ok,
-        'command': 'map draft',
+        'command': 'maps draft',
         'result_code': 'map_draft_ready',
         'exit_code': ok ? 0 : 1,
         'duration_ms': DateTime.now().difference(startedAt).inMilliseconds,
       };
     } catch (error, stackTrace) {
-      _log.error('Run map draft failed', error: error, stackTrace: stackTrace);
+      _log.error('Run maps draft failed', error: error, stackTrace: stackTrace);
       return _runTextResult(
         stdout: '[error] Failed to submit the map design draft.',
         exitCode: 1,
@@ -2025,7 +2084,7 @@ mixin _AiToolManagerRunMixin
     }
     final usage = _usageForSubjectImage(spec.operation);
     final prompt = _requiredOption(options, 'prompt', usage: usage);
-    final subjectKey = spec.command == 'item' ? 'item' : 'character';
+    final subjectKey = spec.command == 'items' ? 'item' : 'character';
     if (options.keys.any(
       (key) => !{subjectKey, 'prompt', 'asset_id'}.contains(key),
     )) {
@@ -2045,7 +2104,7 @@ mixin _AiToolManagerRunMixin
         'Image generation requires an active chat session.',
       );
     }
-    final subjectName = spec.command == 'item'
+    final subjectName = spec.command == 'items'
         ? await _subjectItemName(subjectId)
         : (await _characterQueries.getProfile(subjectId))?.name;
     if (subjectName == null) {
@@ -2086,7 +2145,7 @@ mixin _AiToolManagerRunMixin
         },
       ),
       verifyTarget: () async {
-        final current = spec.command == 'item'
+        final current = spec.command == 'items'
             ? await _subjectItemName(subjectId)
             : (await _characterQueries.getProfile(subjectId))?.name;
         if (current == null) {
@@ -2536,13 +2595,13 @@ String _helpFor(
   if (command == 'sessions') {
     return _sessionsHelpText();
   }
-  if (command == 'map') {
+  if (command == 'maps') {
     return _mapHelpText();
   }
-  if (command == 'character') {
+  if (command == 'characters') {
     return _characterHelpText();
   }
-  if (command == 'item') {
+  if (command == 'items') {
     return _itemHelpText();
   }
   if (command == 'notify') {
@@ -2561,10 +2620,15 @@ const _operationRunCommands = {
   'ffmpeg',
 };
 
-const _sessionRunCommands = {'files', 'operations', 'settings'};
+const _sessionRunCommands = {
+  ..._mediaCommands,
+  'files',
+  'operations',
+  'settings',
+};
 
 String _operationHelpLines(String contentKind) =>
-    '''  assets          List, read, view and certify this work's media assets.
+    '''  assets          List, read and certify this work's media assets.
   stagings        Read and edit staging documents, inspect frames and refresh previews. Load AgentSkill "${bundledControlSkillForRun('stagings', contentKind: contentKind)}".
   styles          Query visual styles; create and edit custom styles. Load AgentSkill "${bundledControlSkillForRun('styles', contentKind: contentKind)}".
   editing         Read and edit shared timelines, undo, preview and clean up previews. Load AgentSkill "${bundledControlRunCommandToCallName['editing']}".
@@ -2572,8 +2636,11 @@ String _operationHelpLines(String contentKind) =>
   ffmpeg          Inspect or process local media with explicit input/output arguments. Load AgentSkill "${bundledControlRunCommandToCallName['ffmpeg']}".
 ''';
 
-String get _sessionHelpLines =>
+String _sessionHelpLines({required bool media}) =>
     '''  settings        Open application settings for the user. Load AgentSkill "系统管理".
+  images          Inspect dimensions or view images by asset_id or path. Load AgentSkill "${bundledControlRunCommandToCallName['images']}".
+  audios          ${media ? 'Read metadata, measure, visualize or listen to audio' : 'Read audio metadata only'} by asset_id or path. Load AgentSkill "${bundledControlRunCommandToCallName['audios']}".
+  videos          ${media ? 'Read metadata, inspect changes, visualize, watch or extract frames' : 'Read video metadata only'} by asset_id or path. Load AgentSkill "${bundledControlRunCommandToCallName['videos']}".
   files           Read or search local files; list or remove managed files with glob patterns. Load AgentSkill "${bundledControlRunCommandToCallName['files']}".
   operations      List, read, wait for, or cancel session operations. Load AgentSkill "${bundledControlRunCommandToCallName['operations']}".
 ''';
@@ -2584,17 +2651,18 @@ String _runHelpText({
   required bool sessionOperations,
 }) {
   return '''Available commands:
-${operations ? _operationHelpLines(contentKind) : ''}${sessionOperations ? _sessionHelpLines : ''}  providers       List configured providers and inspect their models.
+${operations ? _operationHelpLines(contentKind) : ''}${sessionOperations ? _sessionHelpLines(media: operations) : ''}  providers       List configured providers and inspect their models.
+  ui              Show read-only work cards and charts. Load AgentSkill "${bundledControlRunCommandToCallName['ui']}".
   debug           Read or filter the application's logs with Run debug log when troubleshooting an app issue.
   sessions        List, read, and search saved AI conversations.
-  map             Submit a map design draft for review in Cartographer.
+  maps            Submit a map design draft for review in Cartographer.
   notify          Notify the Assistant with progress/question/complete/error.
   agent-rules     Manage AI rules. Load AgentSkill "${bundledControlRunCommandToCallName['agent-rules']}".
   agent-skills    Manage AI skills and their references. Load AgentSkill "${bundledControlRunCommandToCallName['agent-skills']}".
   subagents       Manage agents. Load AgentSkill "${bundledControlRunCommandToCallName['subagents']}".
   themes          Manage application color themes. Load AgentSkill "${bundledControlRunCommandToCallName['themes']}".
-  character       Generate character images: generate-avatar, generate-photo.
-  item            Generate item images: generate-photo.
+  characters      Generate character images: generate-avatar, generate-photo.
+  items           Generate item images: generate-photo.
 
 For usage, load the indicated AgentSkill; otherwise use command=help subcommand=<command>.''';
 }
@@ -2629,7 +2697,7 @@ Map<String, dynamic> _missingBundledSkillSubcommand(
 
 String _mapHelpText() {
   return '''Map commands:
-  command=map subcommand=draft options={location, prompt, style?, custom_style?, resolution?, quality?, include_locations?, reference_current_image?}
+  command=maps subcommand=draft options={location, prompt, style?, custom_style?, resolution?, quality?, include_locations?, reference_current_image?}
 
 draft submits a complete design to Cartographer for user review. It does not generate or adopt an image; submit once per design.
 location is the id of the location that owns the map: a top-level world or any of its descendant locations (sub-map), copied from Read /locations; never invent ids. A sub-map covers only that location's descendants.
@@ -2657,8 +2725,8 @@ const _mapDraftOptions = {
 
 String _characterHelpText() {
   return '''Character commands:
-  command=character subcommand=generate-avatar options={character, prompt, asset_id?}
-  command=character subcommand=generate-photo options={character, prompt, asset_id?}
+  command=characters subcommand=generate-avatar options={character, prompt, asset_id?}
+  command=characters subcommand=generate-photo options={character, prompt, asset_id?}
 
 generate-avatar creates an avatar, preferring 1:1 when supported by the selected model; generate-photo creates a portrait photo or illustration, preferring 9:16 when supported.
 character is the character id copied from Read; never invent ids.
@@ -2669,7 +2737,7 @@ asset_id is an optional reference image asset ID belonging to this work.''';
 
 String _itemHelpText() {
   return '''Item commands:
-  command=item subcommand=generate-photo options={item, prompt, asset_id?}
+  command=items subcommand=generate-photo options={item, prompt, asset_id?}
 
 generate-photo creates a portrait photo or illustration of the item, preferring 9:16 when supported by the selected model.
 item is the item id copied from Read; never invent ids. Read the item before writing prompt.
@@ -2677,7 +2745,7 @@ asset_id is an optional reference image asset ID belonging to this work.''';
 }
 
 String _usageForMapDraft() {
-  return 'Usage: command=map subcommand=draft '
+  return 'Usage: command=maps subcommand=draft '
       'options={location, prompt, style?, custom_style?, resolution?, quality?, '
       'include_locations?, reference_current_image?}';
 }
@@ -2720,12 +2788,12 @@ question when you need input, complete when finished, error on failure.''';
 
 String _usageForSubjectImage(String operation) {
   return switch (operation) {
-    'character.generate-avatar' =>
-      'Usage: command=character subcommand=generate-avatar options={character, prompt, asset_id?}',
-    'character.generate-photo' =>
-      'Usage: command=character subcommand=generate-photo options={character, prompt, asset_id?}',
+    'characters.generate-avatar' =>
+      'Usage: command=characters subcommand=generate-avatar options={character, prompt, asset_id?}',
+    'characters.generate-photo' =>
+      'Usage: command=characters subcommand=generate-photo options={character, prompt, asset_id?}',
     _ =>
-      'Usage: command=item subcommand=generate-photo options={item, prompt, asset_id?}',
+      'Usage: command=items subcommand=generate-photo options={item, prompt, asset_id?}',
   };
 }
 

@@ -111,7 +111,11 @@ String localizedToolCallTitle(BuildContext context, AiToolCallBlock block) {
     return context.t(actionKey);
   }
   return switch (parsed?.topLevel) {
+    'ui' => context.t(LocaleKeys.toolRunUi),
     'settings' => context.t(LocaleKeys.settingsTitle),
+    'images' => context.t(LocaleKeys.toolRunImages),
+    'audios' => context.t(LocaleKeys.toolRunAudios),
+    'videos' => context.t(LocaleKeys.toolRunVideos),
     'assets' => context.t(LocaleKeys.toolRunAssets),
     'mcp' => context.t(LocaleKeys.toolRunMcp),
     'providers' => context.t(LocaleKeys.toolRunProviders),
@@ -123,8 +127,8 @@ String localizedToolCallTitle(BuildContext context, AiToolCallBlock block) {
     'sessions' => context.t(LocaleKeys.toolRunSessions),
     'novel' => context.t(LocaleKeys.toolRunNovel),
     'help' => context.t(LocaleKeys.toolRunHelp),
-    'map' => context.t(LocaleKeys.toolRunMap),
-    'character' || 'item' => context.t(LocaleKeys.toolRunImage),
+    'maps' => context.t(LocaleKeys.toolRunMap),
+    'characters' || 'items' => context.t(LocaleKeys.toolRunImage),
     'notify' => context.t(LocaleKeys.toolRunNotify),
     _ => localizedToolName(context, 'Run'),
   };
@@ -132,6 +136,7 @@ String localizedToolCallTitle(BuildContext context, AiToolCallBlock block) {
 
 const _runActionKeys = <(String, String), String>{
   ('settings', 'open'): LocaleKeys.commonOpen,
+  ('ui', 'render'): LocaleKeys.toolRunUiRender,
   ('debug', 'log'): LocaleKeys.toolRunDebugLog,
   ('production', 'canvas-preview'): LocaleKeys.toolRunProductionCanvasPreview,
   ('production', 'capture-panorama'):
@@ -146,12 +151,20 @@ const _runActionKeys = <(String, String), String>{
   ('assets', 'transcribe'): LocaleKeys.productionTranscribe,
   ('production', 'mute-video'): LocaleKeys.productionMute,
   ('production', 'trim-video'): LocaleKeys.productionTrim,
+  ('images', 'inspect'): LocaleKeys.toolRunImagesInspect,
+  ('images', 'view'): LocaleKeys.toolRunImagesView,
+  ('audios', 'metadata'): LocaleKeys.toolRunAudiosMetadata,
+  ('audios', 'inspect'): LocaleKeys.toolRunAudiosInspect,
+  ('audios', 'visualize'): LocaleKeys.toolRunAudiosVisualize,
+  ('audios', 'listen'): LocaleKeys.toolRunAudiosListen,
+  ('videos', 'metadata'): LocaleKeys.toolRunVideosMetadata,
+  ('videos', 'inspect'): LocaleKeys.toolRunVideosInspect,
+  ('videos', 'visualize'): LocaleKeys.toolRunVideosVisualize,
+  ('videos', 'watch'): LocaleKeys.toolRunVideosWatch,
+  ('videos', 'frames'): LocaleKeys.toolRunVideosFrames,
   ('files', 'list'): LocaleKeys.toolRunFilesList,
   ('files', 'read-text'): LocaleKeys.toolRunFilesReadText,
   ('files', 'grep'): LocaleKeys.toolRunFilesGrep,
-  ('files', 'view-image'): LocaleKeys.toolRunViewImage,
-  ('files', 'read-video-metadata'): LocaleKeys.toolRunFilesReadVideoMetadata,
-  ('files', 'read-audio-metadata'): LocaleKeys.toolRunFilesReadAudioMetadata,
   ('files', 'remove'): LocaleKeys.commonDelete,
   ('editing', 'list'): LocaleKeys.toolRunEditingList,
   ('editing', 'create'): LocaleKeys.commonCreate,
@@ -173,17 +186,9 @@ const _runActionKeys = <(String, String), String>{
   ('operations', 'cancel'): LocaleKeys.commonCancel,
   ('ffmpeg', 'capabilities'): LocaleKeys.toolRunFfmpegCapabilities,
   ('ffmpeg', 'probe'): LocaleKeys.toolRunFfmpegProbe,
-  ('ffmpeg', 'inspect_audio'): LocaleKeys.toolRunFfmpegInspectAudio,
-  ('ffmpeg', 'visualize_audio'): LocaleKeys.toolRunFfmpegVisualizeAudio,
-  ('ffmpeg', 'listen_audio'): LocaleKeys.toolRunFfmpegListenAudio,
-  ('ffmpeg', 'frames'): LocaleKeys.toolRunFfmpegFrames,
   ('ffmpeg', 'execute'): LocaleKeys.toolRunFfmpegExecute,
   ('assets', 'list'): LocaleKeys.toolRunAssetsList,
   ('assets', 'read'): LocaleKeys.toolRunAssetsRead,
-  ('assets', 'inspect_audio'): LocaleKeys.toolRunAssetsInspectAudio,
-  ('assets', 'visualize_audio'): LocaleKeys.toolRunAssetsVisualizeAudio,
-  ('assets', 'listen_audio'): LocaleKeys.toolRunAssetsListenAudio,
-  ('assets', 'view-image'): LocaleKeys.toolRunViewImage,
   ('mcp', 'list'): LocaleKeys.toolRunMcpList,
   ('mcp', 'search'): LocaleKeys.toolRunMcpSearch,
   ('mcp', 'describe'): LocaleKeys.toolRunMcpDescribe,
@@ -197,6 +202,8 @@ const _runActionKeys = <(String, String), String>{
   ('stagings', 'sample'): LocaleKeys.toolRunDirectorSample,
   ('stagings', 'list'): LocaleKeys.toolRunDirectorList,
   ('stagings', 'read'): LocaleKeys.toolRunDirectorRead,
+  ('stagings', 'read-collection'): LocaleKeys.toolRunDirectorReadCollection,
+  ('stagings', 'read-object'): LocaleKeys.toolRunDirectorReadObject,
   ('stagings', 'create'): LocaleKeys.toolRunDirectorCreate,
   ('stagings', 'duplicate'): LocaleKeys.toolRunDirectorDuplicate,
   ('stagings', 'apply'): LocaleKeys.toolRunDirectorApply,
@@ -248,14 +255,14 @@ const _runActionKeys = <(String, String), String>{
   ('sessions', 'read'): LocaleKeys.toolRunSessionsRead,
   ('sessions', 'get'): LocaleKeys.toolRunSessionsGet,
   ('novel', 'add-to-library'): LocaleKeys.toolRunNovelAddToLibrary,
-  ('map', 'draft'): LocaleKeys.toolRunMapDraft,
+  ('maps', 'draft'): LocaleKeys.toolRunMapDraft,
   ('notify', 'progress'): LocaleKeys.toolRunNotifyProgress,
   ('notify', 'question'): LocaleKeys.toolRunNotifyQuestion,
   ('notify', 'complete'): LocaleKeys.toolRunNotifyComplete,
   ('notify', 'error'): LocaleKeys.toolRunNotifyError,
-  ('character', 'generate-avatar'): LocaleKeys.toolRunImageCharacterAvatar,
-  ('character', 'generate-photo'): LocaleKeys.toolRunImageCharacterPhoto,
-  ('item', 'generate-photo'): LocaleKeys.toolRunImageItemPhoto,
+  ('characters', 'generate-avatar'): LocaleKeys.toolRunImageCharacterAvatar,
+  ('characters', 'generate-photo'): LocaleKeys.toolRunImageCharacterPhoto,
+  ('items', 'generate-photo'): LocaleKeys.toolRunImageItemPhoto,
 };
 
 String? localizedRunCommandAction(
@@ -887,6 +894,19 @@ String? _runRowTarget(BuildContext context, AiToolCallBlock block) {
       _ => null,
     };
   }
+  if (topLevel == 'images' || topLevel == 'audios' || topLevel == 'videos') {
+    for (final value in [
+      block.result?['target_label'],
+      block.result?['name'],
+      parsed?.option('path'),
+      parsed?.option('asset_id'),
+    ]) {
+      if (value is String && value.trim().isNotEmpty) {
+        return value;
+      }
+    }
+    return null;
+  }
   if (topLevel == 'files') {
     return parsed?.option('path');
   }
@@ -934,7 +954,7 @@ String? _runRowTarget(BuildContext context, AiToolCallBlock block) {
     }
     return null;
   }
-  if (topLevel == 'map') {
+  if (topLevel == 'maps') {
     return null;
   }
   if (topLevel == 'notify') {
@@ -1058,7 +1078,7 @@ String? _runRowTarget(BuildContext context, AiToolCallBlock block) {
   if (topLevel == 'help') {
     return localizedRunHelpTopic(context, parsed?.subcommand);
   }
-  if (topLevel == 'image') {
+  if (topLevel == 'characters' || topLevel == 'items') {
     return parsed?.option('character') ?? parsed?.option('item');
   }
   return ParsedRunCommand.commandLabelFromBlock(block);
@@ -1071,7 +1091,7 @@ String? _runHeaderSubtitle(
 ) {
   final parsed = ParsedRunCommand.fromBlock(block);
   final topLevel = parsed?.topLevel;
-  if (topLevel == 'map') {
+  if (topLevel == 'maps') {
     return verb;
   }
   if (topLevel == 'notify') {
@@ -1214,8 +1234,12 @@ String? localizedRunHelpTopic(BuildContext context, String? topic) {
     return null;
   }
   return switch (value) {
+    'ui' => context.t(LocaleKeys.toolRunUi),
     'settings' => context.t(LocaleKeys.settingsTitle),
     'debug' => context.t(LocaleKeys.toolRunDebugLog),
+    'images' => context.t(LocaleKeys.toolRunImages),
+    'audios' => context.t(LocaleKeys.toolRunAudios),
+    'videos' => context.t(LocaleKeys.toolRunVideos),
     'assets' => context.t(LocaleKeys.toolRunAssets),
     'stagings' => context.t(LocaleKeys.toolRunDirector),
     'styles' => context.t(LocaleKeys.toolRunStyles),
@@ -1232,9 +1256,9 @@ String? localizedRunHelpTopic(BuildContext context, String? topic) {
     'subagents' => context.t(LocaleKeys.toolRunSubagents),
     'sessions' => context.t(LocaleKeys.toolRunSessions),
     'novel' => context.t(LocaleKeys.toolRunNovel),
-    'map' => context.t(LocaleKeys.toolRunMap),
-    'character' => context.t(LocaleKeys.toolRunHelpCharacterImage),
-    'item' => context.t(LocaleKeys.toolRunHelpItemImage),
+    'maps' => context.t(LocaleKeys.toolRunMap),
+    'characters' => context.t(LocaleKeys.toolRunHelpCharacterImage),
+    'items' => context.t(LocaleKeys.toolRunHelpItemImage),
     'notify' => context.t(LocaleKeys.toolRunNotify),
     'help' => context.t(LocaleKeys.toolRunHelp),
     _ => value,

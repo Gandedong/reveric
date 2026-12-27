@@ -10,6 +10,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import '../../database/novel_content_database.dart';
 import '../../models/ai_provider.dart';
+import '../../models/work_ref.dart';
 import '../../models/audio/request.dart';
 import '../../models/audio/settings.dart';
 import '../../models/generation/task.dart';
@@ -21,8 +22,10 @@ import '../../logger/app_logger.dart';
 export '../../models/audio/result.dart';
 import '../ai/media_diagnostics.dart';
 import '../storyboard/service.dart';
+import 'asset_queries.dart';
 import 'audio_service.dart';
 import 'canvas_service.dart';
+import 'inputs.dart';
 import 'library_service.dart';
 
 final _log = AppLogger.forModule('AudioTasks');
@@ -43,13 +46,11 @@ typedef ProductionAudioQuery =
     );
 
 class ProductionAudioPreview {
-  const ProductionAudioPreview(
-    this.novelId,
-    this.nodeId,
-    this.sourceId,
-    this.request,
-  );
-  final String novelId, nodeId, sourceId;
+  const ProductionAudioPreview(this.target, this.request);
+  final ProductionInputTarget target;
+  String get novelId => target.canvas.work.workId;
+  String get nodeId => target.nodeId;
+  String get sourceId => target.clipId;
   final AudioRequest request;
   String get sourceType => 'production_clip';
 }
@@ -67,24 +68,23 @@ class ProductionAudioGenerateOrchestrator {
   Future<List<Uint8List>> prepareReferences(
     AudioRequest request,
     MediaLibraryService library, {
-    required String providerType,
+    required WorkRef work,
   }) async {
-    AudioCapabilities(
-      request.modelId,
-      providerType: providerType,
-      providerId: request.providerId,
-    ).validate(request);
+    final assets = LocalWorkAssets(library.database, work);
     final references = <Uint8List>[];
     for (final ref in request.references) {
       if (cancelled) {
         throw const AudioException('cancelled');
       }
-      final asset = await library.database.assetDao.getAsset(ref.assetId);
-      if (asset?.path == null) {
+      final asset = await assets.get(ref.assetId);
+      if (asset == null ||
+          asset.path == null ||
+          asset.type != ref.kind ||
+          !const {'audio', 'image'}.contains(ref.kind)) {
         throw const AudioException('invalid_reference');
       }
       try {
-        references.add(await File(library.resolve(asset!)).readAsBytes());
+        references.add(await File(library.resolve(asset)).readAsBytes());
       } on FileSystemException catch (error, stack) {
         _log.error(
           'reference read failed type=${error.runtimeType} code=${error.osError?.errorCode}',
@@ -103,7 +103,8 @@ class ProductionAudioGenerateOrchestrator {
     ProductionCanvasService service,
     String nodeId,
   ) async {
-    final node = await service.requireNode(nodeId);
+    final snapshot = await service.inputQueries.generation(nodeId);
+    final node = snapshot.node;
     if (node.type != canvasNodeTypeAudio || node.clipId == null) {
       _log.warning(
         'Audio preview rejected nodeId=$nodeId '
@@ -111,21 +112,16 @@ class ProductionAudioGenerateOrchestrator {
       );
       throw const StoryboardException('invalid_config');
     }
-    final clip = (await service.shots.getShot(node.clipId!))!;
+    final clip = snapshot.clip;
     final provider = clip.providerId == null
         ? null
-        : await service.library.database.aiProviderDao.getById(
-            clip.providerId!,
-          );
+        : await service.inputQueries.provider(clip.providerId!);
     final modelId = clip.modelId ?? '';
     final configurationFailure = switch (provider) {
       null when clip.providerId == null => 'provider_not_selected',
       null => 'provider_not_found',
       AiProvider(enabled: false) => 'provider_disabled',
       _ when modelId.isEmpty => 'model_not_selected',
-      final AiProvider config
-          when !AudioCapabilities(modelId).supportsProvider(config) =>
-        'model_not_recognized',
       AiProvider(:final availableAudioModels)
           when !availableAudioModels.contains(modelId) =>
         'model_not_configured',
@@ -143,23 +139,15 @@ class ProductionAudioGenerateOrchestrator {
       );
       throw const StoryboardException('invalid_config');
     }
-    final allInputs = await service.draftInputs(node.id);
-    final textInputs = await service.promptTexts(allInputs);
-    final inputs = allInputs.where((input) => !input.isPrompt).toList();
-    for (final input in inputs) {
-      if (input.sourceNodeId != null) {
-        await service.requireAcyclic(
-          input.sourceNodeId!,
-          node.id,
-          node.canvasId,
-        );
-      }
-    }
-    final references = await resolveAudioReferences(
+    final textInputs = snapshot.texts;
+    final inputs = snapshot.inputs
+        .where((input) => !input.isPrompt)
+        .map(snapshot.media)
+        .toList();
+    final references = await _readAudioReferences(
       service,
-      modelId,
       inputs,
-      providerId: provider.id,
+      canvasId: node.canvasId,
     );
     final capability = AudioCapabilities.forProvider(modelId, provider);
     final prompt = compileAudioPrompt(
@@ -186,7 +174,7 @@ class ProductionAudioGenerateOrchestrator {
         parameters: parameters,
       ),
     );
-    return ProductionAudioPreview(service.novelId, node.id, clip.id, request);
+    return ProductionAudioPreview(service.inputTarget(node), request);
   }
 
   Future<void> run(
@@ -203,7 +191,7 @@ class ProductionAudioGenerateOrchestrator {
       final references = await prepareReferences(
         request,
         jobs.library,
-        providerType: provider.type,
+        work: localWorkRef(task.novelId),
       );
       if (cancelled) {
         return;
@@ -305,16 +293,32 @@ Future<List<AudioReference>> resolveAudioReferences(
   String modelId,
   List<ProductionInput> inputs, {
   required String? providerId,
+  required String canvasId,
 }) async {
   final provider = providerId == null
       ? null
-      : await service.library.database.aiProviderDao.getById(providerId);
+      : await service.inputQueries.provider(providerId);
   if (provider == null) {
     throw const AudioException('invalid_config');
   }
-  final capabilities = AudioCapabilities.forProvider(modelId, provider);
-  final mediaInputs = inputs.where((input) => !input.isPrompt).toList();
-  capabilities.validateSelection(mediaInputs.map((r) => r.role.kind.name));
+  final references = await _readAudioReferences(
+    service,
+    inputs,
+    canvasId: canvasId,
+  );
+  AudioCapabilities.forProvider(
+    modelId,
+    provider,
+  ).validateReferences(references);
+  return references;
+}
+
+Future<List<AudioReference>> _readAudioReferences(
+  ProductionCanvasService service,
+  List<ProductionInput> inputs, {
+  required String canvasId,
+}) async {
+  final mediaInputs = inputs.where((input) => !input.isPrompt);
   if (inputs.map((r) => r.identity).toSet().length != inputs.length) {
     throw const AudioException('invalid_reference');
   }
@@ -323,17 +327,16 @@ Future<List<AudioReference>> resolveAudioReferences(
     if (!{'reference_audio', 'reference_image'}.contains(input.role.name)) {
       throw const AudioException('audio_reference_format');
     }
-    final sourceAsset = await service.inputAsset(input);
+    final sourceAsset = await service.inputQueries.asset(
+      input,
+      canvasId: canvasId,
+    );
     final asset = await service.requireFile(
       sourceAsset.path!,
       type: input.role.kind.name,
     );
     final file = File(service.library.resolvePath(asset.path));
     final size = await file.length();
-    final limits = capabilities.model.references[asset.type]!;
-    if (size <= 0 || size > limits.maxBytes) {
-      throw const AudioException('audio_reference_size');
-    }
     final info = await service.library.probePath(asset.path);
     if ((asset.type == 'audio' &&
             (!info.hasAudio ||
@@ -353,7 +356,6 @@ Future<List<AudioReference>> resolveAudioReferences(
       durationMs: asset.type == 'audio' ? info.duration.inMilliseconds : null,
       inputId: input.id,
     );
-    capabilities.validateReference(reference);
     references.add(reference);
   }
   return references;

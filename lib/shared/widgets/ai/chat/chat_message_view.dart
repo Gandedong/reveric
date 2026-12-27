@@ -1,5 +1,6 @@
 // 职责: 跨平台单条 AI 聊天消息渲染 — 用户气泡(引用/handoff chip + 正文)、AI 头像轨道、文本/思考/工具卡/图片/AskUser block。
 // 关联文件:
+//   lib/shared/widgets/ai/chat/message_surface.dart
 //   lib/shared/widgets/ai/chat/chat_message_parts.dart
 //   lib/shared/widgets/ai/chat/compaction_card.dart
 //   lib/shared/widgets/ai/chat/ui_message.dart
@@ -37,6 +38,9 @@ import 'package:reveric/shared/utils/storage_paths.dart';
 import 'package:reveric/shared/widgets/agent_avatar.dart';
 import 'package:reveric/shared/widgets/stable_selection_area.dart';
 
+import '../../../models/work_ref.dart';
+import '../../../providers/workspace_navigation_provider.dart';
+import '../../a2ui/chat_surface.dart' show ChatOpenCanvasCallback;
 import '../tool_activity_group.dart';
 import '../tools/ask_user_card.dart';
 import '../tools/character_image_tool_card.dart';
@@ -45,6 +49,7 @@ import 'chat_message_parts.dart';
 import 'attachment_body.dart';
 import 'compaction_card.dart';
 import 'inline_image.dart';
+import 'message_surface.dart';
 import 'typing_indicator.dart';
 import 'ui_message.dart';
 
@@ -68,6 +73,9 @@ class ChatMessageView extends ConsumerWidget {
     this.onSetAsAvatar,
     this.onAddPhoto,
     this.onOpenSessionReference,
+    this.onOpenResource,
+    this.onOpenCanvas,
+    this.onOpenMedia,
     this.readOnly = false,
     this.isCompactingContext = false,
     this.isWaitingForResponse = false,
@@ -81,6 +89,27 @@ class ChatMessageView extends ConsumerWidget {
   final String? databasePath;
   final String? novelId;
   final bool readOnly;
+
+  /// 仅本机作品聊天宿主提供该能力。外部只读回放不得读取当前设备上的作品。
+  final ValueChanged<WorkspaceNavigationRequest>? onOpenResource;
+  final ChatOpenCanvasCallback? onOpenCanvas;
+  final ValueChanged<String>? onOpenMedia;
+
+  WorkRef? get _surfaceWork {
+    final id = novelId;
+    if (readOnly ||
+        onOpenResource == null ||
+        id == null ||
+        id.trim().isEmpty ||
+        message.role != AiMessageRole.assistant ||
+        message.type != AiMessageType.text ||
+        message.metadata?['retryable'] == true ||
+        message.metadata?['is_error'] == true ||
+        onRetry != null) {
+      return null;
+    }
+    return localWorkRef(id);
+  }
 
   ChatImageScope? get _imageScope {
     final work = novelId;
@@ -350,6 +379,22 @@ class ChatMessageView extends ConsumerWidget {
       );
     }
 
+    final inline = _inlineSurfaces(context, message.content, isStreaming);
+    if (inline != null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ...inline,
+          if (isCompactingContext)
+            const CompactingContextIndicator()
+          else if (isStreaming)
+            _tailIndicator(context, colors, typo)
+          else if (onFeedback != null || onFork != null)
+            MessageActionBar(onFeedback: onFeedback, onFork: onFork),
+        ],
+      );
+    }
+
     final bubble = Container(
       width: double.infinity,
       decoration: BoxDecoration(
@@ -495,6 +540,11 @@ class ChatMessageView extends ConsumerWidget {
         if (block.text.isEmpty) continue;
         // 消息仍在流式时，最后一个文本块会持续增长；期间禁用选区。
         final isGrowingTail = isStreaming && index == message.blocks.length - 1;
+        final inline = _inlineSurfaces(context, block.text, isGrowingTail);
+        if (inline != null) {
+          children.addAll(inline);
+          continue;
+        }
         children.add(
           _buildTextBubble(
             context,
@@ -522,6 +572,22 @@ class ChatMessageView extends ConsumerWidget {
         }
         // 生图调用由同一 callId 的图片卡展示，工具块只用于历史回放。
         if (imageBlockIds.contains('img_${block.callId}')) {
+          continue;
+        }
+        final work = _surfaceWork;
+        if (work != null && _isRenderCall(block)) {
+          flushActivities();
+          final options = block.arguments['options'];
+          children.add(
+            MessageSurface.components(
+              key: ValueKey(block.id),
+              work: work,
+              onOpenResource: onOpenResource!,
+              onOpenCanvas: onOpenCanvas,
+              onOpenMedia: onOpenMedia,
+              components: options is Map ? options['components'] : null,
+            ),
+          );
           continue;
         }
         // TodoWrite 工具使用专门的简洁卡片
@@ -658,27 +724,15 @@ class ChatMessageView extends ConsumerWidget {
       );
     }
 
-    // 流式尾部停在文本气泡（已写完一段、下一轮 block 未到）时，就地补一个打字指示，
-    // 替代被移除的「请求中底部独立 loading 气泡」，避免 text→tool 空窗看起来卡住。
-    // 与上面 showThinkingIndicator（全空 text 分支）、活动卡内 showContinuation
-    // （tool 尾）互斥：尾块为非空文本时三者只命中此一处。
-    final lastBlock = message.blocks.isEmpty ? null : message.blocks.last;
-    if (!isCompactingContext &&
-        message.isStreamingTail &&
-        lastBlock is AiTextBlock &&
-        lastBlock.text.trim().isNotEmpty) {
-      children.add(
-        Padding(
-          padding: const EdgeInsets.only(
-            left: RevericSpacing.sm,
-            top: RevericSpacing.xs,
-            bottom: RevericSpacing.md,
-          ),
-          child: isWaitingForResponse
-              ? _buildThinkingIndicator(context, colors, typo)
-              : AiTypingIndicator(colors: colors),
-        ),
-      );
+    // 正文与只读界面在活动组外，等待下一块时由这里补一次打字指示。
+    final lastBlock = message.blocks.lastOrNull;
+    final needsTailIndicator =
+        (lastBlock is AiTextBlock && lastBlock.text.trim().isNotEmpty) ||
+        (lastBlock is AiToolCallBlock &&
+            _surfaceWork != null &&
+            _isRenderCall(lastBlock));
+    if (!isCompactingContext && message.isStreamingTail && needsTailIndicator) {
+      children.add(_tailIndicator(context, colors, typo));
     }
 
     final hasExistingThinkingStatus =
@@ -691,7 +745,7 @@ class ChatMessageView extends ConsumerWidget {
         message.isStreamingTail &&
         !showThinkingIndicator &&
         !hasExistingThinkingStatus &&
-        !(lastBlock is AiTextBlock && lastBlock.text.trim().isNotEmpty)) {
+        !needsTailIndicator) {
       children.add(
         Padding(
           padding: const EdgeInsets.only(
@@ -734,6 +788,21 @@ class ChatMessageView extends ConsumerWidget {
     );
   }
 
+  Widget _tailIndicator(
+    BuildContext context,
+    RevericColors colors,
+    RevericTypography typo,
+  ) => Padding(
+    padding: const EdgeInsets.only(
+      left: RevericSpacing.sm,
+      top: RevericSpacing.xs,
+      bottom: RevericSpacing.md,
+    ),
+    child: isWaitingForResponse
+        ? _buildThinkingIndicator(context, colors, typo)
+        : AiTypingIndicator(colors: colors),
+  );
+
   Widget _buildThinkingIndicator(
     BuildContext context,
     RevericColors colors,
@@ -759,6 +828,48 @@ class ChatMessageView extends ConsumerWidget {
     );
   }
 
+  bool _isRenderCall(AiToolCallBlock block) =>
+      block.toolName == 'Run' &&
+      block.status == AiToolCallStatus.success &&
+      block.result?['command'] == 'ui render' &&
+      block.result?['ok'] == true;
+
+  List<Widget>? _inlineSurfaces(
+    BuildContext context,
+    String text,
+    bool streaming,
+  ) {
+    final work = _surfaceWork;
+    if (work == null) {
+      return null;
+    }
+    final parts = splitChatSurfaces(text, streaming: streaming);
+    if (parts == null) {
+      return null;
+    }
+    final colors = RevericTheme.colorsOf(context);
+    final typo = RevericTheme.typographyOf(context);
+    return [
+      for (final part in parts)
+        if (part.express)
+          MessageSurface.express(
+            work: work,
+            onOpenResource: onOpenResource!,
+            onOpenCanvas: onOpenCanvas,
+            onOpenMedia: onOpenMedia,
+            source: part.text,
+          )
+        else
+          _buildTextBubble(
+            context,
+            colors,
+            typo,
+            part.text,
+            selectable: !streaming,
+          ),
+    ];
+  }
+
   Widget _buildTextBubble(
     BuildContext context,
     RevericColors colors,
@@ -768,18 +879,20 @@ class ChatMessageView extends ConsumerWidget {
   }) {
     // 复制按钮 hover 淡入、悬浮在文本块右上角（覆盖在正文之上，故自带底色与描边
     // 以免压住文字）；不占布局空间，块间距仍由外层 margin 提供。
+    // 将正文块建在 HoverRegion 外侧保持同一 Widget 实例，hover 切换只刷新复制按钮。
+    final textBlock = CollapsibleTextBlock(
+      content: text,
+      textStyle: typo.ui,
+      selectable: selectable,
+      loadInlineImages: !readOnly,
+      imageScope: _imageScope,
+    );
     return Container(
       margin: const EdgeInsets.only(bottom: RevericSpacing.sm),
       child: HoverRegion(
         builder: (context, hovered) => Stack(
           children: [
-            CollapsibleTextBlock(
-              content: text,
-              textStyle: typo.ui,
-              selectable: selectable,
-              loadInlineImages: !readOnly,
-              imageScope: _imageScope,
-            ),
+            textBlock,
             Positioned(
               top: RevericSpacing.xs,
               right: RevericSpacing.xs,
@@ -887,6 +1000,9 @@ class ChatMessageView extends ConsumerWidget {
 /// AI 消息左侧头像沟槽：把头像 sticky 贴在滚动 viewport 顶部，并 clamp 在所属消息
 /// （整轮）的垂直范围内，长轮次滚动时头像始终可见。无 Scrollable 祖先（如非列表
 /// 场景）时退回顶部对齐，保持旧行为。
+///
+/// 通过 [Flow] + [FlowDelegate] 直接在 paint 阶段跟随 `scrollable.position` 偏移，
+/// 滚动时零 widget rebuild、零 layout，并由 [RepaintBoundary] 隔离与正文的互扰。
 class _StickyMessageAvatar extends StatelessWidget {
   const _StickyMessageAvatar({required this.avatar, required this.avatarSize});
 
@@ -899,43 +1015,78 @@ class _StickyMessageAvatar extends StatelessWidget {
     if (scrollable == null) {
       return Align(alignment: Alignment.topLeft, child: avatar);
     }
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        return AnimatedBuilder(
-          animation: scrollable.position,
-          child: avatar,
-          builder: (context, child) {
-            final top = _stickyTop(context, scrollable);
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                Positioned(
-                  top: top,
-                  left: 0,
-                  width: avatarSize,
-                  height: avatarSize,
-                  child: child!,
-                ),
-              ],
-            );
-          },
-        );
-      },
+    return RepaintBoundary(
+      child: Flow(
+        delegate: _StickyAvatarFlowDelegate(
+          scrollable: scrollable,
+          position: scrollable.position,
+          gutterContext: context,
+          avatarSize: avatarSize,
+        ),
+        children: [avatar],
+      ),
+    );
+  }
+}
+
+class _StickyAvatarFlowDelegate extends FlowDelegate {
+  _StickyAvatarFlowDelegate({
+    required this.scrollable,
+    required this.position,
+    required this.gutterContext,
+    required this.avatarSize,
+  }) : super(repaint: position);
+
+  final ScrollableState scrollable;
+  final ScrollPosition position;
+  final BuildContext gutterContext;
+  final double avatarSize;
+
+  @override
+  Size getSize(BoxConstraints constraints) {
+    return Size(
+      constraints.hasBoundedWidth ? constraints.maxWidth : avatarSize,
+      constraints.hasBoundedHeight ? constraints.maxHeight : avatarSize,
     );
   }
 
+  @override
+  BoxConstraints getConstraintsForChild(int i, BoxConstraints constraints) {
+    return BoxConstraints.tightFor(width: avatarSize, height: avatarSize);
+  }
+
+  @override
+  void paintChildren(FlowPaintingContext context) {
+    final top = _stickyTop(context.size.height);
+    if (top == 0) {
+      context.paintChild(0);
+      return;
+    }
+    context.paintChild(0, transform: Matrix4.translationValues(0, top, 0));
+  }
+
+  @override
+  bool shouldRepaint(_StickyAvatarFlowDelegate oldDelegate) {
+    return oldDelegate.scrollable != scrollable ||
+        oldDelegate.position != position ||
+        oldDelegate.avatarSize != avatarSize;
+  }
+
   /// 头像在沟槽内的纵向偏移：让其顶边贴 viewport 顶，并 clamp 在沟槽内
-  /// （[0, 沟槽高 - 头像高]）。几何取上一帧布局，快速滚动时可能滞后一帧，可接受。
-  double _stickyTop(BuildContext context, ScrollableState scrollable) {
-    final box = context.findRenderObject() as RenderBox?;
+  /// （[0, 沟槽高 - 头像高]）。
+  double _stickyTop(double gutterHeight) {
+    final maxTop = gutterHeight - avatarSize;
+    if (maxTop <= 0) {
+      return 0;
+    }
+    if (!gutterContext.mounted || !scrollable.mounted) {
+      return 0;
+    }
+    final box = gutterContext.findRenderObject() as RenderBox?;
     final viewport = scrollable.context.findRenderObject() as RenderBox?;
     if (box == null ||
         viewport == null ||
         !_hasLaidOutAncestorChain(box, viewport)) {
-      return 0;
-    }
-    final maxTop = box.size.height - avatarSize;
-    if (maxTop <= 0) {
       return 0;
     }
     // 必须带 ancestor: viewport。无 ancestor 的 localToGlobal/globalToLocal

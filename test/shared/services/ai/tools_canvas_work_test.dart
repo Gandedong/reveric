@@ -9,7 +9,10 @@ import 'package:reveric/shared/services/image_library_service.dart';
 import 'package:reveric/shared/models/production/asset_content.dart';
 import 'package:drift/native.dart';
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride, TargetPlatform;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:reveric/shared/database/app_database.dart';
 import 'package:reveric/shared/database/novel_content_database.dart';
 import 'package:reveric/shared/models/content_kind.dart';
@@ -240,76 +243,84 @@ void main() {
     await root.delete(recursive: true);
   });
 
-  test(
-    'Android canvas chat creates a reference image clip and discovers production tools',
-    () async {
-      tools.operationHost = ToolOperationHost.forChat(
-        operations,
-        android: true,
-        mediaSupported: true,
-        contentKind: contentKindCanvas,
-        production: tools.operationHost!.production,
-        openSettings: (_) {},
-      );
-      final help = (await run('help', '', {}))['output'] as String;
-      for (final command in [
-        'production',
-        'styles',
-        'assets',
-        'stagings',
-        'editing',
-      ]) {
-        expect(help, contains('\n  $command '));
-      }
-      expect((await run('styles', 'list', {}))['entries'], isNotEmpty);
-      expect((await run('assets', 'list', {}))['ok'], isTrue);
-      final notes = await call('Create', 'production/canvas/nodes', {
-        'type': 'text',
-        'title': 'Design',
-        'content': 'Costume notes',
-      });
-      final result = await call('Create', 'production/clips', {
-        'kind': 'image',
-        'title': 'Character',
-        'prompt': 'Portrait',
-        'inputs': [
-          {
-            'id': 'notes',
-            'ref_type': 'node',
-            'ref_id': notes['id'],
-            'role': 'prompt',
-          },
-        ],
-      });
-      expect(result['ok'], true, reason: '$result');
-      final clip = await canvas.shots.getShot(result['id'] as String);
-      expect(clip!.inputs.single.refId, notes['id']);
-      final scriptHelp = await tools.executeTool(
-        name: 'Run',
-        input: {'command': 'help'},
-        context: ToolExecutionContext(
-          sessionId: 'session',
-          parentToolCallId: 'script',
-        ),
-      );
-      final output = scriptHelp['output'] as String;
-      expect(output, contains('generate-image'));
-      expect(output, contains('generate-video'));
-      expect(output, contains('generate-audio'));
-      expect(
-        output,
-        contains('ffmpeg: capabilities, probe, execute, inspect_audio'),
-      );
-      final invalid = await run('ffmpeg', 'execute', {});
-      expect(invalid['error'], contains('args must contain'));
-      final outside = await run('ffmpeg', 'inspect_audio', {
-        'path': '/external/audio.wav',
-        'start_ms': 0,
-        'end_ms': 100,
-      });
-      expect(outside['error_code'], 'permission_denied');
-    },
-  );
+  for (final platform in [
+    TargetPlatform.android,
+    TargetPlatform.iOS,
+    TargetPlatform.macOS,
+  ]) {
+    test(
+      '$platform canvas chat creates a reference image clip and discovers production tools',
+      () async {
+        debugDefaultTargetPlatformOverride = platform;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        tools.operationHost = ToolOperationHost.forChat(
+          operations,
+          production: tools.operationHost!.production,
+          openSettings: (_) {},
+        );
+        final help = (await run('help', '', {}))['output'] as String;
+        for (final command in [
+          'production',
+          'styles',
+          'assets',
+          'stagings',
+          'editing',
+        ]) {
+          expect(help, contains('\n  $command '));
+        }
+        expect((await run('styles', 'list', {}))['entries'], isNotEmpty);
+        expect((await run('assets', 'list', {}))['ok'], isTrue);
+        final notes = await call('Create', 'production/canvas/nodes', {
+          'type': 'text',
+          'title': 'Design',
+          'content': 'Costume notes',
+        });
+        final result = await call('Create', 'production/clips', {
+          'kind': 'image',
+          'title': 'Character',
+          'prompt': 'Portrait',
+          'inputs': [
+            {
+              'id': 'notes',
+              'ref_type': 'node',
+              'ref_id': notes['id'],
+              'role': 'prompt',
+            },
+          ],
+        });
+        expect(result['ok'], true, reason: '$result');
+        final clip = await canvas.shots.getShot(result['id'] as String);
+        expect(clip!.inputs.single.refId, notes['id']);
+        final scriptHelp = await tools.executeTool(
+          name: 'Run',
+          input: {'command': 'help'},
+          context: ToolExecutionContext(
+            sessionId: 'session',
+            parentToolCallId: 'script',
+          ),
+        );
+        final output = scriptHelp['output'] as String;
+        expect(output, contains('generate-image'));
+        expect(output, contains('generate-video'));
+        expect(output, contains('generate-audio'));
+        expect(output, contains('ffmpeg: capabilities, probe, execute'));
+        expect(output, contains('audios: metadata, inspect'));
+        expect(output, contains('videos: metadata, inspect'));
+        final invalid = await run('ffmpeg', 'execute', {});
+        expect(invalid['error'], contains('args must contain'));
+        if (platform == TargetPlatform.macOS) {
+          expect(tools.operationHost!.restrictFfmpegToWork, isFalse);
+          return;
+        }
+        final outside = await run('audios', 'inspect', {
+          'path': '/external/audio.wav',
+          'start_ms': 0,
+          'end_ms': 100,
+        });
+        expect(outside['error_code'], 'permission_denied');
+      },
+    );
+  }
 
   test(
     'assets resolve-path returns only visible, existing media files',
@@ -376,13 +387,16 @@ void main() {
         expect(result, isNot(contains('absolute_path')));
       }
       expect((await resolve('mismatched'))['error_code'], 'permission_denied');
-      for (final action in [
-        'visualize_audio',
-        'listen_audio',
-        'inspect_audio',
+      for (final (group, action) in [
+        ('audios', 'visualize'),
+        ('audios', 'listen'),
+        ('audios', 'inspect'),
+        ('videos', 'visualize'),
+        ('videos', 'watch'),
+        ('videos', 'inspect'),
       ]) {
         Future<Map<String, dynamic>> inspect(String id) =>
-            run('assets', action, {'id': id, 'start_ms': 0, 'end_ms': 1});
+            run(group, action, {'asset_id': id, 'start_ms': 0, 'end_ms': 1});
         for (final id in ['foreign', 'deleted', 'missing']) {
           final denied = await inspect(id);
           expect(
@@ -396,8 +410,8 @@ void main() {
           'permission_denied',
         );
         for (final id in ['local', 'shared']) {
-          final invalid = await run('assets', action, {
-            'id': id,
+          final invalid = await run(group, action, {
+            'asset_id': id,
             'start_ms': 1,
             'end_ms': 0,
           });
@@ -418,6 +432,180 @@ void main() {
         );
         expect(result, isNot(contains('absolute_path')));
       }
+    },
+  );
+
+  test(
+    'assets list pages filtered names and keeps shared certifications',
+    () async {
+      Future<void> insert(String id, String? owner, String name) =>
+          app.assetDao.insertAsset(
+            AssetsCompanion.insert(
+              id: id,
+              type: 'image',
+              purpose: 'production',
+              name: Value(name),
+              novelId: Value(owner),
+              path: Value('file_workspaces/${owner ?? 'shared'}/$id.png'),
+              content: const Value(ImageAssetContent(mimeType: 'image/png')),
+              createdAt: Value(DateTime(2026)),
+            ),
+          );
+      await insert('a', null, 'Été_100% shared');
+      await insert('b', 'work', 'Été_100% local');
+      await insert('c', 'work', 'ÉtéX1000');
+      await insert('d', 'other', 'Été_100% private');
+      await app.providerAssetDao.start('a', 'provider');
+      const filters = {'limit': 1, 'type': 'image', 'search': 'été_100%'};
+      final first = await run('assets', 'list', filters);
+      expect(first['total'], 2, reason: '$first');
+      expect(first['limit'], 1);
+      expect(first['has_more'], true);
+      expect(first['next_offset'], 1);
+      expect((first['entries'] as List).single['id'], 'b');
+      final last = await run('assets', 'list', {
+        ...filters,
+        'offset': first['next_offset'],
+      });
+      expect(last['has_more'], false);
+      expect(last, isNot(contains('next_offset')));
+      final shared = (last['entries'] as List).single;
+      expect(shared['id'], 'a');
+      expect(shared['shared'], true);
+      expect(shared['certifications'], [
+        {'provider_id': 'provider', 'status': 'processing'},
+      ]);
+      final empty = await run('assets', 'list', {...filters, 'offset': 8});
+      expect(empty['total'], 2);
+      expect(empty['entries'], isEmpty);
+      expect(empty['has_more'], false);
+      expect((await run('assets', 'list', {'type': 'video'}))['total'], 0);
+      expect(
+        (await run('assets', 'read', {'id': 'd'}))['error_code'],
+        'not_found',
+      );
+    },
+  );
+
+  test('assets list uses Read page sizes and validates pagination', () async {
+    for (var i = 0; i < 51; i++) {
+      await app.assetDao.insertAsset(
+        AssetsCompanion.insert(
+          id: 'image$i',
+          type: 'image',
+          purpose: 'production',
+          novelId: const Value('work'),
+          path: Value('file_workspaces/work/image$i.png'),
+          content: const Value(ImageAssetContent(mimeType: 'image/png')),
+          createdAt: Value(DateTime(2026).add(Duration(seconds: i))),
+        ),
+      );
+    }
+    final first = await run('assets', 'list', {});
+    expect(first['total'], 51);
+    expect(first['entries'], hasLength(50));
+    expect(first['limit'], 50);
+    expect(first['next_offset'], 50);
+    final last = await run('assets', 'list', {'offset': '50', 'limit': '201'});
+    expect(last['limit'], 200);
+    expect(last['requested_limit'], 201);
+    expect((last['entries'] as List).single['id'], 'image0');
+    expect((await run('assets', 'read', {'id': 'image0'}))['id'], 'image0');
+    for (final options in [
+      {'limit': 0},
+      {'offset': -1},
+      {'limit': 1.5},
+      {'offset': 'invalid'},
+    ]) {
+      expect(
+        (await run('assets', 'list', options))['error_code'],
+        'invalid_argument',
+      );
+    }
+  });
+
+  test(
+    'other works allow inspection by ID without sharing or changing ownership',
+    () async {
+      await app.novelDao.create(
+        id: 'other',
+        title: 'Other',
+        description: '',
+        contentDatabasePath: db.filePath,
+      );
+      const path = 'file_workspaces/other/images/foreign.png';
+      final file = File(canvas.library.resolvePath(path));
+      await file.parent.create(recursive: true);
+      await file.writeAsBytes(img.encodePng(img.Image(width: 7, height: 5)));
+      await app.assetDao.insertAsset(
+        AssetsCompanion.insert(
+          id: 'foreign',
+          type: 'image',
+          novelId: const Value('other'),
+          purpose: 'production',
+          path: const Value(path),
+          content: const Value(ImageAssetContent(mimeType: 'image/png')),
+        ),
+      );
+      const id = {'id': 'foreign'};
+      const scoped = {'asset_id': 'foreign', 'work_id': 'other'};
+      final info = await run('assets', 'read', scoped);
+      expect(info['id'], 'foreign', reason: '$info');
+      expect(info['shared'], isFalse);
+      expect(await run('assets', 'read', id), info);
+      expect(
+        (await run('assets', 'resolve-path', id))['absolute_path'],
+        file.absolute.path,
+      );
+      final inspect = await run('images', 'inspect', id);
+      expect(inspect['width'], 7, reason: '$inspect');
+      expect((await run('images', 'view', scoped))['ok'], true);
+      expect(
+        (await run('assets', 'read', {...id, 'work_id': 'work'}))['error_code'],
+        'not_found',
+      );
+      expect(
+        (await run('images', 'inspect', {
+          ...id,
+          'work_id': 'work',
+        }))['error_code'],
+        'not_found',
+      );
+      expect(
+        (await run('images', 'inspect', {
+          'path': path,
+          'work_id': 'other',
+        }))['error_code'],
+        'invalid_argument',
+      );
+      expect(
+        (await run('assets', 'certify', {
+          ...id,
+          'provider_id': 'test',
+        }))['error_code'],
+        'not_found',
+      );
+      expect((await run('assets', 'list', {}))['entries'], isEmpty);
+      expect((await app.assetDao.getAsset('foreign'))!.novelId, 'other');
+      expect(await file.exists(), isTrue);
+      final original = tools.operationHost!;
+      tools.operationHost = ToolOperationHost(
+        operations,
+        production: original.production,
+        externalAssetAccess: true,
+      );
+      expect((await run('assets', 'read', id))['error_code'], 'not_found');
+      expect(
+        (await run('images', 'inspect', scoped))['error_code'],
+        'permission_denied',
+      );
+      tools.operationHost = original;
+      await app.novelDao.softDelete('other');
+      expect((await run('assets', 'read', id))['error_code'], 'not_found');
+      expect(
+        (await run('assets', 'resolve-path', scoped))['error_code'],
+        'not_found',
+      );
     },
   );
 
@@ -486,7 +674,14 @@ void main() {
       expect(await foreign.exists(), isTrue);
       expect(await unlisted.exists(), isTrue);
 
-      final promoted = await share('foreign');
+      final conflicting = await run('assets', 'share', {
+        'asset_id': 'foreign',
+        'id': 'local',
+      });
+      expect(conflicting['error_code'], 'invalid_argument');
+      expect((await app.assetDao.getAsset('foreign'))!.novelId, 'other');
+      expect((await app.assetDao.getAsset('local'))!.novelId, 'work');
+      final promoted = await run('assets', 'share', {'asset_id': 'foreign'});
       expect(promoted['ok'], true, reason: '$promoted');
       expect(promoted['id'], 'foreign');
       expect(await foreign.exists(), isFalse);
@@ -834,6 +1029,162 @@ void main() {
     );
   });
 
+  test(
+    'asset adoption diagnoses the rejected field and preserves the previous selection',
+    () async {
+      final clip = await call('Create', 'production/clips', {
+        'kind': 'image',
+        'title': 'Original',
+      });
+      final path = "production/clips/${clip['id']}";
+      await call('Create', 'production/canvas/nodes', {
+        'type': 'image',
+        'ref_id': clip['id'],
+      });
+      for (final id in [
+        'legacy',
+        'foreign',
+        'audio',
+        'empty',
+        'removed',
+        'lost',
+      ]) {
+        final audio = id == 'audio';
+        final stored = 'file_workspaces/work/$id.${audio ? 'wav' : 'png'}';
+        if (id != 'lost') {
+          final file = File(canvas.library.resolvePath(stored));
+          await file.parent.create(recursive: true);
+          await file.writeAsBytes(id == 'empty' ? [] : [1]);
+        }
+        await app.assetDao.insertAsset(
+          AssetsCompanion.insert(
+            id: id,
+            novelId: Value(id == 'foreign' ? 'other' : 'work'),
+            type: audio ? 'audio' : 'image',
+            path: Value(stored),
+            purpose: 'production_output',
+            content: Value(
+              audio
+                  ? const AudioAssetContent(mimeType: 'audio/wav')
+                  : const ImageAssetContent(mimeType: 'image/png'),
+            ),
+          ),
+        );
+      }
+      await app.assetDao.softDeleteAsset('removed');
+      final adopted = await call('Write', path, {'adopted_asset_id': 'legacy'});
+      expect(adopted['ok'], isTrue, reason: '$adopted');
+      for (final (id, issue) in [
+        ('ast_123456789012', 'asset_not_found'),
+        ('removed', 'asset_not_found'),
+        ('clip_123456', 'asset_id_expected'),
+        ('cnd_123456', 'asset_id_expected'),
+        ('foreign', 'asset_work_mismatch'),
+        ('audio', 'asset_type_mismatch'),
+        ('empty', 'asset_file_empty'),
+        ('lost', 'asset_file_missing'),
+      ]) {
+        final result = await call('Write', path, {
+          'title': 'Should roll back',
+          'adopted_asset_id': id,
+        });
+        expect(result['error_code'], 'invalid_argument', reason: '$result');
+        expect(result['validation_errors'], [
+          {'field': 'adopted_asset_id', 'code': issue},
+        ]);
+        expect(result['hint'], contains('Run assets list/read'));
+        expect(result['recovery'], {
+          'field': 'adopted_asset_id',
+          'reason': issue,
+          'tool': 'Run',
+          'input': {'command': 'assets', 'subcommand': 'list'},
+        });
+        if (id == 'audio') {
+          expect(result['error'], allOf(contains('image'), contains('audio')));
+        }
+        final current = await call('Read', path);
+        expect(current['adopted_asset_id'], 'legacy');
+        expect(current['title'], 'Original');
+      }
+      final fieldWrite = await tools.executeTool(
+        name: 'Write',
+        input: {
+          'path': '$path/adopted_asset_id',
+          'value': 'private/path/input.png',
+        },
+        context: ToolExecutionContext(
+          sessionId: 'session',
+          sourceTurnId: 'turn',
+        ),
+      );
+      expect(jsonEncode(fieldWrite), isNot(contains('private/path')));
+      expect(fieldWrite['hint'], allOf(contains('Create'), contains('ref_id')));
+      expect(fieldWrite['validation_errors'], [
+        {'field': 'adopted_asset_id', 'code': 'asset_id_expected'},
+      ]);
+    },
+  );
+
+  test(
+    'audio reference limits return inputs errors without saving edits',
+    () async {
+      await app
+          .into(app.aiProviders)
+          .insert(
+            AiProvidersCompanion.insert(
+              id: 'audio',
+              name: 'Audio',
+              type: 'doubao_audio',
+              enabled: const Value(true),
+              apiKey: const Value('test'),
+              audioModels: const Value(['seed-audio-1.0']),
+            ),
+          );
+      final clip = await call('Create', 'production/clips', {
+        'kind': 'audio',
+        'title': 'Original',
+        'provider_id': 'audio',
+        'model_id': 'seed-audio-1.0',
+      });
+      expect(clip['ok'], true, reason: '$clip');
+      final node = await call('Create', 'production/canvas/nodes', {
+        'type': 'audio',
+        'ref_id': clip['id'],
+      });
+      expect(node['ok'], true, reason: '$node');
+      final path = 'production/clips/${clip['id']}';
+      for (final (kinds, code, detail) in [
+        (
+          ['audio', 'audio', 'audio', 'audio'],
+          'audio_reference_count',
+          'at most 3',
+        ),
+        (['audio', 'image'], 'audio_reference_mixed', 'cannot mix'),
+      ]) {
+        final result = await call('Write', path, {
+          'title': 'Invalid',
+          'inputs': [
+            for (final (index, kind) in kinds.indexed)
+              {
+                'id': 'ref$index',
+                'ref_type': 'asset',
+                'ref_id': 'asset$index',
+                'role': 'reference_$kind',
+              },
+          ],
+        });
+        expect(result['error_code'], 'invalid_argument', reason: '$result');
+        expect(result['validation_errors'], [
+          {'field': 'inputs', 'code': code},
+        ], reason: '$result');
+        expect(result['error'], contains(detail));
+        final current = await call('Read', path);
+        expect(current['title'], 'Original');
+        expect(current['inputs'], isEmpty);
+      }
+    },
+  );
+
   test('canvas characters bind image nodes and voice inputs', () async {
     final temp = await Directory(
       '${root.path}/file_workspaces/work',
@@ -1086,13 +1437,27 @@ void main() {
         'Version',
       );
       final renamed = await run('editing', 'apply', {
-        'editing_id': created['ref_id'],
+        'id': created['ref_id'],
         'expected_revision': 0,
         'commands': [
           {'op': 'rename', 'title': 'Renamed project'},
         ],
       });
       expect(renamed['ok'], true, reason: '$renamed');
+      final conflict = await run('editing', 'apply', {
+        'id': 'other',
+        'editing_id': created['ref_id'],
+        'expected_revision': 1,
+        'commands': [
+          {'op': 'rename', 'title': 'Not applied'},
+        ],
+      });
+      expect(conflict['error_code'], 'invalid_argument');
+      final detail = await run('editing', 'read', {
+        'id': created['ref_id'],
+        'editing_id': created['ref_id'],
+      });
+      expect(detail['id'], created['ref_id']);
       expect(
         (await call(
           'Read',
@@ -1226,7 +1591,7 @@ void main() {
       expect(unknown['output'], isNot(contains('剧本工具使用规范')));
       expect((await run('stagings', 'list', {}))['ok'], true);
       expect(
-        (await run('character', 'generate-avatar', {
+        (await run('characters', 'generate-avatar', {
           'character': 'fake',
           'prompt': 'portrait',
         }))['ok'],

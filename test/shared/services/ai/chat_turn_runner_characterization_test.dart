@@ -24,6 +24,7 @@ import 'package:reveric/shared/agent/agent.dart';
 import 'package:reveric/shared/agent/agent_config.dart';
 import 'package:reveric/shared/agent/agent_context_manager.dart';
 import 'package:reveric/shared/agent/agent_hook.dart';
+import 'package:reveric/shared/agent/agent_tool_dispatcher.dart';
 import 'package:reveric/shared/agent/client.dart';
 import 'package:reveric/shared/agent/client/provider_history_preflight.dart';
 import 'package:reveric/shared/agent/fake_agent.dart';
@@ -100,6 +101,79 @@ class _FlakyStreamClient implements ProviderClient {
 
   @override
   void cancel() {}
+}
+
+class _GatedStreamClient implements ProviderClient {
+  _GatedStreamClient({required this.replyText});
+
+  final String replyText;
+  final requestEntered = Completer<void>();
+  final releaseFirstEvent = Completer<void>();
+
+  @override
+  Stream<StreamEvent> chatStream({
+    required List<AgentMessage> messages,
+    List<ToolDef>? tools,
+    AgentConfig? options,
+  }) async* {
+    if (!requestEntered.isCompleted) {
+      requestEntered.complete();
+    }
+    await releaseFirstEvent.future;
+    yield TextDelta(replyText);
+    yield StreamComplete();
+  }
+
+  @override
+  Future<ChatResponse> chat({
+    required List<AgentMessage> messages,
+    List<ToolDef>? tools,
+    AgentConfig? options,
+  }) async {
+    throw UnimplementedError();
+  }
+
+  @override
+  void cancel() {}
+}
+
+class _PluginContextRequestDispatcher extends FakeAgentToolDispatcher
+    implements AgentRequestToolDispatcher {
+  _PluginContextRequestDispatcher(this.contextMessage);
+
+  final AgentMessage contextMessage;
+  var _emitted = false;
+
+  @override
+  Future<void> prepareRequest({required bool runStart}) async {}
+
+  @override
+  String get requestSystemPrompt => '';
+
+  @override
+  String? get systemPromptOverride => null;
+
+  @override
+  List<AgentMessage> requestMessages(List<AgentMessage> context) {
+    if (_emitted) {
+      return const [];
+    }
+    _emitted = true;
+    return [contextMessage];
+  }
+
+  @override
+  bool isExternalCall(String name, Map<String, dynamic> input) => false;
+
+  @override
+  Map<String, dynamic>? callMetadata(
+    String name,
+    Map<String, dynamic> input,
+    ToolExecutionContext? context,
+  ) => null;
+
+  @override
+  String externalErrorDiagnostic(Object error) => error.toString();
 }
 
 /// 记录每次 executeTool 时 `context.sourceTurnId` 的值（值拷贝，因 context 可变）。
@@ -274,6 +348,15 @@ void main() {
     updatedAt: DateTime(2026),
     deletedAt: notDeletedSentinel,
   );
+
+  Future<void> registerWork(AppDatabase app, String id, String path) async {
+    await app.novelDao.create(
+      id: id,
+      title: 'Test work',
+      description: '',
+      contentDatabasePath: path,
+    );
+  }
 
   // 提供绑定作品快照；databasePath 留空，隔离与事件循环无关的持久化。
   // agent 直接注入 runtime，绕过 getOrCreateChatAgent 的真实构建。
@@ -555,6 +638,7 @@ void main() {
       release.complete();
       expect((await turn).status, ChatTurnStatus.cancelled);
       await settled;
+      expect(container.read(appDatabaseProvider.exists), isFalse);
       final state = container.read(aiChatSessionProvider(seeded.sessionId));
       final parent = session.findToolCallByCallId('parent')!.$2;
       expect(parent.status, AiToolCallStatus.cancelled);
@@ -588,7 +672,7 @@ void main() {
     );
     addTearDown(subscription.close);
     const args = {
-      'command': 'character',
+      'command': 'characters',
       'subcommand': 'generate-avatar',
       'options': {'character': 'character_1', 'prompt': '白发青年'},
     };
@@ -603,7 +687,7 @@ void main() {
           handler: (_, _) async => {
             'ok': true,
             'success': true,
-            'command': 'character generate-avatar',
+            'command': 'characters generate-avatar',
             'local_path': 'images/avatar.png',
             'asset_id': 'avatar-asset',
             'character_id': 'character_1',
@@ -736,6 +820,7 @@ void main() {
     setUp(() async {
       fixture = SpawnAgentRuntimeFixture();
       await fixture.initialize();
+      await registerWork(fixture.appDb, 'novel', path);
       persistence = _CompletionPersistence(fixture.appDb, 'novel');
       container = buildTestContainer(
         overrides: [
@@ -1387,6 +1472,140 @@ void main() {
       },
     );
 
+    test('purge survives restart before and after the next response', () async {
+      const sessionId = 'purge_session';
+      const databasePath = 'purge_db';
+      final appDb = AppDatabase.forTest(NativeDatabase.memory());
+      await registerWork(appDb, 'test_work', databasePath);
+      final novelDb = NovelContentDatabase.forTest(NativeDatabase.memory());
+      final container = buildTestContainer(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(appDb),
+          novelContentDatabaseProvider(databasePath).overrideWithValue(novelDb),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await novelDb.close();
+        await appDb.close();
+      });
+      final persistence = AiSessionPersistenceService(appDb, 'test_work');
+      Future<List<AiMessage>> load() async =>
+          (await persistence.loadSessionMessages(
+            sessionId: sessionId,
+            novelDatabase: novelDb,
+          )).messages;
+      final original = {'ok': true, 'content': '章' * 450};
+      late List<AiMessage> beforeResponse;
+      final client = FakeProviderClient(
+        responder: (request) async {
+          if (request.callIndex == 0) {
+            return const FakeProviderClientResponse.toolCalls([
+              ToolCall(
+                callId: 'large',
+                toolName: 'Read',
+                arguments: {'path': 'a'},
+              ),
+              ToolCall(
+                callId: 'other',
+                toolName: 'Read',
+                arguments: {'path': 'b'},
+              ),
+            ]);
+          }
+          if (request.callIndex == 1) {
+            return const FakeProviderClientResponse.toolCalls([
+              ToolCall(callId: 'recent', toolName: 'Echo', arguments: {}),
+            ], usage: AiUsage(inputTokens: 1300));
+          }
+          beforeResponse = await load();
+          return const FakeProviderClientResponse.text(
+            'done',
+            usage: AiUsage(inputTokens: 410),
+          );
+        },
+      );
+      final manager =
+          SmartAgentContextManager(
+              compactThreshold: 1200,
+              toolResultPurgeProtectTokens: 100,
+            )
+            ..summarizer =
+                ({
+                  required messages,
+                  previousSummary,
+                  cancellationToken,
+                }) async => 'unexpected';
+      final agent = Agent.custom(
+        id: 'purge',
+        systemPrompt: 'system',
+        config: const AgentConfig(),
+        client: client,
+        contextManager: manager,
+        toolManager: FakeAgentToolDispatcher.withResults(
+          results: {
+            'Read': original,
+            'Echo': {'ok': true},
+          },
+        ),
+      );
+      final seeded = seedSession(container, sessionId: sessionId, agent: agent);
+      final outcome = await buildRunner(
+        container,
+        databasePath: databasePath,
+      ).runTurn('hello', requestId: seeded.requestId, sessionId: sessionId);
+      expect(outcome.status, ChatTurnStatus.completed);
+      expect(client.streamCallCount, 3);
+      expect(manager.compactionCount, 0);
+      void checkToolResults(List<AgentMessage> messages) {
+        final results = {
+          for (final block
+              in messages.expand((m) => m.blocks).whereType<ToolResultBlock>())
+            block.toolCallId: (block.content.single as TextBlock).text,
+        };
+        expect(results['large'], '[历史工具输出已清理]');
+        expect(results['other'], '[历史工具输出已清理]');
+        expect(jsonDecode(results['recent']!), {'ok': true});
+      }
+
+      checkToolResults(client.capturedStreamRequests.last.messages);
+      expect(beforeResponse.last.usage?.inputTokens, 1300);
+      expect(beforeResponse.last.metadata?['context_purge'], [
+        'large',
+        'other',
+      ]);
+      final interrupted = SmartAgentContextManager()
+        ..restoreSnapshot(
+          AgentContextSnapshot(
+            messages: await restoreAgentMessages(beforeResponse),
+          ),
+        );
+      checkToolResults(interrupted.messages);
+      expect(
+        interrupted.currentTokensEstimate(systemPromptTokens: 10),
+        lessThan(200),
+      );
+      final saved = await load();
+      final call = saved
+          .expand((m) => m.blocks)
+          .whereType<AiToolCallBlock>()
+          .singleWhere((b) => b.callId == 'large');
+      expect(call.result, original);
+      final replay = await restoreAgentMessages(saved);
+      checkToolResults(replay);
+      for (final hasPriorSummary in [true, false]) {
+        final restored = SmartAgentContextManager()
+          ..restoreSnapshot(
+            AgentContextSnapshot(
+              messages: replay,
+              summary: hasPriorSummary ? 'previous summary' : null,
+              compactionCount: hasPriorSummary ? 1 : 0,
+            ),
+          );
+        expect(restored.currentTokensEstimate(systemPromptTokens: 10), 411);
+      }
+    });
+
     test(
       'reports each successful compaction before the turn completes',
       () async {
@@ -1727,6 +1946,7 @@ void main() {
         };
         const metadata = {'sub_agent_model': 'test-model'};
         final appDb = AppDatabase.forTest(NativeDatabase.memory());
+        await registerWork(appDb, 'novel_1', databasePath);
         final novelDb = NovelContentDatabase.forTest(NativeDatabase.memory());
         final container = buildTestContainer(
           overrides: [
@@ -2242,6 +2462,7 @@ void main() {
       () async {
         const databasePath = 'in-memory-incomplete-recovery';
         final appDb = AppDatabase.forTest(NativeDatabase.memory());
+        await registerWork(appDb, 'novel_1', databasePath);
         final novelDb = NovelContentDatabase.forTest(NativeDatabase.memory());
         final container = buildTestContainer(
           overrides: [
@@ -2422,6 +2643,7 @@ void main() {
       () async {
         const databasePath = 'in-memory-thinking-only-remind';
         final appDb = AppDatabase.forTest(NativeDatabase.memory());
+        await registerWork(appDb, 'novel_1', databasePath);
         final novelDb = NovelContentDatabase.forTest(NativeDatabase.memory());
         final container = buildTestContainer(
           overrides: [
@@ -2615,6 +2837,217 @@ void main() {
                   '${message.isStreaming}:${message.content}:'
                   '${message.blocks.map((block) => block.runtimeType).toList()}').toList()}',
         );
+      },
+    );
+
+    test(
+      'plugin_context system_remind preserves waiting streaming placeholder and DB order',
+      () async {
+        const databasePath = 'in-memory-plugin-context-waiting';
+        final appDb = AppDatabase.forTest(NativeDatabase.memory());
+        await registerWork(appDb, 'novel_1', databasePath);
+        final novelDb = NovelContentDatabase.forTest(NativeDatabase.memory());
+        final container = buildTestContainer(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(appDb),
+            novelContentDatabaseProvider(
+              databasePath,
+            ).overrideWithValue(novelDb),
+          ],
+        );
+        addTearDown(() async {
+          container.dispose();
+          await novelDb.close();
+          await appDb.close();
+        });
+
+        final pluginContext = AgentMessage.user(
+          id: 'plugin_context_test_1',
+          content:
+              '<system-remind type="plugin_context" plugin="demo" provider="mem">ctx</system-remind>',
+        );
+        final client = _GatedStreamClient(replyText: 'Answer after wait');
+        final agent = Agent.custom(
+          id: 'plugin_context_wait',
+          systemPrompt: 'Be helpful.',
+          client: client,
+          config: const AgentConfig(),
+          toolManager: _PluginContextRequestDispatcher(pluginContext),
+        );
+        final seeded = seedSession(
+          container,
+          sessionId: 'sess_plugin_context_wait',
+          agent: agent,
+        );
+        final userMessageId = container
+            .read(aiChatSessionProvider(seeded.sessionId))
+            .messages
+            .single
+            .id;
+
+        final turnFuture =
+            buildRunner(
+              container,
+              novelId: 'novel_1',
+              databasePath: databasePath,
+            ).runTurn(
+              'hello',
+              requestId: seeded.requestId,
+              sessionId: seeded.sessionId,
+              userMessageId: userMessageId,
+            );
+
+        // 等待 plugin_context 已送达且请求已发出，但首包尚未返回。
+        await client.requestEntered.future;
+
+        final whileWaiting = container.read(
+          aiChatSessionProvider(seeded.sessionId),
+        );
+        expect(whileWaiting.isWaitingForResponse, isTrue);
+        expect(whileWaiting.messages, hasLength(3));
+        expect(whileWaiting.messages[0].id, userMessageId);
+        expect(whileWaiting.messages[1].id, pluginContext.id);
+        expect(whileWaiting.messages[1].type, AiMessageType.system_remind);
+        expect(whileWaiting.messages[2].role, AiMessageRole.assistant);
+        expect(whileWaiting.messages[2].isStreaming, isTrue);
+
+        // UI 分组过滤 system_remind 后，末条仍应是流式 assistant 占位以展示「思考中」。
+        final uiWhileWaiting = groupMessagesForUi(whileWaiting.messages);
+        expect(uiWhileWaiting, hasLength(2));
+        expect(uiWhileWaiting.last.role, AiMessageRole.assistant);
+        expect(uiWhileWaiting.last.isStreaming, isTrue);
+        expect(uiWhileWaiting.last.isStreamingTail, isTrue);
+
+        final placeholderId = whileWaiting.messages[2].id;
+        client.releaseFirstEvent.complete();
+        final outcome = await turnFuture;
+        expect(outcome.isCompleted, isTrue);
+
+        final afterDone = container.read(
+          aiChatSessionProvider(seeded.sessionId),
+        );
+        expect(afterDone.isWaitingForResponse, isFalse);
+        expect(afterDone.messages.map((m) => m.id).toList(), [
+          userMessageId,
+          pluginContext.id,
+          placeholderId,
+        ]);
+        expect(afterDone.messages.last.effectiveText, 'Answer after wait');
+
+        final persisted = await novelDb.aiChatMessageDao.getBySession(
+          seeded.sessionId,
+        );
+        expect(persisted.map((row) => row.id).toList(), [
+          userMessageId,
+          pluginContext.id,
+          placeholderId,
+        ]);
+      },
+    );
+
+    test(
+      'completion reminder preserves waiting streaming placeholder and DB order',
+      () async {
+        const databasePath = 'in-memory-completion-remind-waiting';
+        final appDb = AppDatabase.forTest(NativeDatabase.memory());
+        await registerWork(appDb, 'novel_1', databasePath);
+        final novelDb = NovelContentDatabase.forTest(NativeDatabase.memory());
+        final container = buildTestContainer(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(appDb),
+            novelContentDatabaseProvider(
+              databasePath,
+            ).overrideWithValue(novelDb),
+          ],
+        );
+        addTearDown(() async {
+          container.dispose();
+          await novelDb.close();
+          await appDb.close();
+        });
+
+        final client = _GatedStreamClient(replyText: 'Handled completion');
+        final agent = Agent.custom(
+          id: 'completion_wait',
+          systemPrompt: 'Be helpful.',
+          client: client,
+          config: const AgentConfig(),
+          toolManager: FakeAgentToolDispatcher(),
+        );
+        final seeded = seedSession(
+          container,
+          sessionId: 'sess_completion_wait',
+          agent: agent,
+          userText: 'initial',
+        );
+        final originMessageId = container
+            .read(aiChatSessionProvider(seeded.sessionId))
+            .messages
+            .single
+            .id;
+
+        final runtime = container.read(
+          aiChatRuntimeProvider(seeded.sessionId).notifier,
+        );
+        final queued = runtime.operations.registry.changes.firstWhere(
+          (_) => runtime.operations.state.pending.isNotEmpty,
+        );
+        await runtime.operations.start(
+          context: ToolExecutionContext(
+            sessionId: seeded.sessionId,
+            sourceTurnId: originMessageId,
+          ),
+          callId: 'op-call',
+          workId: 'novel_1',
+          kind: 'editing.preview',
+          targetPath: '/editings/one',
+          toolName: 'Run',
+          background: true,
+          verifyTarget: () async {},
+          execute: (_) async => {'ok': true},
+        );
+        await queued;
+        final notice = runtime.operations.state.pending.single;
+
+        final turnFuture =
+            buildRunner(
+              container,
+              novelId: 'novel_1',
+              databasePath: databasePath,
+            ).runTurn(
+              '',
+              requestId: seeded.requestId,
+              sessionId: seeded.sessionId,
+              sourceTurnId: originMessageId,
+              completionInput: true,
+            );
+
+        await client.requestEntered.future;
+
+        final whileWaiting = container.read(
+          aiChatSessionProvider(seeded.sessionId),
+        );
+        expect(whileWaiting.isWaitingForResponse, isTrue);
+        expect(whileWaiting.messages, hasLength(3));
+        expect(whileWaiting.messages[0].id, originMessageId);
+        expect(whileWaiting.messages[1].id, notice.messageId);
+        expect(whileWaiting.messages[1].type, AiMessageType.system_remind);
+        expect(whileWaiting.messages[2].role, AiMessageRole.assistant);
+        expect(whileWaiting.messages[2].isStreaming, isTrue);
+
+        final placeholderId = whileWaiting.messages[2].id;
+        client.releaseFirstEvent.complete();
+        final outcome = await turnFuture;
+        expect(outcome.isCompleted, isTrue);
+
+        final persisted = await novelDb.aiChatMessageDao.getBySession(
+          seeded.sessionId,
+        );
+        expect(persisted.map((row) => row.id).toList(), [
+          originMessageId,
+          notice.messageId,
+          placeholderId,
+        ]);
       },
     );
   });

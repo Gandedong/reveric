@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-title Reveric Windows Development (0.13.0)
+title Reveric Windows Development (0.15.0)
 
 pushd "%~dp0" || (
     echo Could not open the Reveric project folder.

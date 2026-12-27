@@ -22,6 +22,7 @@ import 'package:http/http.dart' as http;
 import '../../models/ai_provider.dart';
 import '../../agent/agent_tool_dispatcher.dart';
 import '../../models/provider_model.dart';
+import '../../models/modelgo.dart';
 import '../../models/production/image_request.dart'
     show ProductionImageReference;
 import 'video/reference_storage_service.dart';
@@ -376,9 +377,13 @@ class AiImageGenerationResult {
   });
 
   /// 只清理图片客户端在 media 根目录创建的未登记 .part 结果。
-  Future<void> disposeTemporary() async {
+  /// 制片任务持有的暂存文件由任务服务在入库后核对归属和摘要，再统一清理。
+  Future<void> disposeTemporary({bool keepStaged = false}) async {
     for (final image in additionalImages) {
-      await image.disposeTemporary();
+      await image.disposeTemporary(keepStaged: keepStaged);
+    }
+    if (keepStaged && outputHandle != null) {
+      return;
     }
     final path = localFilePath;
     if (path == null) {
@@ -442,10 +447,12 @@ class AiImageGenerationService {
       }
       return PluginImageClient(_config, host);
     }
-    final options = lookupImageChannelModel(
-      _config.type,
+    if (usesModelGoGeminiImage(_config, model ?? _model)) {
+      return GeminiImageClient(_config, useGateway: true);
+    }
+    final options = lookupProviderImageChannel(
+      _config,
       model ?? _model,
-      providerId: _config.id,
     )?.protocolOptions;
     if (options is MidjourneyImageOptions) {
       return MidjourneyImageClient(
@@ -464,6 +471,10 @@ class AiImageGenerationService {
       ImageProtocol.openrouter_image => OpenRouterImageClient(_config),
       ImageProtocol.atlascloud_image => AtlasCloudImageClient(_config),
       ImageProtocol.new_api_images => NewApiClient(_config).image(),
+      ImageProtocol.openai_images when options is ArkImageOptions =>
+        ArkImageClient(_config),
+      ImageProtocol.openai_images when options is QwenImageOptions =>
+        QwenImageClient(_config),
       ImageProtocol.openai_images => OpenAiImageClient(_config),
       ImageProtocol.codex_image => CodexImageGenerationClient(
         _config,

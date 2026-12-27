@@ -12,6 +12,8 @@ import 'package:reveric/shared/models/video/request.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride, TargetPlatform;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:reveric/shared/widgets/production/grid/group_bar.dart';
@@ -31,6 +33,9 @@ import 'package:reveric/shared/services/image_library_service.dart';
 import 'package:reveric/shared/services/novel_content.dart';
 import 'package:reveric/shared/services/production/audio_service.dart';
 import 'package:reveric/shared/services/production/canvas_service.dart';
+import 'package:reveric/shared/services/production/canvas_history.dart';
+import 'package:reveric/shared/services/production/grid_orchestrator.dart';
+import 'package:reveric/shared/models/work_ref.dart';
 import 'package:reveric/shared/services/production/ffmpeg_runner.dart';
 import 'package:reveric/shared/services/production/image_generate_orchestrator.dart';
 import 'package:reveric/shared/services/production/image_service.dart';
@@ -378,33 +383,46 @@ void main() {
     },
   );
 
-  test(
-    'saved generate-image continues to use the shared generation execution',
-    () async {
-      final clip = (await canvas.shots.getShot(node.clipId!))!;
-      await canvas.shots.apply(clip.id, {
-        ...canvas.shots.snapshot(clip),
-        ...model,
-        'prompt': 'Existing image request',
-      });
-      final response = await tools
-          .executeTool(
-            name: 'Run',
-            callId: 'saved',
-            context: context,
-            input: {
-              'command': 'production',
-              'subcommand': 'generate-image',
-              'options': {'clip_id': node.clipId},
-            },
-          )
-          .then((r) => operations.wait(r['run_id'] as String, context));
-      expect(response['ok'], true, reason: '$response');
-      expect(response['result']['task_id'], isNotNull);
-      expect(response['result']['result_applied'], true);
-      expect(requests.single.prompt, contains('Existing image request'));
-    },
-  );
+  for (final platform in [
+    TargetPlatform.android,
+    TargetPlatform.iOS,
+    TargetPlatform.macOS,
+  ]) {
+    test(
+      '$platform saved generate-image continues to use the shared generation execution',
+      () async {
+        debugDefaultTargetPlatformOverride = platform;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        tools.operationHost = ToolOperationHost.forChat(
+          operations,
+          production: tools.operationHost!.production,
+          openSettings: (_) {},
+        );
+        final clip = (await canvas.shots.getShot(node.clipId!))!;
+        await canvas.shots.apply(clip.id, {
+          ...canvas.shots.snapshot(clip),
+          ...model,
+          'prompt': 'Existing image request',
+        });
+        final response = await tools
+            .executeTool(
+              name: 'Run',
+              callId: 'saved',
+              context: context,
+              input: {
+                'command': 'production',
+                'subcommand': 'generate-image',
+                'options': {'clip_id': node.clipId},
+              },
+            )
+            .then((r) => operations.wait(r['run_id'] as String, context));
+        expect(response['ok'], true, reason: '$response');
+        expect(response['result']['task_id'], isNotNull);
+        expect(response['result']['result_applied'], true);
+        expect(requests.single.prompt, contains('Existing image request'));
+      },
+    );
+  }
 
   test(
     'invalid fields are rejected before draft, crop, or task creation',
@@ -685,6 +703,113 @@ void main() {
       expect(done['error'], contains('invalid_reference'));
       expect(requests, isEmpty);
       expect(await db.select(db.canvasNodes).get(), hasLength(1));
+    },
+  );
+
+  test(
+    'grid rejects other works, canvases and undo sessions before importing crops',
+    () async {
+      final source = await canvas.gridQueries.source(node.id);
+      final selection = GridSelection(source, rows: 1, cols: 2);
+      for (final work in [
+        localWorkRef('other'),
+        (source: (sourceId: 'remote'), workId: 'work'),
+      ]) {
+        final target = (work: work, canvasId: node.canvasId);
+        await expectLater(
+          canvas.gridQueries.source(node.id, target: target),
+          throwsStateError,
+        );
+        final other = ProductionCanvasService(
+          canvas.shots,
+          canvas.library,
+          work.workId,
+        );
+        if (work.source == localSource) {
+          await expectLater(
+            other.gridCommands().split(selection),
+            throwsStateError,
+          );
+        }
+      }
+      final wrong = (work: source.canvas.work, canvasId: 'other');
+      await expectLater(
+        canvas.gridQueries.source(node.id, target: wrong),
+        throwsA(isA<StoryboardException>()),
+      );
+      final history = CanvasHistory(canvas.shots, wrong);
+      addTearDown(history.dispose);
+      await expectLater(
+        canvas.gridCommands(history: history).split(selection),
+        throwsStateError,
+      );
+      expect(history.undoCount, 0);
+      expect(await appDb.select(appDb.assets).get(), hasLength(1));
+      expect(await db.select(db.canvasNodes).get(), hasLength(1));
+    },
+  );
+
+  test('a stale grid selection cannot crop the replacement image', () async {
+    final selection = GridSelection(
+      await canvas.gridQueries.source(node.id),
+      rows: 1,
+      cols: 2,
+    );
+    await (appDb.update(appDb.assets)
+          ..where((row) => row.id.equals(sourceAsset)))
+        .write(const app.AssetsCompanion(sha256: Value('replacement-version')));
+    await expectLater(
+      canvas.gridCommands().split(selection),
+      throwsA(
+        isA<StoryboardException>().having(
+          (e) => e.code,
+          'code',
+          'request_conflict',
+        ),
+      ),
+    );
+    expect(await appDb.select(appDb.assets).get(), hasLength(1));
+    expect(await db.select(db.canvasNodes).get(), hasLength(1));
+  });
+
+  test(
+    'stitch rejects a member linked to an image clip in another episode',
+    () async {
+      final second = await ScreenplayService(db).createEpisode(
+        seasonId: (await db.screenplayDao.getEpisode(episode))!.seasonId,
+      );
+      final other = await canvas.addImage(
+        (await canvas.ensureCanvas(second)).id,
+      );
+      await canvas.adopt(other.id, sourceAsset);
+      final group = await canvas.createStoryboardGroup(
+        node.canvasId,
+        layout: const StoryboardGroupLayout(rows: 1, cols: 2),
+        origin: Offset.zero,
+        memberIds: [node.id],
+      );
+      await db.canvasDao.updateActiveNodeFields(
+        node.id,
+        CanvasNodesCompanion(refId: Value(other.clipId)),
+      );
+      final target = (work: localWorkRef('work'), canvasId: node.canvasId);
+      await expectLater(
+        canvas.gridQueries.source(node.id, target: target),
+        throwsA(isA<StoryboardException>()),
+      );
+      await expectLater(
+        canvas.gridCommands().stitch(
+          target,
+          groupId: group.id,
+          title: 'Unexpected',
+          background: 0xff000000,
+          foreground: 0xffffffff,
+          place: (_) => throw StateError('unexpected placement'),
+        ),
+        throwsA(isA<StoryboardException>()),
+      );
+      expect(await appDb.select(appDb.assets).get(), hasLength(1));
+      expect(await db.select(db.canvasEdges).get(), isEmpty);
     },
   );
 

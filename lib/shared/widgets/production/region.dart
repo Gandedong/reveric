@@ -14,18 +14,26 @@
 // 遵循的 Rules:
 //   .agents/rules/hooks.md
 //   .agents/rules/file-access.md
+import '../../services/production/generation_tasks.dart';
+import '../../services/production/inputs.dart';
+import '../../services/production/image_generation.dart';
+import '../../services/production/audio_generation.dart';
+import '../../services/production/video_generation.dart';
+import '../../services/storyboard/service.dart' show StoryboardException;
+import '../../services/production/canvas_queries.dart';
+import '../../services/production/canvas_commands.dart';
+import '../../providers/production_canvas.dart';
 import '../../models/work_ref.dart';
+import '../../models/production/library_asset.dart';
 import '../../models/provider_model.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import '../../components/reveric_button.dart';
 import '../../components/reveric_icon_button.dart';
 import '../../components/reveric_segmented_control.dart';
-import '../../database/app_database.dart'
-    show AssetRow, GenerationTaskStatus, Novel;
+import '../../database/app_database.dart' show AssetRow, GenerationKind, Novel;
 import '../../database/novel_content_database.dart';
 import '../../localization/app_localization.dart';
 import '../../localization/locale_keys.dart';
@@ -33,21 +41,20 @@ import '../../logger/app_logger.dart';
 import '../../models/novel_workspace.dart';
 import '../../models/screenplay.dart';
 import '../../providers/maps_providers.dart';
+import '../../providers/production_media.dart';
 import '../../providers/production_images.dart';
 import '../../providers/production_audio.dart';
 import '../../providers/production_chat.dart';
 import '../../providers/production_view.dart';
 import '../../providers/video_tasks.dart';
 import '../../providers/workspace_navigation_provider.dart';
-import '../../services/storyboard/edit_orchestrator.dart';
+import '../../services/storyboard/commands.dart';
+import '../../models/optional.dart';
 import '../../providers/storyboard.dart';
 import '../../providers/novel_providers.dart';
 import '../../models/video/request.dart';
-import '../../models/production/image_request.dart';
 import '../../models/audio/channels.dart';
-import '../../services/production/audio_generate_orchestrator.dart';
 import '../../services/production/generate_orchestrator.dart';
-import '../../services/production/voices.dart';
 import '../../components/reveric_context_menu.dart';
 import '../../providers/screenplay_providers.dart';
 import '../../providers/screenplay_workspace_state_provider.dart';
@@ -58,7 +65,6 @@ import '../../theme/theme.dart';
 import '../confirm_dialog.dart';
 import '../screenplay/labels.dart';
 import '../canvas/floating_cluster.dart';
-import '../canvas/glass.dart';
 import '../editing/canvas_shell.dart' show CanvasEditingScope;
 import '../screenplay/chrome.dart';
 import 'board.dart';
@@ -75,9 +81,9 @@ import 'node_card.dart' show productionAspect, productionNodeSize;
 import 'composer.dart';
 import 'edit_session.dart';
 import 'support.dart';
-import 'spec_panel.dart';
+import 'touch_toolbar.dart';
+import 'work_settings.dart';
 import 'task_status.dart';
-import 'style_button.dart';
 import 'image_composer.dart';
 import 'audio_composer.dart';
 import 'grid.dart';
@@ -103,7 +109,7 @@ typedef ProductionAssetDrawerBuilder =
     Widget Function(
       String novelId, {
       required VoidCallback onClose,
-      required Future<void> Function(AssetRow asset) onAddToCanvas,
+      required Future<void> Function(LibraryAsset asset) onAddToCanvas,
     });
 
 class ProductionCanvasRegion extends StatelessWidget {
@@ -119,6 +125,7 @@ class ProductionCanvasRegion extends StatelessWidget {
     this.assetDrawerBuilder,
     this.canvasDrawerTop = 0,
     this.canvasTopInset,
+    this.touchLeading,
   });
 
   final ProductionPlatformAdapter platform;
@@ -131,6 +138,7 @@ class ProductionCanvasRegion extends StatelessWidget {
   final ProductionAssetDrawerBuilder? assetDrawerBuilder;
   final double canvasDrawerTop;
   final double? canvasTopInset;
+  final Widget? touchLeading;
 
   @override
   Widget build(BuildContext context) => ProductionPlatformScope(
@@ -145,6 +153,7 @@ class ProductionCanvasRegion extends StatelessWidget {
       assetDrawerBuilder: assetDrawerBuilder,
       canvasDrawerTop: canvasDrawerTop,
       canvasTopInset: canvasTopInset,
+      touchLeading: touchLeading,
     ),
   );
 }
@@ -155,6 +164,7 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
     required this.assetDrawerBuilder,
     required this.canvasDrawerTop,
     required this.canvasTopInset,
+    required this.touchLeading,
     required this.novel,
     required this.episodeId,
     required this.registerFlush,
@@ -165,6 +175,7 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
   final ProductionAssetDrawerBuilder? assetDrawerBuilder;
   final double canvasDrawerTop;
   final double? canvasTopInset;
+  final Widget? touchLeading;
   final Novel novel;
   final String episodeId;
   final ValueChanged<Future<void> Function()?> registerFlush;
@@ -177,51 +188,69 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
     final textAsk = ProductionTextAsk.of(context);
     final canvasWork = novel.contentKind == contentKindCanvas;
     final path = novel.contentDatabasePath!;
-    final shots = ref.watch(storyboardServiceProvider(path, novelId: novel.id));
+    final work = localWorkRef(novel.id);
     final scope = ProductionHistoryScope.of(context);
     final service = scope.service;
     final history = scope.history;
+    final canvasTarget = history.target;
+    // 新建与放置共用外层一次历史记录。
+    final edits = service.commandsFor(canvasTarget.canvasId);
+    Future<ProductionConnectionCommands> connections({
+      bool record = true,
+    }) async {
+      final overlay = await ref.read(resolvedWorkOverlayProvider(work).future);
+      return service.connectionsFor(
+        canvasTarget,
+        overlay,
+        history: record ? history : null,
+      );
+    }
+
     final canvas = AsyncSnapshot<CanvasEntry>.withData(
       ConnectionState.done,
       scope.canvas,
     );
-    final viewProvider = productionViewProvider(novel.id);
+    final viewProvider = productionViewProvider(work);
     final viewState = ref.read(viewProvider.notifier);
     // 进入时停在左栏选的视图；之后左栏再切换由下方的 listen 带着焦点处理。
     final view = useState(
       canvasWork || touch ? ProductionViewMode.canvas : ref.read(viewProvider),
     );
-    final chatProvider = productionChatProvider(novel.id);
-    final chatState = ref.read(chatProvider.notifier);
-    final chatOpen = ref.watch(chatProvider.select((s) => s.open));
+    final chatProvider = productionChatProvider(work);
+    final chatState = touch ? null : ref.read(chatProvider.notifier);
+    final chatOpen = !touch && ref.watch(chatProvider.select((s) => s.open));
     // 视图和聊天外壳在同一次事件里一起切：编辑页同帧把面板从右栏挪进画布浮窗，
     // 面板实例（草稿、滚动位置）得以保留。
     void setView(ProductionViewMode next) {
       view.value = next;
-      // 移动工作台始终保留浮窗，桌面分镜把聊天放回右栏。
-      chatState.setCanvas(touch || next != ProductionViewMode.segments);
+      chatState?.setCanvas(next != ProductionViewMode.segments);
       viewState.set(next);
     }
 
     useEffect(() {
-      // 从左栏「画布」进入时聊天外壳也要跟着进浮窗。
+      if (chatState == null) {
+        return null;
+      }
+      // 桌面从左栏「画布」进入时聊天外壳也要跟着进浮窗。
       final initial = view.value;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        chatState.setCanvas(touch || initial != ProductionViewMode.segments);
+        chatState.setCanvas(initial != ProductionViewMode.segments);
       });
       return () {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           chatState.setCanvas(false);
         });
       };
-    }, [chatState, touch]);
+    }, [chatState]);
     final workspace = canvasWork
         ? null
         : ref.watch(
             screenplayWorkspaceStateControllerProvider(localWorkRef(novel.id)),
           );
     final clips =
-        ref.watch(storyboardShotsProvider(path, episodeId)).value ??
+        ref
+            .watch(storyboardShotsProvider((work: work, episodeId: episodeId)))
+            .value ??
         <ProductionClipRow>[];
     // 画布上要平移到的节点（第二栏点场次），不选中、不打开编辑浮层。
     final revealed = useState<String?>(null);
@@ -236,20 +265,12 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
     final imageJobs = ref.watch(imageTaskServiceProvider);
     final session = scope.session!;
     final camera = useMemoized(ProductionBoardCamera.new);
-    final clipSnapshot = useStream(
-      useMemoized(
-        () => selected.value?.clipId == null
-            ? const Stream<ProductionClipRow?>.empty()
-            : (service.db.select(service.db.productionClips)
-                    ..where((t) => t.id.equals(selected.value!.clipId!)))
-                  .watchSingleOrNull(),
-        [service, selected.value?.clipId],
-      ),
-    );
-    // useStream 换流后保留上一份数据；只认属于当前选中节点的片段，免得工具条沿用上一个片段。
-    final selectedClip = clipSnapshot.data?.id == selected.value?.clipId
-        ? clipSnapshot.data
-        : null;
+    final activeClipId = selected.value?.clipId;
+    final selectedClip = activeClipId == null
+        ? null
+        : ref
+              .watch(productionClipProvider((work: work, clipId: activeClipId)))
+              .value;
     final busy = useState(false);
     final importProgress = useValueNotifier<double?>(null);
     final registration = useRef(registerFlush)..value = registerFlush;
@@ -281,6 +302,9 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
     }
 
     Future<void> select(CanvasNode node) async {
+      if (!context.mounted || node.canvasId != canvasTarget.canvasId) {
+        return;
+      }
       if (selected.value?.id != node.id && !await session.close()) {
         return;
       }
@@ -300,7 +324,7 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
       if (!await session.close()) {
         return;
       }
-      final node = await service.ensureShotNode(clipId);
+      final node = await edits.ensureShotNode(clipId);
       await select(node);
       if (context.mounted && selected.value?.id == node.id) {
         // 展开结果会重挂工具条，不能把旧的右键请求再弹一次。
@@ -313,27 +337,34 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
     }
 
     Future<void> retrySave(ProductionSaveRetry task) async {
-      final stored = await service.library.database.generationTaskDao.getById(
+      final stored = await service.generationTasks.get(
         task.taskId,
+        clipId: task.clipId,
       );
+      if (stored == null) {
+        throw const StoryboardException('source_missing');
+      }
       final refetching =
-          stored?.errorCode == 'local_wait_cancelled' ||
-          stored?.errorCode == 'result_fetch_failed';
-      if (stored?.kind.name == 'audio') {
-        await ref.read(audioTaskServiceProvider).retrySaveOutput(task.taskId);
-      } else if (task.image) {
-        await imageJobs.retrySaveOutput(task.taskId);
+          stored.errorCode == 'local_wait_cancelled' ||
+          stored.errorCode == 'result_fetch_failed';
+      if (stored.kind == GenerationKind.audio) {
+        await service
+            .audioCommands(ref.read(audioTaskServiceProvider))
+            .retrySaveOutput(task.clipId, task.taskId);
+      } else if (stored.kind == GenerationKind.image) {
+        await service
+            .imageGenerationCommands(imageJobs)
+            .retrySaveOutput(task.clipId, task.taskId);
+      } else if (stored.kind == GenerationKind.video) {
+        final runtime = ref.read(videoTaskServiceProvider.future);
+        await service
+            .videoGenerationCommands(
+              () => runtime,
+              ref.read(productionResultServiceProvider),
+            )
+            .retry(task.clipId, task.taskId);
       } else {
-        final tasks = await ref.read(videoTaskServiceProvider.future);
-        if (stored?.path != null &&
-            stored?.errorCode == 'asset_registration_failed') {
-          await tasks.retryResultRegistration(task.taskId);
-        } else if (stored?.status == GenerationTaskStatus.saving) {
-          await tasks.retryDownload(task.taskId);
-        } else {
-          await tasks.resumeAfterConfigurationFixed(task.taskId);
-        }
-        await ref.read(productionResultServiceProvider).recover();
+        throw const StoryboardException('invalid_config');
       }
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -364,18 +395,46 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
           if (!await session.close()) {
             return;
           }
-          final clip = await shots.getShot(selectedClipId!);
-          if (!context.mounted || clip == null) {
+          final clip = await service.clipQueries.getClip(
+            service.clipRef(selectedClipId!),
+          );
+          if (!context.mounted || clip == null || clip.episodeId != episodeId) {
             return;
           }
           focusedClip.value = clip.id;
           if (view.value == ProductionViewMode.canvas || clip.sceneId == null) {
-            await select(await service.ensureShotNode(clip.id));
+            await select(await edits.ensureShotNode(clip.id));
           }
         });
       });
       return null;
-    }, [selectedClipId]);
+    }, [service, episodeId, selectedClipId]);
+
+    final focusRequest = ref.watch(productionCanvasFocusProvider);
+    useEffect(() {
+      if (focusRequest == null ||
+          focusRequest.work != work ||
+          focusRequest.canvasId != canvasTarget.canvasId) {
+        return null;
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!context.mounted) {
+          return;
+        }
+        ref.read(productionCanvasFocusProvider.notifier).clear(focusRequest);
+        await run(() async {
+          final node = await service.canvasQueries.node(
+            canvasTarget,
+            focusRequest.nodeId,
+          );
+          if (!context.mounted || node == null) {
+            return;
+          }
+          await select(node);
+        });
+      });
+      return null;
+    }, [focusRequest, service, canvasTarget]);
 
     // 画布视图下在第二栏点场次：平移到这一场的第一个片段节点。
     final lastScene = useRef(workspace?.sceneId);
@@ -393,7 +452,7 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
         if (!await session.close()) {
           return;
         }
-        final node = await service.ensureShotNode(first.id);
+        final node = await edits.ensureShotNode(first.id);
         if (context.mounted) {
           selected.value = null;
           revealed.value = node.id;
@@ -435,9 +494,11 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
         return;
       }
       if (next == ProductionViewMode.canvas && focusedClip.value != null) {
-        final clip = await shots.getShot(focusedClip.value!);
+        final clip = await service.clipQueries.getClip(
+          service.clipRef(focusedClip.value!),
+        );
         if (clip != null && context.mounted) {
-          await select(await service.ensureShotNode(clip.id));
+          await select(await edits.ensureShotNode(clip.id));
           return;
         }
       }
@@ -447,7 +508,9 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
       if (next == ProductionViewMode.segments) {
         final clip = selected.value?.clipId == null
             ? null
-            : await shots.getShot(selected.value!.clipId!);
+            : await service.clipQueries.getClip(
+                service.clipRef(selected.value!.clipId!),
+              );
         if (!context.mounted) {
           return;
         }
@@ -538,21 +601,15 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
     final openingResults =
         selected.value != null &&
         resultsRequest.value?.nodeId == selected.value!.id;
-    final selectedAsset = useStream(
-      useMemoized(
-        () => service.library.database.assetDao
-            .watchAssets(novelId: novel.id)
-            .map(
-              (rows) => rows
-                  .where((a) => a.id == selected.value?.mediaAssetId)
-                  .firstOrNull,
-            ),
-        [service, selected.value?.mediaAssetId],
-      ),
-    ).data;
+    final selectedAssetId = selected.value?.mediaAssetId;
+    final selectedAsset = selectedAssetId == null
+        ? null
+        : ref.watch(libraryAssetProvider(localAssetRef(selectedAssetId))).value;
     final previewTarget = selected.value?.isGenerationNode == true
         ? selectedClip?.adoptedAssetId
-        : selectedAsset?.id;
+        : selectedAsset?.visibleIn(localWorkRef(novel.id)) == true
+        ? selectedAsset?.id
+        : null;
 
     Future<void> source(String sceneId) async {
       if (sceneActions.openSource case final open?) {
@@ -584,17 +641,18 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
       if (center != null) {
         final clip = node.clipId == null
             ? null
-            : await service.shots.getShot(node.clipId!);
+            : await service.clipQueries.getClip(service.clipRef(node.clipId!));
         final size = productionNodeSize(
           node,
           aspect: productionAspect(clip?.ratio),
         );
-        await service.move(
-          node.id,
-          center.dx - size.width / 2,
-          center.dy - size.height / 2,
-        );
-        node = await service.requireNode(node.id);
+        await edits.applyLayout({
+          node.id: Offset(
+            center.dx - size.width / 2,
+            center.dy - size.height / 2,
+          ),
+        });
+        node = await scope.queries.requireNode(canvasTarget, node.id);
       }
       if (selectNode) {
         await select(node);
@@ -618,13 +676,12 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
     }
 
     // 从侧抽屉资产库直接把选中的媒体放到画布。
-    Future<void> addAssetToCanvas(AssetRow asset) async {
+    Future<void> addAssetToCanvas(LibraryAsset asset) async {
       if (!await session.close() || !context.mounted) {
         return;
       }
-      final canvasId = canvas.data!.id;
       final placed = await createAndPlace(
-        () => service.addMedia(canvasId, asset.id),
+        () => edits.addMedia(asset.id),
         selectNode: false,
       );
       if (context.mounted) {
@@ -669,7 +726,9 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
         history: history,
       );
       if (context.mounted) {
-        await select(await service.requireNode(nodes.first.id));
+        await select(
+          await scope.queries.requireNode(canvasTarget, nodes.first.id),
+        );
       }
     }
 
@@ -743,19 +802,22 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
       if (!await session.close() || !context.mounted) {
         return;
       }
-      final overlay = ref.read(
-        workOverlayServiceProvider((path: path, novelId: novel.id)),
-      );
+      final commands = await ref.read(storyboardCommandsProvider(work).future);
+      if (!context.mounted) {
+        return;
+      }
       final node = await recordProductionChange(context, const [], () async {
-        final clip = await StoryboardEditOrchestrator().create(
-          service: shots,
-          overlay: overlay,
-          sceneId: sceneId,
-          values: const {
-            'duration_ms': ProductionCanvasService.defaultDurationMs,
-          },
+        final clip = await commands.create(
+          work,
+          scene: (work: work, sceneId: sceneId),
+          episode: (work: work, episodeId: episodeId),
+          changes: const ClipChanges(
+            durationMs: Optional.present(
+              ProductionCanvasService.defaultDurationMs,
+            ),
+          ),
         );
-        return service.ensureShotNode(clip.id);
+        return edits.ensureShotNode(clip.id);
       });
       await select(node);
     }
@@ -764,16 +826,14 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
       if (!await session.close()) {
         return;
       }
-      final overlay = ref.read(
-        workOverlayServiceProvider((path: path, novelId: novel.id)),
-      );
       switch (kind) {
         case ProductionAddKind.video:
-          await createAndPlace(
-            () => service.addFree(canvas.data!.id, overlay: overlay),
-          );
+          final actions = await connections(record: false);
+          if (context.mounted) {
+            await createAndPlace(actions.addVideo);
+          }
         case ProductionAddKind.image:
-          await createAndPlace(() => service.addImage(canvas.data!.id));
+          await createAndPlace(edits.addImage);
         case ProductionAddKind.character:
         case ProductionAddKind.location:
         case ProductionAddKind.compendium:
@@ -792,8 +852,7 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
           );
           if (subjectId != null) {
             await createAndPlace(
-              () => service.addSubject(
-                canvas.data!.id,
+              () => edits.addSubject(
                 characterId: kind == ProductionAddKind.character
                     ? subjectId
                     : null,
@@ -806,40 +865,35 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
           }
         case ProductionAddKind.text:
           await createAndPlace(
-            () => service.addText(
-              canvas.data!.id,
-              title: context.t(LocaleKeys.productionText),
-            ),
+            () => edits.addText(title: context.t(LocaleKeys.productionText)),
           );
         case ProductionAddKind.editing:
           final node = await createAndPlace(
-            () => service.addEditing(
-              canvas.data!.id,
-              title: context.t(LocaleKeys.editingTitle),
-            ),
+            () => edits.addEditing(context.t(LocaleKeys.editingTitle)),
           );
           if (touch && context.mounted) {
             await CanvasEditingScope.maybeOf(context)?.open(node.id);
           }
         case ProductionAddKind.audio:
-          await createAndPlace(() => service.addAudio(canvas.data!.id));
+          await createAndPlace(edits.addAudio);
         case ProductionAddKind.director:
-          final count = (await service.db.canvasDao.getNodesByCanvas(
-            canvas.data!.id,
-          )).where((n) => n.type == canvasNodeTypeStaging).length;
+          final count = (await scope.queries.snapshot(
+            canvasTarget,
+          )).nodes.where((n) => n.type == canvasNodeTypeStaging).length;
           if (!context.mounted) {
             return;
           }
           final node = await createAndPlace(
-            () => service.addDirector(
-              canvas.data!.id,
+            () => edits.addDirector(
               context.t(
                 LocaleKeys.productionDirectorName,
                 namedArgs: {'n': '${count + 1}'},
               ),
             ),
           );
-          await openDirector(await service.requireNode(node.id));
+          await openDirector(
+            await scope.queries.requireNode(canvasTarget, node.id),
+          );
       }
     }
 
@@ -852,70 +906,42 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
       if (!await session.close()) {
         return;
       }
-      if (source.type == canvasNodeTypeText) {
-        final clip = (await shots.getShot(target.clipId!))!;
-        final inputs = await service.draftInputs(target.id);
-        if (!inputs.any(
-          (input) => input.isPrompt && input.refId == source.id,
-        )) {
-          await service.saveDraft(
-            nodeId: target.id,
-            values: shots.snapshot(clip),
-            inputs: [...inputs, ProductionInput.text(source.id)],
-            overlay: ref.read(
-              workOverlayServiceProvider((path: path, novelId: novel.id)),
-            ),
-            history: history,
+      Future<void> attach([VideoInputRole? role]) async {
+        final actions = await connections();
+        await actions.connect(source.id, target.id, role: role);
+        if (context.mounted) {
+          composerEpoch.value++;
+          await select(
+            await scope.queries.requireNode(canvasTarget, target.id),
           );
         }
-        if (context.mounted) {
-          composerEpoch.value++;
-          await select(await service.requireNode(target.id));
-        }
+      }
+
+      if (source.type == canvasNodeTypeText ||
+          source.type == canvasNodeTypeGroup) {
+        await attach();
         return;
       }
-      if (source.type == canvasNodeTypeGroup) {
-        await service.attachStoryboardGroup(
-          source.id,
-          target.id,
-          overlay: ref.read(
-            workOverlayServiceProvider((path: path, novelId: novel.id)),
-          ),
-          history: history,
-        );
-        if (context.mounted) {
-          composerEpoch.value++;
-          await select(await service.requireNode(target.id));
-        }
-        return;
-      }
-      final shot = target.clipId == null
-          ? null
-          : await shots.getShot(target.clipId!);
-      final request = shotVideoRequest(shot!);
-      final audioProvider =
-          target.type == canvasNodeTypeAudio && shot.providerId != null
-          ? await service.library.database.aiProviderDao.getById(
-              shot.providerId!,
+      final queries = service.inputQueries;
+      final shot = await queries.draft(service.inputTarget(target));
+      final request = shotVideoRequest(shot);
+      final provider =
+          target.type != canvasNodeTypeImage && shot.providerId != null
+          ? await queries.provider(shot.providerId!)
+          : null;
+      final audioChannel = target.type == canvasNodeTypeAudio
+          ? audioModelOptions(
+              provider?.type ?? '',
+              shot.modelId,
+              providerId: provider?.id,
             )
           : null;
-      final audioChannel = lookupAudioChannelModel(
-        audioProvider?.type ?? '',
-        shot.modelId,
-        providerId: audioProvider?.id,
-      );
-      final asset = source.clipId == null
-          ? await service.requireAsset(source.mediaAssetId!)
+      final sourceType = source.clipId == null
+          ? await queries.mediaType(source.mediaAssetId!)
+          : source.type;
+      final videoModel = target.type == canvasNodeTypeVideo && provider != null
+          ? resolveVideoModel(provider, shot.modelId)
           : null;
-      final videoProvider =
-          target.type == canvasNodeTypeVideo && shot.providerId != null
-          ? await service.library.database.aiProviderDao.getById(
-              shot.providerId!,
-            )
-          : null;
-      final videoModel = videoProvider == null
-          ? null
-          : resolveVideoModel(videoProvider, shot.modelId);
       final supportsMiddleFrames =
           !productionUsesFrames(request.mode) ||
           (videoModel?.capabilities.maxMiddleFrames ?? 0) > 0;
@@ -944,88 +970,13 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
                     ))
               .where(
                 (r) =>
-                    r.kind.name == (asset?.type ?? source.type) &&
+                    r.kind.name == sourceType &&
                     (r != VideoInputRole.middle_frame || supportsMiddleFrames),
               )
               .toList();
       if (!context.mounted || roles.isEmpty) {
         return;
       }
-      Future<void> attach(VideoInputRole picked) =>
-          recordProductionChange(context, [target.id], () async {
-            final existing = await service.draftInputs(target.id);
-            final input =
-                existing
-                    .where(
-                      (i) =>
-                          i.refType == ProductionInputType.node &&
-                          i.refId == source.id &&
-                          i.role == picked,
-                    )
-                    .firstOrNull ??
-                ProductionInput.node(source.id, picked);
-            if (target.type == canvasNodeTypeAudio) {
-              final next = [
-                ...existing.where((e) => e.identity != input.identity),
-                input,
-              ];
-              await resolveAudioReferences(
-                service,
-                shot.modelId ?? '',
-                next,
-                providerId: shot.providerId,
-              );
-              await service.saveAudio(
-                nodeId: target.id,
-                prompt: shot.prompt,
-                providerId: shot.providerId,
-                modelId: shot.modelId,
-                inputs: next,
-                overlay: ref.read(
-                  workOverlayServiceProvider((path: path, novelId: novel.id)),
-                ),
-              );
-            } else if (target.type == canvasNodeTypeImage) {
-              await service.saveImage(
-                nodeId: target.id,
-                draft: ProductionImageDraft(
-                  prompt: shot.prompt,
-                  modelId: shot.modelId ?? '',
-                  providerId: shot.providerId,
-                  ratio: shot.ratio,
-                  resolution: shot.resolution,
-                ),
-                inputs: [
-                  ...existing.where((e) => e.identity != input.identity),
-                  input,
-                ],
-                overlay: ref.read(
-                  workOverlayServiceProvider((path: path, novelId: novel.id)),
-                ),
-              );
-            } else {
-              final fresh = !existing.any((e) => e.identity == input.identity);
-              await service.save(
-                nodeId: target.id,
-                request: request,
-                providerId: shot.providerId,
-                inputs: [
-                  ...existing.where((e) => e.identity != input.identity),
-                  fresh && !productionUsesFrames(request.mode)
-                      ? await service.withDefaultVoice(input)
-                      : input,
-                ],
-                overlay: ref.read(
-                  workOverlayServiceProvider((path: path, novelId: novel.id)),
-                ),
-              );
-            }
-            if (context.mounted) {
-              composerEpoch.value++;
-              await select(await service.requireNode(target.id));
-            }
-          });
-
       if (roles.length == 1) {
         await attach(roles.single);
       } else {
@@ -1055,20 +1006,24 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
         return null;
       }
       if (target.type == canvasNodeTypeText) {
-        return textAsk == null
-            ? null
+        if (textAsk == null) {
+          return null;
+        }
+        final textComposer = ProductionTextComposer(
+          key: ValueKey(target.id),
+          node: target,
+          onSend: (prompt, {model, effort}) {
+            if (sheet != null) {
+              Navigator.of(sheet).pop();
+            }
+            textAsk(prompt, model: model, effort: effort);
+          },
+        );
+        return sheet != null
+            ? textComposer
             : SizedBox(
                 width: RevericSizes.productionComposerWidth,
-                child: ProductionTextComposer(
-                  key: ValueKey(target.id),
-                  node: target,
-                  onSend: (prompt, {model, effort}) {
-                    if (sheet != null) {
-                      Navigator.of(sheet).pop();
-                    }
-                    textAsk(prompt, model: model, effort: effort);
-                  },
-                ),
+                child: textComposer,
               );
       }
       if (!target.isGenerationNode) {
@@ -1105,12 +1060,14 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
           onExternalChange: onExternalChange,
         ),
       };
-      return SizedBox(
-        width: target.type == canvasNodeTypeImage
-            ? RevericSizes.productionComposerWidth
-            : RevericSizes.productionVideoComposerWidth,
-        child: child,
-      );
+      return sheet != null
+          ? child
+          : SizedBox(
+              width: target.type == canvasNodeTypeImage
+                  ? RevericSizes.productionComposerWidth
+                  : RevericSizes.productionVideoComposerWidth,
+              child: child,
+            );
     }
 
     final composer = composerFor(
@@ -1142,10 +1099,9 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
                 useMemoized(
                   () => target.clipId == null
                       ? const Stream<ProductionClipRow?>.empty()
-                      : (service.db.select(service.db.productionClips)..where(
-                              (table) => table.id.equals(target.clipId!),
-                            ))
-                            .watchSingleOrNull(),
+                      : service.clipQueries.watchClip(
+                          service.clipRef(target.clipId!),
+                        ),
                 ),
                 initialData: initialClip,
               ).data;
@@ -1156,6 +1112,7 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
                 child: ProductionHistoryScope(
                   service: service,
                   canvas: scope.canvas,
+                  queries: scope.queries,
                   history: history,
                   session: session,
                   child: composerFor(
@@ -1194,22 +1151,31 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
         ],
         onChanged: (next) => run(() => switchView(next)),
       ),
-      trailing: [
-        Flexible(child: ProductionScreenplayStyle(service: service)),
-        const _TopSeparator(),
-        ProductionSpecChip(work: localWorkRef(novel.id)),
-      ],
+      trailing: [Flexible(child: ProductionWorkSettings(service: service))],
     );
 
     final storyboard =
         view.value == ProductionViewMode.segments && storyboardBuilder != null;
-    // 工具条只在画布和列表里挂出；画布视图里它浮在满铺的画布上，
+    final mediaPadding = touch
+        ? MediaQuery.paddingOf(context)
+        : EdgeInsets.zero;
+    final showViewSwitch = !canvasWork && storyboardBuilder != null;
+    final showTouchToolbar = touch && (touchLeading != null || showViewSwitch);
+    final toolbarTop = mediaPadding.top + RevericSpacing.xs;
+    final topInset =
+        canvasTopInset ??
+        (showTouchToolbar
+            ? toolbarTop + RevericSizes.touchTargetSize
+            : canvasWork
+            ? 0.0
+            : ScreenplayRegionToolbar.floatingExtent);
+    // 桌面工具条只在画布和列表里挂出；画布视图里它浮在满铺的画布上，
     // 列表是滚动列表，内容从工具条下方开始，免得首行被胶囊盖住。
     return Stack(
       children: [
         Positioned.fill(
           top: touch && storyboard
-              ? canvasTopInset
+              ? topInset
               : view.value == ProductionViewMode.grid
               ? ScreenplayRegionToolbar.floatingExtent
               : 0,
@@ -1225,7 +1191,7 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
                         taskActions: taskActions,
                         onProduce: (shotId) => run(() async {
                           if (await session.close()) {
-                            await select(await service.ensureShotNode(shotId));
+                            await select(await edits.ensureShotNode(shotId));
                           }
                         }),
                       )
@@ -1250,7 +1216,7 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
                           final id = selected.value?.id;
                           final restored = id == null
                               ? null
-                              : await service.db.canvasDao.getNodeById(id);
+                              : await scope.queries.node(canvasTarget, id);
                           if (context.mounted) {
                             selected.value = restored;
                             composerEpoch.value++;
@@ -1263,11 +1229,7 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
                               ? () => run(pasteMedia)
                               : null,
                           importProgress: importProgress,
-                          topInset:
-                              canvasTopInset ??
-                              (canvasWork
-                                  ? 0
-                                  : ScreenplayRegionToolbar.floatingExtent),
+                          topInset: topInset,
                           empty: canvasWork
                               ? CanvasEmptyStart(
                                   onUpload: sceneActions.uploadScript == null
@@ -1327,22 +1289,8 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
                             if (!await session.close()) {
                               return;
                             }
-                            final target = await service.requireNode(targetId);
-                            final clip = (await shots.getShot(target.clipId!))!;
-                            await service.saveDraft(
-                              history: history,
-                              nodeId: targetId,
-                              values: shots.snapshot(clip),
-                              inputs: clip.inputs
-                                  .where((input) => input.id != inputId)
-                                  .toList(),
-                              overlay: ref.read(
-                                workOverlayServiceProvider((
-                                  path: path,
-                                  novelId: novel.id,
-                                )),
-                              ),
-                            );
+                            final actions = await connections();
+                            await actions.disconnect(targetId, inputId);
                           }),
                           onCreateGroupReference: (groupId, video, at) => run(
                             () async {
@@ -1354,16 +1302,10 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
                                 audio: false,
                                 size: productionCardSize(video ? 16 / 9 : 1),
                               );
-                              final node = await service.addStoryboardReference(
+                              final actions = await connections();
+                              final node = await actions.addGroupReference(
                                 groupId,
-                                history: history,
                                 video: video,
-                                overlay: ref.read(
-                                  workOverlayServiceProvider((
-                                    path: path,
-                                    novelId: novel.id,
-                                  )),
-                                ),
                                 placement:
                                     placement ??
                                     (at: (x: at.dx, y: at.dy), moves: const {}),
@@ -1456,16 +1398,10 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
                                       : () => run(() async {
                                           if (await session.close()) {
                                             await select(
-                                              await service.copyVideo(
-                                                selected.value!.id,
-                                                history: history,
-                                                overlay: ref.read(
-                                                  workOverlayServiceProvider((
-                                                    path: path,
-                                                    novelId: novel.id,
-                                                  )),
-                                                ),
-                                              ),
+                                              await (await connections())
+                                                  .copyVideo(
+                                                    selected.value!.id,
+                                                  ),
                                             );
                                           }
                                         }),
@@ -1495,10 +1431,12 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
                                     if (!confirmed || !context.mounted) {
                                       return;
                                     }
-                                    await service.removeNode(
-                                      node.id,
-                                      history: history,
-                                    );
+                                    await service
+                                        .commandsFor(
+                                          canvasTarget.canvasId,
+                                          history: history,
+                                        )
+                                        .removeNodes({node.id});
                                     if (context.mounted &&
                                         selected.value?.id == node.id) {
                                       selected.value = null;
@@ -1524,7 +1462,9 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
                               ? RevericSizes.chatPanelWidth + RevericSpacing.x2l
                               : 0,
                           composerBottomInset:
-                              ProductionAddDock.extent + RevericSpacing.x2l,
+                              mediaPadding.bottom +
+                              ProductionAddDock.extent +
+                              RevericSpacing.x2l,
                           tools: ProductionCanvasTools(
                             assetsOpen: assetDrawerOpen.value,
                             onAssets: busy.value
@@ -1547,51 +1487,37 @@ class _ProductionCanvasRegion extends HookConsumerWidget {
                                 ? null
                                 : () => run(importMedia),
                           ),
-                          controls: [
-                            Positioned(
-                              left: 0,
-                              right: 0,
-                              bottom: RevericSpacing.x2l,
-                              child: Center(
-                                child: ProductionAddDock(
-                                  canvasWork: canvasWork,
-                                  enabled: (_) => !busy.value,
-                                  onAdd: (kind) => run(() => add(kind)),
-                                  onImport: () => run(importMedia),
-                                ),
-                              ),
-                            ),
-                          ],
+                          primaryAction: ProductionAddDock(
+                            canvasWork: canvasWork,
+                            enabled: (_) => !busy.value,
+                            onAdd: (kind) => run(() => add(kind)),
+                            onImport: () => run(importMedia),
+                          ),
                         ),
                       ),
               ),
             ],
           ),
         ),
-        if (touch && !canvasWork && storyboardBuilder != null)
+        if (showTouchToolbar)
           Positioned(
-            top: RevericSpacing.xs,
+            top: toolbarTop,
+            left: RevericSpacing.md,
             right: RevericSpacing.md,
-            child: CanvasGlass(
-              child: RevericButton.text(
-                icon: storyboard
-                    ? RevericIcons.flow_arrow
-                    : RevericIcons.film_slate,
-                label: context.t(
-                  storyboard
-                      ? LocaleKeys.productionCanvas
-                      : LocaleKeys.storyboardBoard,
-                ),
-                onPressed: busy.value
-                    ? null
-                    : () => run(
-                        () => switchView(
-                          storyboard
-                              ? ProductionViewMode.canvas
-                              : ProductionViewMode.segments,
-                        ),
+            child: ProductionTouchToolbar(
+              leading: touchLeading,
+              service: service,
+              storyboard: storyboard,
+              showSwitch: showViewSwitch,
+              onSwitch: busy.value
+                  ? null
+                  : () => run(
+                      () => switchView(
+                        storyboard
+                            ? ProductionViewMode.canvas
+                            : ProductionViewMode.segments,
                       ),
-              ),
+                    ),
             ),
           ),
         if (!touch && !canvasWork && view.value != ProductionViewMode.segments)
@@ -1698,16 +1624,6 @@ class _ViewSwitch extends StatelessWidget {
   }
 }
 
-class _TopSeparator extends StatelessWidget {
-  const _TopSeparator();
-  @override
-  Widget build(BuildContext context) => Container(
-    width: 1,
-    height: 18,
-    color: RevericTheme.colorsOf(context).borderSubtle,
-  );
-}
-
 class _ProductionComposerSheet extends HookWidget {
   const _ProductionComposerSheet({
     required this.session,
@@ -1743,6 +1659,7 @@ class _ProductionComposerSheet extends HookWidget {
         }
       },
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
@@ -1763,7 +1680,7 @@ class _ProductionComposerSheet extends HookWidget {
               ),
             ],
           ),
-          Expanded(child: SingleChildScrollView(child: child)),
+          Flexible(child: SingleChildScrollView(child: child)),
         ],
       ),
     );

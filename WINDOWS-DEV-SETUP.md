@@ -1,17 +1,17 @@
-# Reveric 0.13.0 Windows 开发版安装与运行说明
+# Reveric 0.15.0 Windows 开发版安装与运行说明
 
 将完整项目复制到另一台 Windows x64 电脑时，保留 [run-windows.cmd](run-windows.cmd)、[.fvmrc](.fvmrc)、`pubspec.lock`、`third/` 和 `tools/dsh-reveric-bridge/`。如果原电脑已经成功构建，可一并复制下文列出的原生依赖缓存。
 
 ## 独立数据副本说明
 
-0.13.0 沿用 0.11.2 的 Debug 应用 ID `ai.reveric.debug.0.11.2`，原有作品和媒体无需搬迁。首次启动前请从托盘退出旧版并备份数据。主库在启动时升级，作品库在打开时升级。回退到旧版时请同时恢复升级前的数据副本。
+0.15.0 沿用 0.11.2 的 Debug 应用 ID `ai.reveric.debug.0.11.2`，原有作品和媒体无需搬迁。首次启动前请从托盘退出旧版并备份数据。主库在启动时升级，作品库在打开时升级。回退到旧版时请同时恢复升级前的数据副本。
 
-- **0.13.0 Debug 数据根目录**：`%APPDATA%\ai.reveric.debug.0.11.2\Reveric`
+- **0.15.0 Debug 数据根目录**：`%APPDATA%\ai.reveric.debug.0.11.2\Reveric`
   - 主库：`%APPDATA%\ai.reveric.debug.0.11.2\Reveric\reveric.sqlite`（schema v12）
   - 作品内容库：`%APPDATA%\ai.reveric.debug.0.11.2\Reveric\novel_workspaces\*.sqlite`（schema v5）
   - 可写媒体工作区：`%APPDATA%\ai.reveric.debug.0.11.2\Reveric\file_workspaces\`
 - **0.10.5 Debug 原始数据目录**：`%APPDATA%\ai.reveric.debug\Reveric`（旧作品库保持原样）
-- **DSH 调试描述文件**：0.13.0 启动后同时写入自身 `debug\control.json` 并同步 `%APPDATA%\ai.reveric.debug\Reveric\debug\control.json` 的端口与 token，供 DSH `dsh-reveric-bridge` 自动连接。
+- **DSH 调试描述文件**：0.15.0 启动后同时写入自身 `debug\control.json` 并同步 `%APPDATA%\ai.reveric.debug\Reveric\debug\control.json` 的端口与 token，供 DSH `dsh-reveric-bridge` 自动连接。
 
 已在使用团队分支的同事可以关闭 Reveric，在项目目录执行 `git pull --ff-only`，再运行原来的 `run-windows.cmd`。如果当前分支不是 `unstable`，先切换到 `unstable`。
 

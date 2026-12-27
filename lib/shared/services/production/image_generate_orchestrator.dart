@@ -22,6 +22,7 @@ import '../ai/image.dart';
 import '../ai/media_diagnostics.dart';
 import '../storyboard/service.dart';
 import 'canvas_service.dart';
+import 'inputs.dart';
 import 'image_service.dart';
 
 final _log = AppLogger.forModule('ProductionImage');
@@ -55,15 +56,11 @@ final _log = AppLogger.forModule('ProductionImage');
 }
 
 class ProductionImagePreview {
-  const ProductionImagePreview(
-    this.novelId,
-    this.nodeId,
-    this.sourceId,
-    this.request,
-  );
-  final String nodeId;
-  final String novelId;
-  final String sourceId;
+  const ProductionImagePreview(this.target, this.request);
+  final ProductionInputTarget target;
+  String get nodeId => target.nodeId;
+  String get novelId => target.canvas.work.workId;
+  String get sourceId => target.clipId;
   String get sourceType => 'production_clip';
   final ProductionImageRequest request;
 }
@@ -90,7 +87,8 @@ class ProductionImageGenerateOrchestrator {
     ProductionCanvasService service,
     String nodeId,
   ) async {
-    final node = await service.requireNode(nodeId);
+    final snapshot = await service.inputQueries.generation(nodeId);
+    final node = snapshot.node;
     if (node.type != canvasNodeTypeImage || node.clipId == null) {
       _log.warning(
         'Image preview rejected nodeId=$nodeId '
@@ -98,12 +96,10 @@ class ProductionImageGenerateOrchestrator {
       );
       throw const StoryboardException('invalid_config');
     }
-    final clip = (await service.shots.getShot(node.clipId!))!;
+    final clip = snapshot.clip;
     final provider = clip.providerId == null
         ? null
-        : await service.library.database.aiProviderDao.getById(
-            clip.providerId!,
-          );
+        : await service.inputQueries.provider(clip.providerId!);
     final modelId = clip.modelId;
     if (provider == null || modelId == null) {
       final reason = switch (provider) {
@@ -115,21 +111,16 @@ class ProductionImageGenerateOrchestrator {
       throw const StoryboardException('invalid_config');
     }
     final references = <ProductionImageReference>[];
-    final allInputs = await service.draftInputs(nodeId);
-    final textInputs = await service.promptTexts(allInputs);
+    final allInputs = snapshot.inputs;
+    final textInputs = snapshot.texts;
     final draft = allInputs.where((input) => !input.isPrompt).toList();
     for (final input in draft) {
       if (input.role != VideoInputRole.reference_image) {
         throw const StoryboardException('invalid_reference');
       }
-      if (input.sourceNodeId != null) {
-        await service.requireAcyclic(
-          input.sourceNodeId!,
-          node.id,
-          node.canvasId,
-        );
-      }
-      final sourceAsset = await service.inputAsset(input);
+      final sourceAsset = await service.inputQueries.asset(
+        snapshot.media(input),
+      );
       await service.requireFile(sourceAsset.path!, type: input.role.kind.name);
       references.add(
         ProductionImageReference(assetId: sourceAsset.id, inputId: input.id),
@@ -171,9 +162,7 @@ class ProductionImageGenerateOrchestrator {
       rethrow;
     }
     return ProductionImagePreview(
-      service.novelId,
-      node.id,
-      clip.id,
+      service.inputTarget(node),
       ProductionImageRequest(
         providerId: provider.id,
         modelId: modelId,
@@ -236,7 +225,7 @@ class ProductionImageGenerateOrchestrator {
           await jobs.saveOutput(id);
         }
       } finally {
-        await result.disposeTemporary();
+        await result.disposeTemporary(keepStaged: !cancelled);
       }
     } catch (error, stack) {
       onFailure?.call(error, stack);

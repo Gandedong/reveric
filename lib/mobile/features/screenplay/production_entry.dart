@@ -1,4 +1,4 @@
-// 职责: 在剧本制作标签展示当前集的片段状态，并提供进入横屏工作台的操作。
+// 职责: 在剧本制作标签展示当前集的片段状态，并提供进入制片工作台的操作。
 // 关联文件:
 //   lib/mobile/features/screenplay/editor_page.dart
 //   lib/mobile/features/production/workspace_page.dart
@@ -17,24 +17,23 @@ import '../../../shared/components/reveric_button.dart';
 import '../../../shared/components/reveric_surfaces.dart';
 import '../../../shared/localization/app_localization.dart';
 import '../../../shared/localization/locale_keys.dart';
+import '../../../shared/models/work_ref.dart';
 import '../../../shared/providers/storyboard.dart';
 import '../../../shared/theme/theme.dart';
 
 class MobileEpisodeProductionEntry extends ConsumerWidget {
   const MobileEpisodeProductionEntry({
     super.key,
-    required this.databasePath,
-    required this.episodeId,
+    required this.episode,
     required this.onOpen,
   });
 
-  final String databasePath;
-  final String episodeId;
+  final EpisodeRef episode;
   final VoidCallback onOpen;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final clips = ref.watch(storyboardShotsProvider(databasePath, episodeId));
+    final clips = ref.watch(storyboardShotsProvider(episode));
     final colors = RevericTheme.colorsOf(context);
     final typo = RevericTheme.typographyOf(context);
 

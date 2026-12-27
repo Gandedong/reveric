@@ -93,6 +93,9 @@ class StoryboardService {
       database.select(database.productionClips)
         ..where((t) => t.deletedAt.equals(notDeletedSentinel));
 
+  Stream<ProductionClipRow?> watchClip(String id) =>
+      (_shots()..where((t) => t.id.equals(id))).watchSingleOrNull();
+
   Future<ProductionClipRow?> getShot(String id) =>
       (_shots()..where((t) => t.id.equals(id))).getSingleOrNull();
 
@@ -186,32 +189,51 @@ class StoryboardService {
     }
   }
 
-  Future<void> requireEpisode(String id) async {
+  Future<ScreenplayEpisodeRow?> _requireEpisodeRow(String id) async {
     if (id.isEmpty) {
       if (await isCanvasWork &&
           await database.screenplayDao.getRoot() != null) {
-        return;
+        return null;
       }
       throw StoryboardException(
         'source_missing',
         'No episode was given and the work has no screenplay.',
       );
     }
-    final episode = await database.screenplayDao.getEpisode(id);
-    final root = await database.screenplayDao.getRoot();
-    final season = episode == null
-        ? null
-        : await database.screenplayDao.getSeason(episode.seasonId);
-    if (episode == null ||
-        season == null ||
-        root == null ||
-        episode.screenplayId != root.id ||
-        season.screenplayId != root.id) {
+    final episodes = database.screenplayEpisodes;
+    final seasons = database.screenplaySeasons;
+    final screenplays = database.screenplays;
+    final row =
+        await (database.select(episodes).join([
+                innerJoin(
+                  seasons,
+                  seasons.id.equalsExp(episodes.seasonId) &
+                      seasons.deletedAt.equals(notDeletedSentinel),
+                ),
+                innerJoin(
+                  screenplays,
+                  screenplays.id.equalsExp(episodes.screenplayId) &
+                      screenplays.id.equalsExp(seasons.screenplayId) &
+                      screenplays.deletedAt.equals(notDeletedSentinel),
+                ),
+              ])
+              ..where(
+                episodes.id.equals(id) &
+                    episodes.deletedAt.equals(notDeletedSentinel),
+              )
+              ..limit(1))
+            .getSingleOrNull();
+    if (row == null) {
       throw StoryboardException(
         'source_missing',
         'Episode $id was not found in this screenplay.',
       );
     }
+    return row.readTable(episodes);
+  }
+
+  Future<void> requireEpisode(String id) async {
+    await _requireEpisodeRow(id);
   }
 
   Future<ScreenplaySceneRecord> requireScene(String id) async {
@@ -219,8 +241,10 @@ class StoryboardService {
     if (scene == null) {
       throw StoryboardException('source_missing', 'Scene $id was not found.');
     }
-    await requireEpisode(scene.episodeId);
-    if (scene.screenplayId != (await database.screenplayDao.getRoot())!.id) {
+    final episode = await _requireEpisodeRow(scene.episodeId);
+    final screenplayId =
+        episode?.screenplayId ?? (await database.screenplayDao.getRoot())!.id;
+    if (scene.screenplayId != screenplayId) {
       throw StoryboardException(
         'source_missing',
         'Scene $id belongs to another screenplay.',
@@ -649,7 +673,27 @@ class StoryboardService {
     final characterId = values['character_id'] as String?;
     final locationId = values['location_id'] as String?;
     final itemId = values['item_id'] as String?;
-    final subjectCount = [characterId, locationId, itemId].nonNulls.length;
+    final subjects = [
+      if (characterId != null) 'character_id',
+      if (locationId != null) 'location_id',
+      if (itemId != null) 'item_id',
+    ];
+    if (kind != 'image' && subjects.isNotEmpty) {
+      throw StoryboardException.field(
+        'invalid_config',
+        subjects.first,
+        'Only image clips can bind a subject. Remove ${subjects.join(', ')} '
+            'from this $kind clip. Use inputs for reference media.',
+      );
+    }
+    if (subjects.length > 1) {
+      throw StoryboardException.field(
+        'invalid_config',
+        subjects.first,
+        'An image clip can bind only one subject. Keep at most one of '
+            '${subjects.join(', ')}.',
+      );
+    }
     if (episodeId.isEmpty &&
         (sceneId != null ||
             order != null ||
@@ -660,12 +704,10 @@ class StoryboardService {
     if (episodeId.isEmpty && restoring) {
       await requireEpisode(episodeId);
     }
-    if ((previous != null &&
-            (previous.characterId != characterId ||
-                previous.locationId != locationId ||
-                previous.itemId != itemId)) ||
-        subjectCount > 1 ||
-        (kind != 'image' && subjectCount != 0)) {
+    if (previous != null &&
+        (previous.characterId != characterId ||
+            previous.locationId != locationId ||
+            previous.itemId != itemId)) {
       throw const StoryboardException('invalid_config');
     }
     if (characterId != null &&

@@ -16,16 +16,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../../../shared/models/work_ref.dart';
-import '../../../shared/database/app_database.dart' show AssetRow, Novel;
+import '../../../shared/database/app_database.dart' show Novel;
+import '../../../shared/models/production/library_asset.dart';
 import '../../../shared/localization/app_localization.dart';
 import '../../../shared/localization/locale_keys.dart';
 import '../../../shared/models/ai_provider.dart';
 import '../../../shared/models/novel_workspace.dart';
-import '../../../shared/providers/production_media.dart';
 import '../../../shared/providers/screenplay_workspace_state_provider.dart';
-import '../../../shared/providers/storyboard.dart';
+import '../../../shared/providers/production_canvas.dart';
 import '../../../shared/services/ai/chat_attachments.dart' show NamedChatFile;
-import '../../../shared/services/production/canvas_service.dart';
 import '../../../shared/theme/theme.dart';
 import '../../../shared/widgets/editing/canvas_shell.dart';
 import '../../../shared/widgets/production/support.dart';
@@ -112,11 +111,12 @@ class ProductionRegion extends HookConsumerWidget {
           BuildContext context, {
           required Future<void> Function() reset,
         }) async {
-          final service = ProductionCanvasService(
-            ref.read(storyboardServiceProvider(path, novelId: novel.id)),
-            ref.read(mediaLibraryServiceProvider),
-            novel.id,
+          final service = await ref.read(
+            productionCanvasServiceProvider(localWorkRef(novel.id)).future,
           );
+          if (!context.mounted) {
+            return;
+          }
           final canvas = await service.ensureCanvas(episodeId);
           if (!context.mounted) {
             return;
@@ -241,7 +241,7 @@ class ProductionCanvasRegion extends shared.ProductionCanvasRegion {
 Widget _assetDrawer(
   String novelId, {
   required VoidCallback onClose,
-  required Future<void> Function(AssetRow asset) onAddToCanvas,
+  required Future<void> Function(LibraryAsset asset) onAddToCanvas,
 }) => AssetLibraryView(
   fixedNovelId: novelId,
   compact: true,

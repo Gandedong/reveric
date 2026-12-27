@@ -36,6 +36,7 @@ import '../../../shared/localization/locale_keys.dart';
 import '../../../shared/providers/map_agent_providers.dart';
 import '../../../shared/providers/maps_providers.dart';
 import '../../../shared/theme/theme.dart';
+import '../../../shared/utils/export_save_location.dart';
 import '../../../shared/widgets/confirm_dialog.dart';
 import '../../../shared/widgets/screenplay/labels.dart';
 import '../../../shared/services/generate_map_orchestrator.dart';
@@ -306,7 +307,7 @@ class _SelectedMapStudio extends HookConsumerWidget {
       mapStudioControllerProvider((work: work, mapId: map.id)),
     );
 
-    // Run map draft 可能发生在地图页面之外；草稿抵达时主动露出下一步入口。
+    // Run maps draft 可能发生在地图页面之外；草稿抵达时主动露出下一步入口。
     useEffect(() {
       if (agentDraft == null || cartographerOpen.value) {
         return null;
@@ -1328,7 +1329,7 @@ class _CanvasStage extends HookConsumerWidget {
     try {
       final mime = lookupMimeType('', headerBytes: bytes);
       final extension = mime == null ? 'png' : extensionFromMime(mime);
-      final location = await getSaveLocation(
+      final location = await getExportSaveLocation(
         suggestedName: '${map.name}-v${settings.version}.$extension',
       );
       if (location == null) {

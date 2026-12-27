@@ -20,6 +20,7 @@ import 'package:reveric/shared/models/video/channels.dart';
 import 'package:reveric/shared/models/video/request.dart';
 import 'package:reveric/shared/models/video/task_result.dart';
 import 'package:reveric/shared/services/ai/video/ark.dart';
+import 'package:reveric/shared/services/ai/video/modelgo.dart';
 import 'package:reveric/shared/services/ai/video/new_api.dart';
 import 'package:reveric/shared/services/ai/video/atlascloud.dart';
 import 'package:reveric/shared/services/ai/video/bach.dart';
@@ -51,7 +52,8 @@ VideoRequest request(
             )?.resolutions.first ??
             '720p')
       : protocol == VideoProtocol.ark_video ||
-            protocol == VideoProtocol.new_api_video
+            protocol == VideoProtocol.new_api_video ||
+            protocol == VideoProtocol.modelgo_video
       ? '720p'
       : protocol == VideoProtocol.minimax_video_v2
       ? '768P'
@@ -137,6 +139,12 @@ VideoClient client(VideoProtocol protocol, http.Client transport) =>
         endpoint: Uri.parse('https://example.com/proxy/v1'),
         apiKey: 'secret',
       ),
+      VideoProtocol.modelgo_video => ModelGoContentClient(
+        httpClient: transport,
+        providerType: videoProviderType(protocol),
+        endpoint: Uri.parse('https://api.modelgo.ai/v1'),
+        apiKey: 'secret',
+      ),
       VideoProtocol.ark_video => ArkVideoClient(
         httpClient: transport,
         providerType: videoProviderType(protocol),
@@ -183,7 +191,7 @@ Map<String, dynamic> receipt(VideoProtocol protocol) => switch (protocol) {
     'task_id': 'billing-task',
     'video_id': 'task-1',
   },
-  VideoProtocol.ark_video => {'id': 'task-1'},
+  VideoProtocol.modelgo_video || VideoProtocol.ark_video => {'id': 'task-1'},
   VideoProtocol.minimax_video_v2 => {'task_id': 'task-1'},
   VideoProtocol.wan_video => {
     'output': {'task_id': 'task-1', 'task_status': 'PENDING'},
@@ -243,7 +251,7 @@ Map<String, dynamic> result(
     'internal_status': 'pending',
     if (withUrl) 'url': 'https://result.example/movie.mp4',
   },
-  VideoProtocol.ark_video => {
+  VideoProtocol.modelgo_video || VideoProtocol.ark_video => {
     'id': 'task-1',
     'status': status,
     'content': {if (withUrl) 'video_url': 'https://result.example/movie.mp4'},
@@ -271,6 +279,160 @@ Map<String, dynamic> result(
 };
 
 void main() {
+  for (final (protocol, model) in [
+    for (final id in [
+      'doubao-seedance-2-5-260628',
+      'doubao-seedance-2-5-flash-261115',
+      'doubao-seedance-2-6-261215',
+      'doubao-seedance-2-6-flash-261215',
+    ])
+      (VideoProtocol.ark_video, id),
+    (VideoProtocol.new_api_video, 'seedance-2.5官方版'),
+    for (final version in ['2.5', '2.5-flash', '2.6', '2.6-flash']) ...[
+      (VideoProtocol.new_api_video, 'doubao-seedance-$version'),
+      (VideoProtocol.atlascloud_video, 'bytedance/seedance-$version'),
+      (VideoProtocol.modelgo_video, 'doubao-seedance-$version'),
+    ],
+  ]) {
+    test(
+      '$protocol $model maps editing and extension without changing reference generation',
+      () {
+        final transport = MockClient(
+          (_) async => throw StateError('unexpected POST'),
+        );
+        addTearDown(transport.close);
+        final api = client(protocol, transport);
+        final source = reference(
+          VideoInputRole.reference_video,
+          duration: 4000,
+        );
+        for (final (mode, type) in [
+          (VideoMode.reference, 'reference'),
+          (VideoMode.video_edit, 'edit'),
+          (VideoMode.video_extend, 'extend'),
+        ]) {
+          final input = VideoRequest(
+            modelId: model,
+            mode: mode,
+            prompt: 'A bird flying',
+            ratio: mode == VideoMode.video_extend ? 'adaptive' : '16:9',
+            resolution: '720p',
+            durationSeconds: 8,
+            audio: true,
+          );
+          final body = api.encodeSubmission(input, [
+            source,
+            reference(VideoInputRole.reference_image),
+            reference(VideoInputRole.reference_audio),
+          ]);
+          final data = body['metadata'] as Map? ?? body;
+          expect(data['omni_reference_task_type'], type);
+          if (protocol == VideoProtocol.atlascloud_video &&
+              model.startsWith('bytedance/seedance-2.6')) {
+            expect(
+              data['aspect_ratio'],
+              mode.usesSourceVideo ? 'auto' : '16:9',
+            );
+            expect(data, isNot(contains('ratio')));
+          } else {
+            expect(data['ratio'], mode.usesSourceVideo ? 'adaptive' : '16:9');
+            expect(data, isNot(contains('aspect_ratio')));
+          }
+          expect(
+            body['duration'] ?? int.parse(body['seconds'] as String),
+            mode == VideoMode.video_edit ? -1 : 8,
+          );
+          if (protocol == VideoProtocol.atlascloud_video) {
+            expect(body['model'], '$model/reference-to-video');
+            expect(body['reference_videos'], [source.url]);
+          } else {
+            expect(body['model'], model);
+            expect(data['content'][1]['role'], 'reference_video');
+          }
+        }
+        final edit = request(protocol, model, mode: VideoMode.video_edit);
+        for (final ms in [3999, 30001]) {
+          expect(
+            () => api.encodeSubmission(edit, [
+              reference(VideoInputRole.reference_video, duration: ms),
+            ]),
+            throwsA(
+              isA<VideoException>().having(
+                (e) => e.field,
+                'field',
+                'input_duration',
+              ),
+            ),
+          );
+        }
+        api.encodeSubmission(edit, [
+          reference(VideoInputRole.reference_video, duration: 30000),
+        ]);
+        for (final refs in [
+          <VideoReference>[],
+          [source, source],
+        ]) {
+          expect(
+            () => api.encodeSubmission(edit, refs),
+            throwsA(
+              isA<VideoException>().having(
+                (e) => e.field,
+                'field',
+                'references',
+              ),
+            ),
+          );
+        }
+      },
+    );
+  }
+
+  for (final version in ['2.5-flash', '2.6', '2.6-flash']) {
+    test(
+      'AtlasCloud Seedance $version keeps frame and text requests outside omni mode',
+      () {
+        const protocol = VideoProtocol.atlascloud_video;
+        final transport = MockClient(
+          (_) async => throw StateError('unexpected POST'),
+        );
+        addTearDown(transport.close);
+        final api = client(protocol, transport);
+        final model = 'bytedance/seedance-$version';
+        for (final mode in [
+          VideoMode.text,
+          VideoMode.first_frame,
+          VideoMode.first_last_frame,
+        ]) {
+          final body = api.encodeSubmission(
+            request(protocol, model, mode: mode),
+            [
+              if (mode != VideoMode.text) reference(VideoInputRole.first_frame),
+              if (mode == VideoMode.first_last_frame)
+                reference(VideoInputRole.last_frame),
+            ],
+          );
+          expect(
+            body['model'],
+            mode == VideoMode.text
+                ? '$model/text-to-video'
+                : '$model/image-to-video',
+          );
+          expect(body, isNot(contains('omni_reference_task_type')));
+          final v26 = version.startsWith('2.6');
+          expect(
+            body[v26 ? 'aspect_ratio' : 'ratio'],
+            mode == VideoMode.text
+                ? '16:9'
+                : v26
+                ? 'auto'
+                : 'adaptive',
+          );
+          expect(body, isNot(contains(v26 ? 'ratio' : 'aspect_ratio')));
+        }
+      },
+    );
+  }
+
   test(
     'unified native video boundary preserves state and returns one URL',
     () async {
@@ -355,6 +517,48 @@ void main() {
           ),
         );
       }
+    },
+  );
+
+  test(
+    'Token Plan submits a custom model and parameters outside the picker presets',
+    () async {
+      const id = 'future-video';
+      final api = WanVideoClient(
+        providerType: 'qwen_token_plan',
+        endpoint: Uri.parse('https://example.test'),
+        apiKey: 'key',
+        httpClient: MockClient((r) async {
+          expect(r.method, 'POST');
+          final body = jsonDecode(r.body);
+          expect(body['model'], id);
+          expect(body['parameters'], {
+            'duration': 73,
+            'resolution': '1440P',
+            'ratio': '2:1',
+            'audio': false,
+          });
+          expect(body['input']['media'].single['type'], 'reference_image');
+          return http.Response(
+            '{"output":{"task_id":"task-1","task_status":"PENDING"}}',
+            200,
+          );
+        }),
+      );
+      addTearDown(api.httpClient.close);
+      final task = await api.submitNative(
+        const VideoRequest(
+          modelId: id,
+          prompt: 'Train',
+          durationSeconds: 73,
+          resolution: '1440P',
+          ratio: '2:1',
+          audio: false,
+          mode: VideoMode.reference,
+        ),
+        [reference(VideoInputRole.reference_image)],
+      );
+      expect(task.taskId, 'task-1');
     },
   );
 
@@ -845,6 +1049,9 @@ void main() {
         protocol != VideoProtocol.purefox_media &&
         protocol != VideoProtocol.comfyui,
   )) {
+    final fixtureModel = protocol == VideoProtocol.modelgo_video
+        ? 'unlisted-model'
+        : videoModelsForProvider(videoProviderType(protocol)).first;
     test(
       '$protocol preserves output review failure on a successful poll',
       () async {
@@ -862,7 +1069,7 @@ void main() {
           protocol,
           MockClient((_) async => http.Response(jsonEncode(payload), 200)),
         );
-        final model = videoModelsForProvider(videoProviderType(protocol)).first;
+        final model = fixtureModel;
         final received = await api.queryNative(
           VideoSubmission(
             taskId: 'task-1',
@@ -918,13 +1125,7 @@ void main() {
             ),
           );
           await expectLater(
-            api.submitNative(
-              request(
-                protocol,
-                videoModelsForProvider(videoProviderType(protocol)).first,
-              ),
-              [],
-            ),
+            api.submitNative(request(protocol, fixtureModel), []),
             throwsA(
               isA<VideoException>().having(
                 (e) => e.messageKey,
@@ -957,13 +1158,7 @@ void main() {
           ),
         );
         await expectLater(
-          api.submitNative(
-            request(
-              protocol,
-              videoModelsForProvider(videoProviderType(protocol)).first,
-            ),
-            [],
-          ),
+          api.submitNative(request(protocol, fixtureModel), []),
           throwsA(
             isA<VideoException>()
                 .having((e) => e.code, 'code', VideoErrorCode.rejected)
@@ -1023,13 +1218,7 @@ void main() {
             }),
           );
           await expectLater(
-            api.submitNative(
-              request(
-                protocol,
-                videoModelsForProvider(videoProviderType(protocol)).first,
-              ),
-              [],
-            ),
+            api.submitNative(request(protocol, fixtureModel), []),
             throwsA(
               isA<VideoException>()
                   .having((e) => e.code, 'code', VideoErrorCode.unavailable)
@@ -1276,7 +1465,7 @@ void main() {
         );
       });
     }
-    final model = videoModelsForProvider(videoProviderType(protocol)).first;
+    final model = fixtureModel;
     test(
       '$protocol maps all task states and rejects success without URL',
       () async {
@@ -1399,9 +1588,7 @@ void main() {
           api.queryNative(
             VideoSubmission(
               taskId: 'task-1',
-              modelId: videoModelsForProvider(
-                videoProviderType(protocol),
-              ).first,
+              modelId: fixtureModel,
               pollingUrl: Uri.parse('https://foreign.example/tasks/task-1'),
             ),
           ),

@@ -20,7 +20,6 @@ import '../../database/app_database.dart' show AssetRow;
 class EditingMedia {
   const EditingMedia({
     required this.assetId,
-    required this.path,
     required this.type,
     required this.name,
     this.productionClipId,
@@ -28,8 +27,6 @@ class EditingMedia {
   final String assetId;
   final String? productionClipId;
 
-  /// 资产当前的相对路径，只用于缩略图。
-  final String path;
   final String type, name;
 }
 
@@ -48,6 +45,9 @@ class EditingController extends ChangeNotifier {
   /// 预览区注册的播放／暂停，供空格快捷键调用。
   VoidCallback? togglePlay;
   bool assets = false;
+  bool mediaPanelOpen = true;
+  bool lightingOpen = false;
+  bool inspectorPanelOpen = true;
   String? replaceFor;
 
   /// 片段源资产，由剪辑区随资产表刷新；路径和名称只在显示时从这里取。
@@ -78,9 +78,44 @@ class EditingController extends ChangeNotifier {
       return;
     }
     assets = value;
-    if (!value) {
+    if (value) {
+      lightingOpen = false;
+      mediaPanelOpen = true;
+    } else {
       replaceFor = null;
     }
+    notifyListeners();
+  }
+
+  void toggleMediaPanel() {
+    if (readOnly) {
+      return;
+    }
+    mediaPanelOpen = lightingOpen || !mediaPanelOpen;
+    lightingOpen = false;
+    if (!mediaPanelOpen) {
+      replaceFor = null;
+    }
+    notifyListeners();
+  }
+
+  void toggleLighting() {
+    if (readOnly) {
+      return;
+    }
+    lightingOpen = !lightingOpen;
+    replaceFor = null;
+    notifyListeners();
+  }
+
+  void toggleInspectorPanel() {
+    if (lightingOpen) {
+      lightingOpen = false;
+      inspectorPanelOpen = true;
+      notifyListeners();
+      return;
+    }
+    inspectorPanelOpen = !inspectorPanelOpen;
     notifyListeners();
   }
 
@@ -88,6 +123,7 @@ class EditingController extends ChangeNotifier {
     session.select(id);
     if (id != null) {
       assets = false;
+      inspectorPanelOpen = true;
       replaceFor = null;
       notifyListeners();
     }
@@ -106,6 +142,8 @@ class EditingController extends ChangeNotifier {
     }
     replaceFor = id;
     assets = true;
+    lightingOpen = false;
+    mediaPanelOpen = true;
     notifyListeners();
   }
 

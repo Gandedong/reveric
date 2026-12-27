@@ -1,4 +1,4 @@
-// 职责: 从保存后的制作配置和有序输入编译请求预览并创建唯一来源的视频任务。
+// 职责: 从保存后的制作配置和有序输入编译请求预览并固定作品、片段和参考素材版本。
 // 关联文件:
 //   lib/shared/services/production/canvas_service.dart
 //   lib/shared/services/ai/video/task_service.dart
@@ -15,9 +15,11 @@ import '../../models/video/request.dart';
 import '../../models/video/capabilities.dart';
 import '../../models/video/task_result.dart';
 import '../ai/media_diagnostics.dart';
-import '../ai/video/task_service.dart';
+import '../../models/work_ref.dart';
+import 'asset_queries.dart';
 import '../storyboard/service.dart';
 import 'canvas_service.dart';
+import 'inputs.dart';
 import 'voices.dart';
 
 final _log = AppLogger.forModule('ProductionVideo');
@@ -26,9 +28,9 @@ VideoProtocol productionProtocol(String type) =>
     aiProviderTypeConfigFor(type)?.videoProtocol ??
     (throw const StoryboardException('invalid_config'));
 
-/// 制作只允许渠道登记了能力的型号；底层视频接口本身不拦截未登记型号。
+/// 内置协议允许自定义型号，工作流和插件仍须能解析执行声明。
 bool productionSupportsVideoModel(AiProvider provider, String? modelId) =>
-    resolveVideoModel(provider, modelId) != null;
+    videoModelOptions(provider, modelId) != null;
 
 VideoRequest shotVideoRequest(ProductionClipRow shot) => VideoRequest(
   modelId: shot.modelId ?? '',
@@ -341,6 +343,8 @@ VideoRequest compileProductionVideoRequest(
   bool draft = false,
 }) {
   final model = resolveVideoModel(provider, raw.modelId);
+  final supportsAudio =
+      model?.requiresAudio ?? supportsUnlistedVideoAudio(provider);
   return compileProductionPrompt(
     provider,
     VideoRequest(
@@ -356,7 +360,7 @@ VideoRequest compileProductionVideoRequest(
           : raw.resolution,
       ratio: raw.ratio,
       durationSeconds: raw.durationSeconds,
-      audio: model?.requiresAudio == true ? raw.audio : null,
+      audio: supportsAudio ? raw.audio : null,
     ),
     ordered,
     textInputs: textInputs,
@@ -365,19 +369,22 @@ VideoRequest compileProductionVideoRequest(
 
 class ProductionPreview {
   ProductionPreview(
-    this.node,
+    this.target,
     this.providerId,
     this.request,
-    List<VideoSourceInput> inputs, {
+    List<VideoInput> inputs,
+    Map<String, String> versions, {
     this.draft = false,
-  }) : inputs = List.unmodifiable(inputs);
-  final CanvasNode node;
+  }) : inputs = List.unmodifiable(inputs),
+       inputVersions = Map.unmodifiable(versions);
+  final ProductionInputTarget target;
+  final Map<String, String> inputVersions;
   final String providerId;
   final VideoRequest request;
-  final List<VideoSourceInput> inputs;
+  final List<VideoInput> inputs;
   final bool draft;
   String get sourceType => 'production_clip';
-  String get sourceId => node.clipId!;
+  String get sourceId => target.clipId;
 }
 
 class ProductionGenerateOrchestrator {
@@ -386,11 +393,10 @@ class ProductionGenerateOrchestrator {
     String nodeId, {
     bool draft = false,
   }) async {
-    final node = await service.requireNode(nodeId);
-    final shot = node.clipId == null
-        ? null
-        : await service.shots.getShot(node.clipId!);
-    if (shot == null || shot.kind != 'video') {
+    final snapshot = await service.inputQueries.generation(nodeId);
+    final node = snapshot.node;
+    final shot = snapshot.clip;
+    if (shot.kind != 'video') {
       throw const StoryboardException(
         'invalid_config',
         'Only video clips can generate video.',
@@ -418,9 +424,7 @@ class ProductionGenerateOrchestrator {
             '(4 s = 4000); current value: $durationMs.',
       );
     }
-    final provider = await service.library.database.aiProviderDao.getById(
-      providerId,
-    );
+    final provider = await service.inputQueries.provider(providerId);
     final configurationFailure = switch (provider) {
       null => 'provider_not_found',
       AiProvider(enabled: false) => 'provider_disabled',
@@ -451,8 +455,8 @@ class ProductionGenerateOrchestrator {
         field: 'draft',
       );
     }
-    final allInputs = await service.inputs(nodeId);
-    final textInputs = await service.promptTexts(allInputs);
+    final allInputs = snapshot.inputs;
+    final textInputs = snapshot.texts;
     final savedInputs = allInputs.where((input) => !input.isPrompt).toList();
     for (final input in savedInputs.where((i) => i.voiceAssetId != null)) {
       if (productionUsesFrames(raw.mode)) {
@@ -461,21 +465,15 @@ class ProductionGenerateOrchestrator {
           field: 'voice_mode',
         );
       }
-      await service.requireInputVoice(input);
+      await service.voiceQueries.requireInputVoice(node.canvasId, input);
     }
     final ordered = <ResolvedProductionInput>[];
-    final inputs = <VideoSourceInput>[];
+    final inputs = <VideoInput>[];
+    final versions = <String, String>{};
     final references = <VideoReference>[];
     for (final input in productionVideoInputs(provider, raw, savedInputs)) {
       final role = productionSubmitRole(raw.mode, input.role);
-      if (input.sourceNodeId != null) {
-        await service.requireAcyclic(
-          input.sourceNodeId!,
-          node.id,
-          node.canvasId,
-        );
-      }
-      final asset = await service.inputAsset(input);
+      final asset = await service.inputQueries.asset(snapshot.media(input));
       final media = await service.requireFile(
         asset.path!,
         type: input.role.kind.name,
@@ -483,13 +481,12 @@ class ProductionGenerateOrchestrator {
       final file = File(service.library.resolvePath(media.path));
       final info = await service.library.media.probe(file.path);
       ordered.add(ResolvedProductionInput(input, asset.id));
+      final version = libraryAssetFromRow(asset, localSource).resource.version;
+      if (versions.putIfAbsent(asset.id, () => version) != version) {
+        throw const StoryboardException('invalid_reference');
+      }
       inputs.add(
-        VideoSourceInput(
-          file: file,
-          assetId: asset.id,
-          role: role,
-          mimeType: media.mimeType,
-        ),
+        VideoInput(assetId: asset.id, role: role, mimeType: media.mimeType),
       );
       references.add(
         VideoReference(
@@ -518,51 +515,13 @@ class ProductionGenerateOrchestrator {
       style?.assemble(compiled.prompt) ?? compiled.prompt,
     );
     VideoCapabilities.forProvider(provider).validate(request, references);
-    return ProductionPreview(node, providerId, request, inputs, draft: draft);
-  }
-
-  Future<String> submit(
-    ProductionCanvasService service,
-    VideoTaskService tasks,
-    ProductionPreview preview, {
-    required bool acknowledgeReferenceUpload,
-  }) async {
-    // The preview is the explicit submission snapshot; later UI edits cannot change it.
-    await service.requireNode(preview.node.id);
-    final id = await tasks.create(
-      providerId: preview.providerId,
-      novelId: service.novelId,
-      sourceType: preview.sourceType,
-      sourceId: preview.sourceId,
-      request: preview.request,
-      inputs: preview.inputs,
-      draft: preview.draft,
+    return ProductionPreview(
+      service.inputTarget(node),
+      providerId,
+      request,
+      inputs,
+      versions,
+      draft: draft,
     );
-    await service.shots.setErrorDismissed(preview.sourceId, false);
-    await tasks.submit(
-      id,
-      acknowledgeReferenceUpload: acknowledgeReferenceUpload,
-    );
-    return id;
-  }
-
-  Future<String> completeDraft(
-    ProductionCanvasService service,
-    VideoTaskService tasks,
-    String draftTaskId,
-  ) async {
-    final draft = await tasks.getTask(draftTaskId);
-    if (draft == null ||
-        draft.novelId != service.novelId ||
-        draft.sourceType != 'production_clip') {
-      throw const VideoException(
-        VideoErrorCode.invalid_request,
-        field: 'draft',
-      );
-    }
-    final id = await tasks.createDraftCompletion(draftTaskId);
-    await service.shots.setErrorDismissed(draft.sourceId, false);
-    await tasks.submit(id);
-    return id;
   }
 }

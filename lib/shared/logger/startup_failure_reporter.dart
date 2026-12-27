@@ -12,6 +12,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/drift.dart' show CouldNotRollBackException;
 import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
 
@@ -79,7 +80,7 @@ class UnhandledErrorReporter {
 
 /// 直连上报启动期间的关键失败。
 ///
-/// 该 reporter 不依赖 Drift、Riverpod 或 Outbox，因此数据库升级失败时仍可用。
+/// 上报无需打开数据库，也不依赖 Riverpod 或 Outbox，因此数据库升级失败时仍可用。
 class StartupFailureReporter {
   StartupFailureReporter({
     http.Client? httpClient,
@@ -114,7 +115,9 @@ class StartupFailureReporter {
     try {
       await report(
         phase: phase,
-        error: LifecycleFailure(reason: reason, cause: error),
+        error: error is LifecycleFailure
+            ? error
+            : LifecycleFailure(reason: reason, cause: error),
         stackTrace: stackTrace,
       ).timeout(const Duration(seconds: 4));
     } catch (reportError, reportStack) {
@@ -256,6 +259,18 @@ class StartupFailureReporter {
     required Object error,
     required StackTrace stackTrace,
   }) {
+    if (error is CouldNotRollBackException) {
+      // Drift 默认先输出回滚错误。先给原始异常和调用栈分配预算，剩余空间再放回滚错误。
+      final original = _diagnosticMessage(
+        phase: phase,
+        error: error.cause,
+        stackTrace: error.originalStackTrace,
+      );
+      final message = '$original\nrollback=${error.exception}';
+      return message.length <= _maxMessageLength
+          ? message
+          : message.substring(0, _maxMessageLength);
+    }
     final stackTop = _sanitizeStackTop(stackTrace);
     final raw =
         'phase=$phase error=$error'
@@ -330,31 +345,65 @@ class StartupFailureReporter {
   }
 }
 
+enum InstanceLockStage { open, exclusive }
+
+enum ActivationPortState { unchecked, missing, unreadable, invalid, readable }
+
+/// 只记录状态和错误码，不携带临时目录、端口号或文件内容。
+typedef ActivationDiagnostics = ({
+  InstanceLockStage? lockStage,
+  int? lockOsCode,
+  bool? lockExisted,
+  ActivationPortState portState,
+  bool? tempWritable,
+  int? tempOsCode,
+  int retries,
+  int elapsedMs,
+});
+
 /// 有界、脱敏的生命周期诊断；具体 error code 由 reporter 的 phase 提供。
 class LifecycleFailure implements Exception {
-  LifecycleFailure({required String reason, required Object cause})
-    : reason = reason
-          .replaceAll(RegExp(r'[^a-z0-9_]'), '_')
-          .substring(0, reason.length.clamp(0, 80)),
-      causeType = cause.runtimeType.toString().replaceAll(
-        RegExp(r'[^A-Za-z0-9_]'),
-        '',
-      ),
-      osCode = switch (cause) {
-        FileSystemException(:final osError) => osError?.errorCode,
-        SocketException(:final osError) => osError?.errorCode,
-        _ => null,
-      },
-      processExitCode = cause is ProcessException ? cause.errorCode : null;
+  LifecycleFailure({
+    required String reason,
+    required Object cause,
+    this.activation,
+  }) : reason = reason
+           .replaceAll(RegExp(r'[^a-z0-9_]'), '_')
+           .substring(0, reason.length.clamp(0, 80)),
+       causeType = cause.runtimeType.toString().replaceAll(
+         RegExp(r'[^A-Za-z0-9_]'),
+         '',
+       ),
+       osCode = switch (cause) {
+         FileSystemException(:final osError) => osError?.errorCode,
+         SocketException(:final osError) => osError?.errorCode,
+         _ => null,
+       },
+       processExitCode = cause is ProcessException ? cause.errorCode : null;
 
   final String reason;
   final String causeType;
   final int? osCode;
   final int? processExitCode;
+  final ActivationDiagnostics? activation;
 
   @override
-  String toString() =>
-      'reason=$reason cause=$causeType'
-      '${osCode == null ? '' : ' os_code=$osCode'}'
-      '${processExitCode == null ? '' : ' exit_code=$processExitCode'}';
+  String toString() {
+    final info = activation;
+    return [
+      'reason=$reason cause=$causeType',
+      if (osCode != null) 'os_code=$osCode',
+      if (processExitCode != null) 'exit_code=$processExitCode',
+      if (info != null) ...[
+        'lock_stage=${info.lockStage?.name ?? 'unknown'}',
+        if (info.lockOsCode != null) 'lock_os_code=${info.lockOsCode}',
+        'lock_existed=${info.lockExisted ?? 'unknown'}',
+        'port_file=${info.portState.name}',
+        'temp_writable=${info.tempWritable ?? 'unknown'}',
+        if (info.tempOsCode != null) 'temp_os_code=${info.tempOsCode}',
+        'lock_retries=${info.retries}',
+        'elapsed_ms=${info.elapsedMs}',
+      ],
+    ].join(' ');
+  }
 }

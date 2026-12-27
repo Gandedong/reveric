@@ -16,9 +16,11 @@
 //   lib/shared/utils/text_unit_count.dart
 // ignore_for_file: use_null_aware_elements, unused_element
 
+import '../../widgets/a2ui/chat_protocol.dart' show loadChatComponents;
 import '../../app_config.dart';
 
 import 'tool_operations.dart';
+import 'run_command_parser.dart' show normalizeRunHelp;
 import 'builtin_agent_tools.dart' show bashToolName, powerShellToolName;
 import 'mcp/run_command_handler.dart';
 import 'files/attachments.dart';
@@ -27,6 +29,7 @@ import 'files/management.dart';
 import 'ffmpeg/arguments.dart';
 import 'ffmpeg/command.dart';
 import 'media/production.dart';
+import 'media/video.dart';
 import 'media/nodes.dart' as production_nodes;
 import 'assets/client.dart' show ProviderAssetException;
 import '../../models/provider_asset.dart';
@@ -52,7 +55,6 @@ import 'dart:ui' show Offset, Rect, Size;
 
 import 'package:flutter/foundation.dart';
 import 'package:collection/collection.dart';
-import 'package:drift/drift.dart' show BooleanExpressionOperators, Value;
 import 'package:ffi/ffi.dart' show calloc;
 import 'package:path/path.dart' as p;
 import 'package:win32/win32.dart' as win32;
@@ -67,6 +69,7 @@ import '../../models/canvas_ai_activity.dart';
 import '../../models/canvas_layout.dart';
 import '../../models/content_status.dart';
 import '../../models/content_kind.dart';
+import '../../models/audio/exception.dart' show AudioException;
 import '../../models/work_ref.dart';
 import '../../models/foreshadowing_edit.dart';
 import '../outline_queries.dart';
@@ -78,7 +81,11 @@ import '../../models/map_agent.dart';
 import '../../models/screenplay.dart';
 import '../../models/production/settings.dart';
 import '../production/canvas_service.dart';
-import '../production/share_asset_orchestrator.dart';
+import '../production/inputs.dart';
+import '../production/generation_tasks.dart';
+import '../production/canvas_commands.dart';
+import '../production/canvas_queries.dart';
+import '../production/graph_commands.dart';
 import '../production/voices.dart';
 import '../../models/production/media.dart';
 import '../../models/screenplay_element.dart';
@@ -113,6 +120,8 @@ import '../screenplay_scene_commands.dart';
 import '../story_progress_queries.dart';
 import '../story_progress_commands.dart';
 import '../storyboard/service.dart';
+import '../storyboard/commands.dart';
+import '../storyboard/queries.dart';
 import '../../models/director/document.dart'
     show DocumentError, DirectorDocument;
 import '../../models/director/schema.dart' as director;
@@ -127,13 +136,13 @@ import '../screenplay/staging.dart' show VideoStagingBinding;
 import '../director/batch_commands.dart' show directorCommandFields;
 import 'package:uuid/uuid.dart';
 import '../storyboard/edit_orchestrator.dart';
+import '../canvas_commands.dart';
+import '../canvas_queries.dart';
 import '../canvas_service.dart';
 import '../../models/agent_rule.dart';
 import '../../models/outline.dart';
 import '../../utils/random_id.dart';
 import '../../utils/resource_path.dart';
-import '../../utils/short_entity_id.dart';
-import '../../utils/short_entity_id_allocator.dart';
 import '../../utils/json_repair.dart' show tryExtractJson;
 import '../../utils/storage_paths.dart';
 import '../../utils/text_unit_count.dart' show countTextUnitStats;
@@ -197,6 +206,7 @@ part 'tools_glob.dart';
 part 'tools_grep.dart';
 part 'tools_image.dart';
 part 'tools_run.dart';
+part 'tools_media.dart';
 part 'tools_shell.dart';
 part 'tools_agent_rules.dart';
 part 'tools_create.dart';
@@ -3580,7 +3590,7 @@ typedef AiRunNotifyCallback =
 /// 画布活动上报。返回 Future 时表示画布页正在演这一步,写工具会等它完成再返回
 /// (背压);单次等待上限与取消放行由 [AiToolManager] 负责。
 typedef AiCanvasActivityReporter =
-    FutureOr<void> Function(CanvasAiActivity activity);
+    FutureOr<void> Function(WorkRef work, CanvasAiActivity activity);
 
 abstract class _AiToolManagerBase {
   NovelContentService? get _primaryContentService;
@@ -3629,6 +3639,12 @@ abstract class _AiToolManagerBase {
         _contentService.forNovel(_work.workId),
         workingOverlayService,
       );
+
+  CanvasRef _canvasRef(String id) => (work: _work, canvasId: id);
+  CanvasQueries get _canvasQueries =>
+      LocalCanvasQueries(_contentService.forNovel(_work.workId));
+  CanvasCommands get _canvasCommands =>
+      LocalCanvasCommands(_contentService.forNovel(_work.workId));
 
   RelationRef _relationRef(String id) => (work: _work, relationId: id);
   RelationQueries get _relationQueries =>

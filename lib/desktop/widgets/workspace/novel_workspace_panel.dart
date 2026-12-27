@@ -309,13 +309,12 @@ class NovelWorkspacePanel extends ConsumerWidget {
     final appBackgroundActive = ref.watch(appBackgroundActiveProvider);
     final selectedCanvasName =
         selection.section == NovelWorkspaceSection.canvas &&
-            selection.itemId != null &&
-            databasePath != null
+            selection.itemId != null
         ? ref
               .watch(
                 canvasEntryProvider((
                   canvasId: selection.itemId!,
-                  databasePath: databasePath!,
+                  work: localWorkRef(novel.id),
                 )),
               )
               .asData
@@ -327,7 +326,7 @@ class NovelWorkspacePanel extends ConsumerWidget {
     final showStatusBar = switch (selection.section) {
       NovelWorkspaceSection.maps || NovelWorkspaceSection.canvas => false,
       NovelWorkspaceSection.storyboard =>
-        ref.watch(productionViewProvider(novel.id)) ==
+        ref.watch(productionViewProvider(localWorkRef(novel.id))) ==
             ProductionViewMode.segments,
       _ => true,
     };
@@ -374,7 +373,7 @@ class NovelWorkspacePanel extends ConsumerWidget {
         ? context.t(LocaleKeys.workspaceSidebarCompendium)
         : selection.section == NovelWorkspaceSection.storyboard
         ? context.t(
-            ref.watch(productionViewProvider(novel.id)) ==
+            ref.watch(productionViewProvider(localWorkRef(novel.id))) ==
                     ProductionViewMode.segments
                 ? LocaleKeys.storyboardBoard
                 : LocaleKeys.productionCanvas,
@@ -387,11 +386,8 @@ class NovelWorkspacePanel extends ConsumerWidget {
         ? ref.watch(novelProvider(localWorkRef(novel.sourceNovelId!))).value
         : null;
     // 制片里打开剪辑或导演台时，面包屑在「分镜」/「画布」后多一级子页面名称。
-    final databasePath = novel.contentDatabasePath;
-    final subpage =
-        selection.section == NovelWorkspaceSection.storyboard &&
-            databasePath != null
-        ? ref.watch(productionSubpageProvider(databasePath))
+    final subpage = selection.section == NovelWorkspaceSection.storyboard
+        ? ref.watch(productionSubpageProvider(localWorkRef(novel.id)))
         : null;
 
     final selectedItemLabel = selection.itemId != null
@@ -891,28 +887,29 @@ class NovelWorkspacePanel extends ConsumerWidget {
   /// 画布嵌在工作区主内容区，复用工作区那一个聊天面板（不再单开路由页）。
   Widget _buildCanvasPanel(BuildContext context) {
     final canvasId = selection.itemId;
-    final path = databasePath;
-    if (canvasId == null || canvasId.isEmpty || path == null) {
+    if (canvasId == null || canvasId.isEmpty) {
       return _buildCanvasEmptyState(context);
     }
+    final target = (work: localWorkRef(novel.id), canvasId: canvasId);
     return CanvasRegion(
-      canvasId: canvasId,
-      databasePath: path,
-      workId: novel.id,
-      exportSource: (id: novel.id, contentKind: novel.contentKind),
+      key: ValueKey(target),
+      target: target,
+      exportContentKind: novel.contentKind,
     );
   }
 
   Future<void> _saveCanvas(BuildContext context, WidgetRef ref) async {
     final canvasId = selection.itemId;
-    final path = databasePath;
-    if (canvasId == null || path == null) {
+    if (canvasId == null || canvasId.isEmpty) {
       return;
     }
     try {
-      await ref
-          .read(canvasServiceProvider(path))
-          .refreshReferenceTitlesForCanvas(canvasId);
+      final work = localWorkRef(novel.id);
+      final commands = await ref.read(canvasCommandsProvider(work).future);
+      await commands.refreshReferenceTitlesForCanvas((
+        work: work,
+        canvasId: canvasId,
+      ));
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(context.t(LocaleKeys.commonSaved))),
@@ -979,7 +976,6 @@ class NovelWorkspacePanel extends ConsumerWidget {
     final dbPath = databasePath;
     final showHistoryButton =
         resourceId != null &&
-        dbPath != null &&
         selection.section != NovelWorkspaceSection.overview &&
         selection.section != NovelWorkspaceSection.novel_description &&
         selection.section != NovelWorkspaceSection.outlines &&
@@ -1019,8 +1015,7 @@ class NovelWorkspacePanel extends ConsumerWidget {
           ],
           if (showHistoryButton) ...[
             ResourceHistoryButton(
-              novelId: novel.id,
-              databasePath: dbPath,
+              work: localWorkRef(novel.id),
               resourceId: resourceId,
               resourceLabel: _resourceHistoryLabel(context),
             ),
@@ -1245,7 +1240,7 @@ class NovelWorkspacePanel extends ConsumerWidget {
           const SizedBox(width: RevericSpacing.xs),
         ],
         _PendingChangesBadge(
-          databasePath: databasePath,
+          work: localWorkRef(novel.id),
           onViewPendingChanges: onViewPendingChanges,
         ),
         if (showHistoryButton)
@@ -1925,20 +1920,16 @@ int countReviewableWorkspaceChanges(Iterable<WorkingChange> changes) {
 
 class _PendingChangesBadge extends ConsumerWidget {
   const _PendingChangesBadge({
-    required this.databasePath,
+    required this.work,
     required this.onViewPendingChanges,
   });
 
-  final String? databasePath;
+  final WorkRef work;
   final VoidCallback onViewPendingChanges;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final dbPath = databasePath;
-    if (dbPath == null || dbPath.isEmpty) {
-      return const SizedBox.shrink();
-    }
-    final changes = ref.watch(workingChangesProvider(dbPath)).asData?.value;
+    final changes = ref.watch(workingChangesProvider(work)).asData?.value;
     final count = changes == null
         ? 0
         : countReviewableWorkspaceChanges(changes);

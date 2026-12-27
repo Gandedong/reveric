@@ -15,16 +15,13 @@ extension _AiChatPanelMessageRenderer on AiChatPanel {
   Widget _buildChatMessage(
     BuildContext context,
     WidgetRef ref,
-    RevericColors colors,
     UIMessage message,
-    AiChatPanelState state,
-    ChatPromptBuilder promptBuilder, {
-    required AiSessionContext promptContext,
-    required List<SubAgent> availableSubAgents,
+    AiChatPanelState state, {
+    required _ChatMessageListHost host,
+    required String? persistedSessionId,
     required bool isCompactingContext,
     required bool isWaitingForResponse,
     required String retryProgress,
-    required AiChatSessionState sessionState,
   }) {
     final isSentByMe = message.role == AiMessageRole.user;
     // 回退入口在所有用户消息上常驻展示（回退本轮对作品改动 + 截断会话 + 回填 prompt）。
@@ -38,8 +35,8 @@ extension _AiChatPanelMessageRenderer on AiChatPanel {
     // 仅已落库的真实会话可分叉；临时会话（__new__ / __handoff_draft__）不分叉。
     final canFork =
         !isSentByMe &&
-        sessionState.sessionId != null &&
-        !isTemporaryAiChatSessionId(sessionState.sessionId);
+        persistedSessionId != null &&
+        !isTemporaryAiChatSessionId(persistedSessionId);
 
     return ChatMessageView(
       key: ValueKey(message.id),
@@ -47,15 +44,38 @@ extension _AiChatPanelMessageRenderer on AiChatPanel {
       activeSessionId: activeSessionId,
       databasePath: databasePath,
       novelId: novelId,
+      onOpenResource: (request) {
+        if (request.work == localWorkRef(novelId)) {
+          ref.read(workspaceNavigationProvider.notifier).request(request);
+        }
+      },
+      onOpenCanvas: (canvasId, {nodeId}) => unawaited(
+        host.panel._openProductionCanvas(
+          context,
+          ref,
+          canvasId,
+          nodeId: nodeId,
+        ),
+      ),
+      onOpenMedia: (assetId) => unawaited(
+        showDialog<void>(
+          context: context,
+          builder: (_) => AssetPreviewDialog(
+            asset: (source: localSource, assetId: assetId),
+            work: localWorkRef(novelId),
+            autoplayVideo: true,
+          ),
+        ),
+      ),
       onRetry: isRetryable
-          ? () => _retryAssistantMessage(
+          ? () => host.panel._retryAssistantMessage(
               context,
               ref,
               message.id,
               state: state,
-              availableSubAgents: availableSubAgents,
-              promptContext: promptContext,
-              promptBuilder: promptBuilder,
+              availableSubAgents: host.availableSubAgents,
+              promptContext: host.promptContext,
+              promptBuilder: host.promptBuilder,
               aiPromptService: ref.read(aiPromptServiceProvider),
             )
           : null,
@@ -63,40 +83,110 @@ extension _AiChatPanelMessageRenderer on AiChatPanel {
       onFeedback: () => showAiChatFeedbackDialog(
         context: context,
         ref: ref,
-        sessionState: sessionState,
+        sessionState: ref.read(aiChatSessionProvider(activeSessionId)),
         novelId: novelId,
         databasePath: databasePath,
       ),
       onFork: canFork
-          ? () => _forkFromMessage(
+          ? () => host.panel._forkFromMessage(
               context,
               ref,
-              sourceSessionId: sessionState.sessionId!,
+              sourceSessionId: persistedSessionId,
               cutAtSourceId: message.sourceIds.last,
             )
           : null,
       onRollbackTurn: canRollbackTurn
           ? (messageId) async {
-              await _rollbackTurnAndRedraft(
+              await host.panel._rollbackTurnAndRedraft(
                 context,
                 ref,
                 messageId,
                 state: state,
-                availableSubAgents: availableSubAgents,
-                promptContext: promptContext,
-                promptBuilder: promptBuilder,
+                availableSubAgents: host.availableSubAgents,
+                promptContext: host.promptContext,
+                promptBuilder: host.promptBuilder,
                 aiPromptService: ref.read(aiPromptServiceProvider),
               );
               return null;
             }
           : null,
-      onSetAsAvatar: onSetAsAvatar,
-      onAddPhoto: onAddPhoto,
-      onOpenSessionReference: onOpenSessionReference,
+      onSetAsAvatar: host.panel.onSetAsAvatar == null
+          ? null
+          : (assetId, characterId) =>
+                host.panel.onSetAsAvatar!(assetId, characterId),
+      onAddPhoto: host.panel.onAddPhoto == null
+          ? null
+          : (assetId, {characterId, itemId}) => host.panel.onAddPhoto!(
+              assetId,
+              characterId: characterId,
+              itemId: itemId,
+            ),
+      onOpenSessionReference: host.panel.onOpenSessionReference == null
+          ? null
+          : (sessionId, mode) =>
+                host.panel.onOpenSessionReference!(sessionId, mode),
       isCompactingContext: isCompactingContext,
       isWaitingForResponse: isWaitingForResponse,
       retryProgress: retryProgress,
     );
+  }
+
+  /// 从只读对话卡片打开制作画布，并可选定位到指定节点。
+  Future<void> _openProductionCanvas(
+    BuildContext context,
+    WidgetRef ref,
+    String canvasId, {
+    String? nodeId,
+  }) async {
+    final work = localWorkRef(novelId);
+    if (nodeId != null && nodeId.isNotEmpty) {
+      ref
+          .read(productionCanvasFocusProvider.notifier)
+          .request(work: work, canvasId: canvasId, nodeId: nodeId);
+    }
+    if (floating) {
+      onClose?.call();
+      return;
+    }
+    try {
+      final queries = await ref.read(
+        productionCanvasQueriesProvider(work).future,
+      );
+      final episodeId = await queries.episodeIdForCanvas(canvasId);
+      if (!context.mounted) {
+        return;
+      }
+      ref
+          .read(productionViewProvider(work).notifier)
+          .set(ProductionViewMode.canvas);
+      if (episodeId != null) {
+        await ref
+            .read(screenplayWorkspaceStateControllerProvider(work).notifier)
+            .openEpisodeOutline(episodeId);
+      }
+      if (!context.mounted) {
+        return;
+      }
+      ref
+          .read(workspaceNavigationProvider.notifier)
+          .request(
+            WorkspaceNavigationRequest(
+              work: work,
+              section: NovelWorkspaceSection.storyboard,
+            ),
+          );
+    } catch (error, stackTrace) {
+      _log.error(
+        'open production canvas failed canvasId=$canvasId nodeId=$nodeId',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(context.t(LocaleKeys.commonLoadFailed))),
+        );
+      }
+    }
   }
 
   /// 把当前会话截止到（含）[cutAtSourceId] 这条消息分叉为一条新 chat session，

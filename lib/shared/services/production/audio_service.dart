@@ -25,7 +25,6 @@ import '../../database/daos/generation_task_dao.dart';
 import '../../logger/app_logger.dart';
 import '../../models/audio/request.dart';
 import '../../models/ai_provider.dart';
-import '../../models/audio/channels.dart';
 import '../../utils/short_entity_id.dart';
 import '../../utils/random_id.dart';
 import '../../utils/short_entity_id_allocator.dart';
@@ -64,16 +63,6 @@ class AudioTaskService {
   final _saving = <String, Future<void>>{};
   Future<void>? _recovery;
   bool _disposed = false;
-
-  Stream<List<GenerationTask>> watchSource({
-    required String novelId,
-    required String sourceType,
-    required String sourceId,
-  }) => database.generationTaskDao.watchSource(
-    novelId: novelId,
-    sourceType: sourceType,
-    sourceId: sourceId,
-  );
 
   Future<GenerationTask> requireRun(String id) async {
     final task = await database.generationTaskDao.getById(id);
@@ -232,8 +221,7 @@ class AudioTaskService {
     if (provider == null) {
       throw const StoryboardException('invalid_config');
     }
-    if (!AudioCapabilities(request.modelId).supportsProvider(provider) ||
-        !provider.enabled ||
+    if (!provider.enabled ||
         !provider.availableAudioModels.contains(request.modelId)) {
       throw const StoryboardException('invalid_config');
     }
@@ -416,15 +404,6 @@ class AudioTaskService {
     }
     // A receipt reserves no local artifact: backups only require paths published
     // after a complete write. The deterministic destination also supports restart.
-    final channel = lookupAudioChannelModel(
-      task.providerType,
-      task.modelId,
-      providerId: task.providerId,
-    );
-    if (channel == null) {
-      throw const AudioException('invalid_config');
-    }
-    final model = channel.capabilities;
     final outputFormat = audioOutputFileFormat(
       task.path == null
           ? task.audioRequest.parameters.responseFormat
@@ -482,9 +461,7 @@ class AudioTaskService {
     if (!info.hasAudio ||
         info.hasVideo ||
         info.formatName != outputFormat ||
-        info.duration <= Duration.zero ||
-        (model.maxOutputDurationMs != null &&
-            info.duration.inMilliseconds > model.maxOutputDurationMs!)) {
+        info.duration <= Duration.zero) {
       throw const StoryboardException('invalid_result');
     }
     if (_disposed) {

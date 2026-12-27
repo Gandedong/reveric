@@ -455,14 +455,26 @@ class AiChatRuntime extends _$AiChatRuntime {
     _scheduleCompletionDelivery();
   }
 
+  Set<String> get _activeSubSessionIds => {
+    for (final run in state.subAgents.runs) run.subSessionId,
+  };
+
+  /// 子代理存活期间由其自己在轮间消费后台操作通知，结束后才交给父会话。
+  Iterable<ToolOperationCompletion> get _deliverableOperations {
+    final activeSubs = _activeSubSessionIds;
+    return state.operations.pending.where(
+      (notice) => !activeSubs.contains(notice.record.sourceSessionId),
+    );
+  }
+
   bool get hasPendingCompletions =>
-      state.subAgents.pending.isNotEmpty || state.operations.pending.isNotEmpty;
+      state.subAgents.pending.isNotEmpty || _deliverableOperations.isNotEmpty;
   (String, String)? get _nextCompletion {
     final child = state.subAgents.pending.firstOrNull;
     if (child != null) {
       return (child.run.runId, child.run.sourceTurnId!);
     }
-    final operation = state.operations.pending.firstOrNull;
+    final operation = _deliverableOperations.firstOrNull;
     if (operation != null) {
       return (operation.record.runId, operation.record.sourceTurnId);
     }
@@ -519,7 +531,7 @@ class AiChatRuntime extends _$AiChatRuntime {
               (!state.subAgents.pending.any(
                     (notice) => notice.run.runId == first.$1,
                   ) &&
-                  !state.operations.pending.any(
+                  !_deliverableOperations.any(
                     (notice) => notice.record.runId == first.$1,
                   ))) {
             _scheduleCompletionDelivery();
@@ -629,6 +641,7 @@ class AiChatRuntime extends _$AiChatRuntime {
         runRef.read(toolPermissionServiceProvider),
         approvals,
       ),
+      autoNotifyCompletions: true,
       onChanged: (next) {
         if (!runRef.mounted) {
           return;
@@ -1180,13 +1193,18 @@ class AiChatSession extends _$AiChatSession {
     return 'msg_${DateTime.now().microsecondsSinceEpoch}_$_messageSequence';
   }
 
-  /// 添加用户消息
+  /// 添加用户消息。
+  ///
+  /// 当 [insertBeforeActiveStreaming] 为 true 且存在尚未产出内容的活跃流式
+  /// assistant 占位时，将消息插在该占位之前，保证与模型上下文和落库顺序一致，
+  /// 同时保留占位气泡以持续展示等待态。
   AiMessage addUserMessage(
     String content, {
     String? id,
     AiMessageType type = AiMessageType.text,
     Map<String, dynamic>? metadata,
     List<AiMessageBlock> blocks = const [],
+    bool insertBeforeActiveStreaming = false,
   }) {
     final message = AiMessage.user(
       id: id ?? _nextMessageId(),
@@ -1199,6 +1217,18 @@ class AiChatSession extends _$AiChatSession {
     // state 写入，避免 UnmountedRefException。
     if (!ref.mounted) {
       return message;
+    }
+    if (insertBeforeActiveStreaming) {
+      final streamingIndex = _activeStreamingAssistantIndex(state.messages);
+      if (streamingIndex >= 0) {
+        final streaming = state.messages[streamingIndex];
+        if (streaming.content.isEmpty && streaming.blocks.isEmpty) {
+          final nextMessages = List<AiMessage>.from(state.messages)
+            ..insert(streamingIndex, message);
+          state = state.copyWith(messages: nextMessages);
+          return message;
+        }
+      }
     }
     state = state.copyWith(messages: [...state.messages, message]);
     return message;
@@ -2294,8 +2324,8 @@ AiClient? aiService(Ref ref, String? sessionId) {
     createLocationCallback: contentService == null || workingOverlay == null
         ? null
         : bindLocationCreation(contentService, workingOverlay),
-    canvasActivityReporter: (activity) =>
-        ref.read(canvasAiActivityProvider.notifier).report(activity),
+    canvasActivityReporter: (work, activity) =>
+        ref.read(canvasAiActivityProvider(work).notifier).report(activity),
   );
   ref.onDispose(service.dispose);
   return service;
@@ -2398,8 +2428,8 @@ Future<AiClient?> aiServiceAsync(Ref ref, String? sessionId) async {
     createLocationCallback: contentService == null || workingOverlay == null
         ? null
         : bindLocationCreation(contentService, workingOverlay),
-    canvasActivityReporter: (activity) =>
-        ref.read(canvasAiActivityProvider.notifier).report(activity),
+    canvasActivityReporter: (work, activity) =>
+        ref.read(canvasAiActivityProvider(work).notifier).report(activity),
   );
   ref.onDispose(service.dispose);
   await service.initialize();

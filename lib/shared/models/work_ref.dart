@@ -14,6 +14,13 @@ typedef WorkRef = ({SourceRef source, String workId});
 
 WorkRef localWorkRef(String workId) => (source: localSource, workId: workId);
 
+/// 素材登记在来源的应用库，分享时只改变归属，已有的引用仍指向同一个 ID。
+typedef AssetRef = ({SourceRef source, String assetId});
+typedef AssetResourceRef = ({AssetRef asset, String version});
+
+AssetRef localAssetRef(String assetId) =>
+    (source: localSource, assetId: assetId);
+
 /// 会话身份随作品和来源隔离。
 typedef SessionRef = ({WorkRef work, String sessionId});
 
@@ -22,9 +29,11 @@ typedef SeasonRef = ({WorkRef work, String seasonId});
 typedef EpisodeRef = ({WorkRef work, String episodeId});
 typedef BeatRef = ({WorkRef work, String beatId});
 typedef SceneRef = ({WorkRef work, String sceneId});
+typedef ProductionClipRef = ({WorkRef work, String clipId});
 
 typedef MapRef = ({WorkRef work, String mapId});
 typedef LocationRef = ({WorkRef work, String locationId});
+typedef CanvasRef = ({WorkRef work, String canvasId});
 typedef RelationRef = ({WorkRef work, String relationId});
 
 typedef ChapterRef = ({WorkRef work, String chapterId});

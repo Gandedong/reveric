@@ -112,16 +112,35 @@ void main() {
             id: 'listen',
             callId: 'listen',
             toolName: 'Run',
-            arguments: const {
-              'command': 'assets',
-              'subcommand': 'listen_audio',
-            },
+            arguments: const {'command': 'audios', 'subcommand': 'listen'},
             status: AiToolCallStatus.success,
             result: {'ok': true, 'result': result},
           ),
         ],
       );
       expect(messageHasAudio(tool), isTrue);
+      final purgedHistory = [
+        tool,
+        AiMessage.user(
+          id: 'next',
+          content: 'next',
+          metadata: toolResultPurgeMetadata({'listen'}),
+        ),
+      ];
+      expect(historyHasAudio(purgedHistory), isFalse);
+      final purged = await restoreAgentMessages(purgedHistory, root: root.path);
+      final placeholder = purged
+          .expand((m) => m.blocks)
+          .whereType<ToolResultBlock>()
+          .single;
+      expect(
+        (placeholder.content.single as TextBlock).text,
+        purgedToolResultPlaceholder,
+      );
+      expect(
+        placeholder.payload,
+        (tool.blocks.single as AiToolCallBlock).result,
+      );
       final history = await restoreAgentMessages([tool], root: root.path);
       final delivered = history
           .expand((m) => m.blocks)

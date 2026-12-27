@@ -28,6 +28,9 @@ import '../../providers/storyboard.dart';
 import '../../services/production/scene_environment_service.dart';
 import '../../theme/theme.dart';
 import 'controller.dart';
+import '../../models/work_ref.dart';
+import '../../models/production/library_asset.dart';
+import '../production/asset_thumbnail.dart';
 import 'inspector.dart';
 
 class EditingLightPanel extends HookConsumerWidget {
@@ -52,7 +55,14 @@ class EditingLightPanel extends HookConsumerWidget {
     final typo = RevericTheme.typographyOf(context);
     final shots = episodeId == null
         ? const <ProductionClipRow>[]
-        : ref.watch(storyboardShotsProvider(path, episodeId!)).value ??
+        : ref
+                  .watch(
+                    storyboardShotsProvider((
+                      work: localWorkRef(novelId),
+                      episodeId: episodeId!,
+                    )),
+                  )
+                  .value ??
               const <ProductionClipRow>[];
     final selectedClipId = controller.session.selected?.origin?.id;
     final selectedClip = shots.firstWhereOrNull((s) => s.id == selectedClipId);
@@ -62,9 +72,9 @@ class EditingLightPanel extends HookConsumerWidget {
     final service = ref.watch(
       sceneEnvironmentServiceProvider((path: path, novelId: novelId)),
     );
-    final assets = ref.watch(mediaAssetsProvider).value ?? const [];
+    final assets =
+        ref.watch(mediaAssetsProvider(localWorkRef(novelId))).value ?? const [];
     final assetById = {for (final asset in assets) asset.id: asset};
-    final library = controller.session.projects.library;
 
     final bundles = useState<List<SceneEnvironmentBundle>>(const []);
     final selectedEnvironmentId = useState<String?>(null);
@@ -337,15 +347,7 @@ class EditingLightPanel extends HookConsumerWidget {
                               children: [
                                 for (final image in selectedEnvironment.images)
                                   _EnvironmentTile(
-                                    image: image,
-                                    path: image.assetId == null
-                                        ? null
-                                        : assetById[image.assetId!]?.path ==
-                                              null
-                                        ? null
-                                        : library.resolvePath(
-                                            assetById[image.assetId!]!.path!,
-                                          ),
+                                    asset: assetById[image.assetId],
                                     selected: image.id == selectedImageId.value,
                                     onTap: () {
                                       selectedImageId.value = image.id;
@@ -438,13 +440,11 @@ class EditingLightPanel extends HookConsumerWidget {
 
 class _EnvironmentTile extends StatelessWidget {
   const _EnvironmentTile({
-    required this.image,
-    required this.path,
+    required this.asset,
     required this.selected,
     required this.onTap,
   });
-  final SceneEnvironmentImageRow image;
-  final String? path;
+  final LibraryAsset? asset;
   final bool selected;
   final VoidCallback onTap;
 
@@ -466,11 +466,14 @@ class _EnvironmentTile extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            EditingMediaThumb(
-              path: path,
-              type: 'image',
-              size: const Size(150, 94),
-            ),
+            if (asset case final available?)
+              AssetLibraryThumbnail(asset: available)
+            else
+              const EditingMediaThumb(
+                path: null,
+                type: 'image',
+                size: Size(150, 94),
+              ),
             if (selected)
               Positioned(
                 right: 4,

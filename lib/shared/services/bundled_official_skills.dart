@@ -137,11 +137,11 @@ const List<BundledOfficialSkillSpec> bundledOfficialSkillSpecs = [
       'assets/official_skills/screenplay-writing/references/review.md',
       'assets/official_skills/screenplay-writing/references/scene-writing.md',
     ],
-    version: 5,
+    version: 6,
     contentHash:
-        'be48c37b3e1f85268de7addb71afb20f6444d81e4eda0b3cf3b459b556ffe21d',
+        '89ec057e7232685acc2bf5a40db25d302d68222dc87eb95fda4625db78afc952',
     sortOrder: 4,
-    updatedAt: '2026-12-16T21:30:00+08:00',
+    updatedAt: '2026-12-19T23:49:27+08:00',
   ),
   BundledOfficialSkillSpec(
     name: '地图设计指南',
@@ -150,11 +150,11 @@ const List<BundledOfficialSkillSpec> bundledOfficialSkillSpecs = [
       'assets/official_skills/map-design/references/cartography.md',
       'assets/official_skills/map-design/references/prompt-examples.md',
     ],
-    version: 1,
+    version: 2,
     contentHash:
-        '90d5b21aa57ac234f07f0cdb9a63bdf23cf083e52565a2effa932bcbc9c68111',
+        '358db7be913fe387e24b0fadca21ec8c2df13e1148b038bf10e9922b41a89116',
     sortOrder: 5,
-    updatedAt: '2026-10-22T17:37:42+08:00',
+    updatedAt: '2026-12-19T23:49:27+08:00',
   ),
   BundledOfficialSkillSpec(
     name: '剧本制片',
@@ -191,11 +191,11 @@ const List<BundledOfficialSkillSpec> bundledOfficialSkillSpecs = [
       'assets/official_skills/screenplay-production/references/video-prompts.md',
       'assets/official_skills/screenplay-production/references/wan-prompts.md',
     ],
-    version: 11,
+    version: 13,
     contentHash:
-        '77d2ccef59ae857eeb4d1a7987c5ec97924f845e88a8ecb6bc507b2bce6a95b0',
+        '3a65c6cc8e470abfda38b88f447fa05aa5c8f782a5f9be96dcdb89b20bec7dbc',
     sortOrder: 6,
-    updatedAt: '2026-12-12T14:55:00+08:00',
+    updatedAt: '2026-12-22T01:51:45+08:00',
   ),
 ];
 

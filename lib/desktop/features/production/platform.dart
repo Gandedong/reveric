@@ -12,14 +12,17 @@ import 'dart:io';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:super_clipboard/super_clipboard.dart' as clip;
 
 import '../../../shared/components/reveric_context_menu.dart';
 import '../../../shared/components/reveric_dialog.dart';
 import '../../../shared/database/app_database.dart' show AssetRow;
 import '../../../shared/hooks/use_ai_mode_model_selection.dart';
+import '../../../shared/models/work_ref.dart';
 import '../../../shared/services/production/library_service.dart';
 import '../../../shared/services/production/canvas_service.dart';
+import '../../../shared/utils/export_save_location.dart';
 import '../../../shared/utils/image_clipboard.dart';
 import '../../../shared/widgets/editing/host.dart';
 import '../../../shared/widgets/production/platform_adapter.dart';
@@ -112,7 +115,7 @@ class DesktopProductionPlatform extends ProductionPlatformAdapter {
     required String name,
     required String mimeType,
   }) async {
-    final location = await getSaveLocation(suggestedName: name);
+    final location = await getExportSaveLocation(suggestedName: name);
     if (location == null) {
       return false;
     }
@@ -127,6 +130,29 @@ class DesktopProductionPlatform extends ProductionPlatformAdapter {
   @override
   Widget modelSelector(AiModeModelSelection models) =>
       AiModeModelSelector(models: models);
+
+  @override
+  Future<void> previewAsset(
+    BuildContext context, {
+    required AssetRef asset,
+    required WorkRef work,
+    AddVideoFrameToChat? onAddFrameToChat,
+  }) async {
+    final container = ProviderScope.containerOf(context, listen: false);
+    // 对话框挂在根 Navigator，显式保留打开它的画廊沙箱或作品来源。
+    await showDialog<void>(
+      context: context,
+      builder: (_) => UncontrolledProviderScope(
+        container: container,
+        child: AssetPreviewDialog(
+          asset: asset,
+          work: work,
+          autoplayVideo: true,
+          onAddFrameToChat: onAddFrameToChat,
+        ),
+      ),
+    );
+  }
 
   @override
   Future<void> previewMedia(

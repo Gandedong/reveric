@@ -17,6 +17,8 @@ import 'package:reveric/shared/services/ai/files/session_files.dart';
 import 'package:reveric/shared/services/ai/tool_operations.dart';
 import 'package:reveric/shared/models/production/media.dart';
 import 'package:reveric/shared/services/production/image_service.dart';
+import 'package:reveric/shared/services/production/inputs.dart';
+import 'package:reveric/shared/services/production/generation_tasks.dart';
 import 'package:reveric/shared/services/production/audio_service.dart';
 import 'dart:convert';
 import 'package:reveric/shared/models/ai_provider.dart';
@@ -779,6 +781,7 @@ void main() {
       content,
       workingOverlayService: overlay,
       contentKind: 'screenplay',
+      workId: service.novelId,
       sessionId: 'test',
     )..registerAllTools();
     addTearDown(tools.dispose);
@@ -825,6 +828,7 @@ void main() {
         content,
         workingOverlayService: overlay,
         contentKind: 'screenplay',
+        workId: service.novelId,
         sessionId: 'test',
       )..registerAllTools();
       addTearDown(tools.dispose);
@@ -1845,6 +1849,16 @@ void main() {
         )).path,
         'file_workspaces/work/image-input.png',
       );
+      final preview = await service.inputQueries.generation(target.id);
+      await service.unadopt(image.id);
+      final frozen = preview.media(preview.inputs.single);
+      expect(frozen.id, image.clipId);
+      expect((await service.inputQueries.asset(frozen)).id, 'image-input');
+      final latest = await service.inputQueries.generation(target.id);
+      expect(
+        () => latest.media(latest.inputs.single),
+        throwsA(isA<StoryboardException>()),
+      );
       await expectLater(
         service.save(
           nodeId: image.id,
@@ -1976,12 +1990,16 @@ void main() {
   });
 
   for (final (type, model, resolution) in [
+    ('volcengine', 'doubao-seedance-2-6-flash-261215', '1080p'),
+    ('api88', 'doubao-seedance-2.5-flash', '480p'),
+    ('modelgo', 'doubao-seedance-2.6', '1080p'),
+    ('atlascloud', 'bytedance/seedance-2.6', '1080p'),
     ('qwen', 'happywan-prime', '1080P'),
     ('api88', 'happywan', '1080P'),
     ('atlascloud', 'alibaba/happywan', '1080p'),
   ]) {
     test(
-      '$type video extension keeps its source and settings through preview',
+      '$type $model video extension keeps its source and settings through preview',
       () async {
         service = ProductionCanvasService(
           service.shots,
@@ -2022,7 +2040,7 @@ void main() {
         final inputs = await service.draftInputs(extended.id);
         expect(inputs.single.sourceNodeId, source.id);
         expect(inputs.single.role, VideoInputRole.reference_video);
-        final reference = type == 'atlascloud'
+        final reference = model == 'alibaba/happywan'
             ? ProductionInput.asset('image', VideoInputRole.reference_image)
             : null;
         if (reference != null) {
@@ -2345,6 +2363,7 @@ void main() {
         workingOverlayService: overlay,
         contentKind: 'screenplay',
         sessionId: 'test',
+        supportsImageInput: true,
         workId: 'work',
         operationHost: ToolOperationHost(
           operations,
@@ -2370,7 +2389,7 @@ void main() {
         final node = await db.canvasDao.getNodeById(created['id'] as String);
         expect((await service.shots.getShot(node!.clipId!))!.kind, kind);
       }
-      await asset('tool-image');
+      await asset('tool-image', owner: 'work');
       final media = await tools.executeTool(
         name: 'Create',
         input: {
@@ -2485,14 +2504,16 @@ void main() {
         (await run('assets', 'read', {'id': 1}))['error_code'],
         'invalid_argument',
       );
-      for (final action in ['read', 'view-image']) {
-        expect(
-          (await run('assets', action, {
-            'asset_id': 'tool-image',
-          }))['error_code'],
-          'invalid_argument',
-        );
-      }
+      expect(
+        await run('assets', 'read', {'asset_id': 'tool-image'}),
+        await run('assets', 'read', {'id': 'tool-image'}),
+      );
+      expect(
+        (await run('assets', 'view-image', {
+          'asset_id': 'tool-image',
+        }))['error_code'],
+        'invalid_argument',
+      );
       final assetHelp = await tools.executeTool(
         name: 'Run',
         input: const {'command': 'help', 'subcommand': 'assets'},
@@ -2502,7 +2523,7 @@ void main() {
         assetHelp.toString(),
         contains('assets certify: id and provider_id required'),
       );
-      expect(assetHelp['output'], contains('assets view-image: id required'));
+      expect(assetHelp['output'], isNot(contains('view-image')));
       expect(
         assetHelp['output'],
         contains('assets resolve-path: asset_id required'),
@@ -2523,22 +2544,33 @@ void main() {
         expect(metadata['ok'], true);
         expect(metadata['specifications'], contains('mime_type'));
         expect(
-          (await run('assets', 'view-image', {
-            'id': 'tool-$type',
+          (await run('images', 'view', {
+            'asset_id': 'tool-$type',
           }))['error_code'],
           'invalid_argument',
         );
       }
-      final view = await run('assets', 'view-image', {'id': 'tool-image'});
+      final info = await run('images', 'inspect', {'asset_id': 'tool-image'});
+      expect(info, containsPair('width', 2), reason: '$info');
+      expect(info['height'], 2);
+      expect(info, isNot(contains('content')));
+      expect(
+        (await run('images', 'inspect', {
+          'asset_id': 'other-work',
+        }))['error_code'],
+        'not_found',
+      );
+      final view = await run('images', 'view', {'asset_id': 'tool-image'});
       expect(view['ok'], isTrue, reason: '$view');
       expect(view['id'], 'tool-image');
-      expect(view['file_path'], 'tool-image.png');
+      expect(view['source_file_path'], 'tool-image.png');
+      expect(view['file_path'], startsWith('sessions/test/'));
       expect(
         (view['content'] as List).map((item) => (item as Map)['type']),
         contains('image'),
       );
       expect(
-        (await run('assets', 'view-image', {'id': 'missing'}))['error_code'],
+        (await run('images', 'view', {'asset_id': 'missing'}))['error_code'],
         'not_found',
       );
       expect(
@@ -2650,6 +2682,75 @@ void main() {
                 .map((row) => row.data)
                 .toList(),
     };
+
+    test(
+      'Agent edits and extends a bound Seedance source through preview',
+      () async {
+        service = ProductionCanvasService(
+          service.shots,
+          MediaLibraryService(appDb, _VideoMedia(), root),
+          'work',
+        );
+        const model = 'doubao-seedance-2-5-flash-261115';
+        await appDb.aiProviderDao.upsert(
+          aiProviderBuiltinById('openai')!.copyWith(
+            id: 'ark-test',
+            type: 'volcengine',
+            enabled: true,
+            apiKey: 'test-key',
+            videoModels: [model],
+          ),
+        );
+        await asset('take', type: 'video');
+        final canvas = await service.ensureCanvas(episode);
+        final source = await service.addMedia(canvas.id, 'take');
+        const tag = '<ref input_id="take" label="原片" />';
+        final created = await create({
+          'episode_id': episode,
+          'kind': 'video',
+          'provider_id': 'ark-test',
+          'model_id': model,
+          'resolution': '720p',
+          'reference_mode': 'video_edit',
+          'prompt': '修改$tag中的路牌',
+          'inputs': [
+            {
+              'id': 'take',
+              'ref_type': 'node',
+              'ref_id': source.id,
+              'role': 'reference_video',
+            },
+          ],
+        });
+        expect(created['created'], isTrue, reason: '$created');
+        final id = created['id'] as String;
+        final node = await service.shots.ensureClipNode(id);
+        final operation = ProductionGenerateOrchestrator();
+        final edit = await operation.preview(service, node.id);
+        expect(edit.request.mode, VideoMode.video_edit);
+        expect(edit.request.prompt, '修改视频1中的路牌');
+        expect(edit.inputs.single.assetId, 'take');
+        final write = await tools.executeTool(
+          name: 'Write',
+          input: {
+            'path': 'clips/$id',
+            'fields': {
+              'reference_mode': 'video_extend',
+              'ratio': 'adaptive',
+              'duration_ms': 8000,
+              'prompt': '向后延长$tag，汽车驶离。',
+            },
+          },
+        );
+        expect(write['updated'], isTrue, reason: '$write');
+        final extend = await operation.preview(service, node.id);
+        expect(extend.request.mode, VideoMode.video_extend);
+        expect(extend.request.durationSeconds, 8);
+        expect(extend.request.prompt, '向后延长视频1，汽车驶离。');
+        expect(extend.inputs.single.assetId, 'take');
+        expect(await appDb.select(appDb.generationTasks).get(), isEmpty);
+      },
+    );
 
     test(
       'Agent writes identify invalid clip fields and input sources',
@@ -3240,6 +3341,48 @@ void main() {
     expect((await db.canvasDao.getNodeById(near.id))!.x, node.x - 400);
   });
   test(
+    'task history, retries and late adoption stay with the owning work and clip',
+    () async {
+      await asset('output', type: 'video');
+      final stored = await task('generation', 'output');
+      final other = ProductionCanvasService(
+        service.shots,
+        service.library,
+        'other',
+      );
+      final tasks = service.generationTasks;
+      expect(
+        () => LocalProductionGenerationTasks(appDb, (
+          source: (sourceId: 'remote'),
+          workId: 'work',
+        )),
+        throwsStateError,
+      );
+      expect(await tasks.count(shot.id).first, 1);
+      expect(await tasks.count(shot.id, activeOnly: true).first, 0);
+      expect(await other.generationTasks.count(shot.id).first, 0);
+      expect(await other.generationTasks.get(stored.id), isNull);
+      expect(await tasks.get(stored.id, kind: GenerationKind.audio), isNull);
+      expect(await tasks.watchTask(stored.id, clipId: 'other').first, isNull);
+      expect((await tasks.get(stored.id, clipId: shot.id))?.id, stored.id);
+      await expectLater(results.apply(stored, other), throwsStateError);
+      var released = false;
+      final wrong = ProductionResultService(
+        appDb,
+        (_) async => other,
+        release: (_) async {
+          released = true;
+        },
+      );
+      await expectLater(wrong.requestCancellation(stored.id), throwsStateError);
+      expect(released, isTrue);
+      expect((await service.shots.getShot(shot.id))!.adoptedAssetId, isNull);
+      await results.apply(stored, service);
+      expect((await service.shots.getShot(shot.id))!.adoptedAssetId, 'output');
+    },
+  );
+
+  test(
     'latest result applies once; manual history selection and newer result survive late callbacks',
     () async {
       await asset('v1', type: 'video');
@@ -3276,6 +3419,49 @@ void main() {
         (await service.shots.getShot(shot.id))!.lastAppliedGenerationTaskId,
         pending.id,
       );
+    },
+  );
+
+  test(
+    'custom video compilation keeps audio choices only on protocols that encode them',
+    () {
+      for (final (type, supportsAudio) in [
+        ('qwen', true),
+        ('qwen_token_plan', true),
+        ('doubao', true),
+        ('openrouter', true),
+        ('atlascloud', true),
+        ('bach', true),
+        ('compshare', true),
+        ('metaso', false),
+        ('minimax', false),
+        ('agnes', false),
+        ('purefox_media', false),
+      ]) {
+        final provider = aiProviderBuiltinById(
+          'openai',
+        )!.copyWith(type: type, videoModels: ['future-video']);
+        for (final audio in [null, false, true]) {
+          final compiled = compileProductionVideoRequest(
+            provider,
+            VideoRequest(
+              modelId: 'future-video',
+              prompt: 'Rain',
+              mode: VideoMode.text,
+              resolution: '720P',
+              ratio: '16:9',
+              audio: audio,
+            ),
+            [],
+            {},
+          );
+          expect(compiled.audio, supportsAudio ? audio : null, reason: type);
+          expect(
+            VideoRequest.fromJson(compiled.toJson()).audio,
+            compiled.audio,
+          );
+        }
+      }
     },
   );
 

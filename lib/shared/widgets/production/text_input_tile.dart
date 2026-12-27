@@ -10,6 +10,8 @@
 // 遵循的 Rules:
 //   .agents/rules/hooks.md
 //   .agents/rules/design-system.md
+import 'history_region.dart';
+import '../../models/work_ref.dart';
 import 'platform_adapter.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
@@ -25,6 +27,7 @@ class ProductionTextInputTile extends HookWidget {
     super.key,
     required this.service,
     required this.input,
+    this.canvasId,
     required this.onMove,
     required this.onRemove,
     this.readOnly = false,
@@ -32,21 +35,26 @@ class ProductionTextInputTile extends HookWidget {
   });
   final ProductionCanvasService service;
   final ProductionInput input;
+  final String? canvasId;
   final ValueChanged<int>? onMove;
   final VoidCallback? onRemove;
   final bool readOnly;
   final ValueChanged<CanvasNode>? onPreview;
   @override
   Widget build(BuildContext context) {
+    final queries = ProductionHistoryScope.queriesFor(context, service);
     final node = useStream(
-      useMemoized(() => service.db.canvasDao.watchNodeById(input.refId), [
-        service,
-        input.refId,
-      ]),
+      useMemoized(
+        () => queries.watchText(localWorkRef(service.novelId), input.refId),
+        [queries, service, input.refId],
+      ),
+      preserveState: false,
     );
     final colors = RevericTheme.colorsOf(context);
     final typo = RevericTheme.typographyOf(context);
-    final data = node.data;
+    final data = canvasId == null || node.data?.canvasId == canvasId
+        ? node.data
+        : null;
     return Tooltip(
       message: data?.title ?? input.refId,
       child: Material(

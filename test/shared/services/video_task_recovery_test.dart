@@ -20,7 +20,11 @@ import 'package:reveric/shared/services/production/library_service.dart';
 import 'package:reveric/shared/services/production/media_service.dart';
 import 'package:reveric/shared/services/production/ffmpeg_runner.dart';
 import 'package:reveric/shared/services/production/result_service.dart';
+import 'package:reveric/shared/services/production/video_generation.dart';
 import 'package:reveric/shared/services/production/generate_orchestrator.dart';
+import 'package:reveric/shared/services/production/asset_queries.dart';
+import 'package:reveric/shared/services/production/inputs.dart';
+import 'package:reveric/shared/models/work_ref.dart';
 import 'package:reveric/shared/services/screenplay_service.dart';
 import 'package:reveric/shared/services/storyboard/service.dart';
 import 'package:reveric/shared/services/tool_permission_gate.dart';
@@ -833,6 +837,114 @@ void main() {
   });
 
   test(
+    'video rejects a changed reference version before creating a task',
+    () async {
+      final contentDb = content.NovelContentDatabase.forTest(
+        NativeDatabase.memory(),
+      );
+      addTearDown(contentDb.close);
+      final canvas = ProductionCanvasService(
+        StoryboardService(contentDb),
+        MediaLibraryService(db, MediaService(FfmpegRunner()), root),
+        'work',
+      );
+      final episode = (await ScreenplayService(
+        contentDb,
+      ).createInitialStructure()).episodeId;
+      final clip = await canvas.shots.createVideo(
+        episode,
+        values: {'prompt': 'bird'},
+      );
+      final node = await canvas.ensureShotNode(clip.id);
+      await certifiedHero();
+      final original = (await db.assetDao.getAsset('hero'))!;
+      final preview = ProductionPreview(
+        canvas.inputTarget(node),
+        provider.id,
+        request,
+        const [
+          VideoInput(
+            role: VideoInputRole.first_frame,
+            assetId: 'hero',
+            mimeType: 'image/png',
+          ),
+        ],
+        {'hero': libraryAssetFromRow(original, localSource).resource.version},
+      );
+      const replacement = 'file_workspaces/work/images/hero.png';
+      File('${root.path}/$replacement')
+        ..createSync(recursive: true)
+        ..writeAsBytesSync([5, 6, 7]);
+      await (db.update(db.assets)..where((row) => row.id.equals('hero'))).write(
+        const AssetsCompanion(path: Value(replacement)),
+      );
+      final commands = canvas.videoGenerationCommands(
+        () async => make(),
+        ProductionResultService(db, (_) async => canvas),
+      );
+      await expectLater(
+        commands.submit(clip.id, preview, acknowledgeReferenceUpload: true),
+        throwsA(
+          isA<StoryboardException>().having(
+            (e) => e.code,
+            'code',
+            'invalid_reference',
+          ),
+        ),
+      );
+      expect(
+        await canvas.videoGenerationQueries.watchSource(clip.id).first,
+        isEmpty,
+      );
+      expect(posts, 0);
+    },
+  );
+
+  test(
+    'prepared video cannot upload a reference reassigned to another work',
+    () async {
+      final file = await certifiedHero();
+      final tasks = make();
+      final id = await tasks.create(
+        providerId: provider.id,
+        novelId: 'work',
+        sourceType: 'production_clip',
+        sourceId: 'clip',
+        request: const VideoRequest(
+          modelId: 'doubao-seedance-2-5-260628',
+          prompt: 'bird',
+          mode: VideoMode.first_frame,
+          resolution: '720p',
+          ratio: '16:9',
+        ),
+        inputs: [
+          VideoSourceInput(
+            file: file,
+            assetId: 'hero',
+            role: VideoInputRole.first_frame,
+            mimeType: 'image/png',
+          ),
+        ],
+      );
+      await (db.update(db.assets)..where((row) => row.id.equals('hero'))).write(
+        const AssetsCompanion(novelId: Value('other')),
+      );
+      await expectLater(
+        tasks.submit(id, acknowledgeReferenceUpload: true),
+        throwsA(
+          isA<VideoException>().having(
+            (error) => error.field,
+            'field',
+            'reference',
+          ),
+        ),
+      );
+      expect(posts, 0);
+      expect(uploads, isEmpty);
+    },
+  );
+
+  test(
     'non-Seedance models on the same provider still upload certified assets',
     () async {
       const vanRequest = VideoRequest(
@@ -973,19 +1085,75 @@ void main() {
             },
           );
           final node = await canvas.ensureShotNode(clip.id);
-          final operation = ProductionGenerateOrchestrator();
-          final preview = await operation.preview(canvas, node.id, draft: true);
+          final videoQueries = canvas.videoGenerationQueries;
+          final commands = canvas.videoGenerationCommands(
+            () async => tasks,
+            results,
+          );
+          final preview = await videoQueries.preview(node.id, draft: true);
           expect(preview.draft, isTrue);
           expect(preview.request.resolution, '480p');
-          final normal = await operation.preview(canvas, node.id);
+          final normal = await videoQueries.preview(node.id);
           expect(normal.draft, isFalse);
           expect(normal.request.resolution, '720p');
           expect((await canvas.shots.getShot(clip.id))!.resolution, '720p');
-          final draftId = await operation.submit(
-            canvas,
-            tasks,
+          const remote = (source: (sourceId: 'remote'), workId: 'work');
+          expect(
+            () => LocalVideoGenerationQueries(canvas, remote),
+            throwsStateError,
+          );
+          final other = ProductionCanvasService(
+            canvas.shots,
+            canvas.library,
+            'other',
+          );
+          final foreign = other.videoGenerationCommands(
+            () async => tasks,
+            results,
+          );
+          await expectLater(
+            foreign.submit(clip.id, preview, acknowledgeReferenceUpload: false),
+            throwsStateError,
+          );
+          await expectLater(
+            commands.submit(
+              'different',
+              preview,
+              acknowledgeReferenceUpload: false,
+            ),
+            throwsA(isA<StoryboardException>()),
+          );
+          expect(bodies, isEmpty);
+          final prepared = <String>[];
+          final draftId = await commands.submit(
+            clip.id,
             preview,
             acknowledgeReferenceUpload: false,
+            onPrepared: (id) async {
+              expect(bodies, isEmpty);
+              prepared.add(id);
+            },
+          );
+          expect(prepared, [draftId]);
+          expect(
+            (await videoQueries.watchSource(clip.id).first).single.id,
+            draftId,
+          );
+          expect(
+            await other.videoGenerationQueries.watchSource(clip.id).first,
+            isEmpty,
+          );
+          await expectLater(
+            foreign.stopWaiting(clip.id, draftId),
+            throwsA(isA<StoryboardException>()),
+          );
+          await expectLater(
+            commands.retry('different', draftId),
+            throwsA(isA<StoryboardException>()),
+          );
+          expect(
+            (await tasks.getTask(draftId))!.status,
+            GenerationTaskStatus.running,
           );
           await tasks.refresh(draftId);
           await results.recover();
@@ -1002,7 +1170,16 @@ void main() {
               modelId: Value('different-model'),
             ),
           );
-          final hdId = await operation.completeDraft(canvas, tasks, draftId);
+          await expectLater(
+            commands.completeDraft('different', draftId),
+            throwsA(isA<StoryboardException>()),
+          );
+          await expectLater(
+            foreign.completeDraft(clip.id, draftId),
+            throwsA(isA<StoryboardException>()),
+          );
+          expect(bodies, hasLength(1));
+          final hdId = await commands.completeDraft(clip.id, draftId);
           expect(
             (await canvas.shots.getShot(clip.id))!.adoptedAssetId,
             draft.resultAssetId,
@@ -1016,7 +1193,11 @@ void main() {
             (await canvas.shots.getShot(clip.id))!.adoptedAssetId,
             (await tasks.getTask(hdId))!.resultAssetId,
           );
-          await canvas.adoptGenerated(node.id, draftId);
+          await expectLater(
+            foreign.adopt(preview.target, draftId),
+            throwsStateError,
+          );
+          await commands.adopt(preview.target, draftId);
           await results.recover();
           expect(
             (await canvas.shots.getShot(clip.id))!.adoptedAssetId,
@@ -2583,6 +2764,194 @@ void main() {
       expect(posts, 1);
     },
   );
+  test(
+    'polling and downloads refill independently while slow tasks are active',
+    () async {
+      var time = DateTime(2026, 12, 20);
+      const limit = Duration(seconds: 5);
+      final queryGates = List.generate(8, (_) => Completer<void>());
+      final downloadGates = List.generate(8, (_) => Completer<void>());
+      final sixQueries = Completer<void>();
+      final seventhQuery = Completer<void>();
+      final fourDownloads = Completer<void>();
+      final fifthDownload = Completer<void>();
+      var activeQueries = 0;
+      var activeDownloads = 0;
+      var peakQueries = 0;
+      var peakDownloads = 0;
+      var downloads = 0;
+      final service = make(
+        now: () => time,
+        respond: (r) async {
+          if (r.method == 'POST') {
+            return http.Response('{"id":"remote-$posts"}', 200);
+          }
+          final index = queries - 1;
+          if (index >= queryGates.length) {
+            return http.Response('{"status":"running"}', 200);
+          }
+          activeQueries++;
+          if (activeQueries > peakQueries) {
+            peakQueries = activeQueries;
+          }
+          if (queries == 6) {
+            sixQueries.complete();
+          }
+          if (queries == 7) {
+            seventhQuery.complete();
+          }
+          await queryGates[index].future;
+          activeQueries--;
+          return http.Response(
+            '{"status":"succeeded","content":{"video_url":"https://results.test/$index.mp4"}}',
+            200,
+          );
+        },
+        download: (_) async {
+          final index = downloads++;
+          activeDownloads++;
+          if (activeDownloads > peakDownloads) {
+            peakDownloads = activeDownloads;
+          }
+          if (downloads == 4) {
+            fourDownloads.complete();
+          }
+          if (downloads == 5) {
+            fifthDownload.complete();
+          }
+          await downloadGates[index].future;
+          activeDownloads--;
+          return http.Response.bytes([1, 2, 3, 4], 200);
+        },
+      );
+      Future<String> submit(int index) async {
+        final id = await service.create(
+          novelId: 'work',
+          sourceType: 'production_clip',
+          sourceId: 'clip-$index',
+          providerId: provider.id,
+          request: request,
+        );
+        await service.submit(id);
+        return id;
+      }
+
+      final ids = [for (var i = 0; i < 8; i++) await submit(i)];
+      time = time.add(const Duration(seconds: 11));
+      final first = service.refreshDue();
+      try {
+        await sixQueries.future.timeout(limit);
+        queryGates[1].complete();
+        await seventhQuery.future.timeout(limit);
+        expect(activeQueries, 6);
+        for (final gate in queryGates) {
+          if (!gate.isCompleted) {
+            gate.complete();
+          }
+        }
+        await fourDownloads.future.timeout(limit);
+        final lateId = await submit(8);
+        time = time.add(const Duration(seconds: 11));
+        await service.refreshDue().timeout(limit);
+        expect(queries, 9);
+        expect(
+          (await service.getTask(lateId))!.nextPollAt!.isAfter(time),
+          isTrue,
+        );
+        expect(downloads, 4);
+        downloadGates[1].complete();
+        await fifthDownload.future.timeout(limit);
+        expect(activeDownloads, 4);
+        expect(downloadGates.first.isCompleted, isFalse);
+      } finally {
+        for (final gate in [...queryGates, ...downloadGates]) {
+          if (!gate.isCompleted) {
+            gate.complete();
+          }
+        }
+        await first.timeout(limit);
+      }
+      expect(peakQueries, 6);
+      expect(peakDownloads, 4);
+      expect(downloads, ids.length);
+      for (final id in ids) {
+        expect(
+          (await service.getTask(id))!.status,
+          GenerationTaskStatus.completed,
+        );
+      }
+    },
+  );
+
+  test(
+    'manual downloads wait for shared capacity and leave the queue when offline',
+    () async {
+      final release = Completer<void>();
+      final full = Completer<void>();
+      var downloads = 0;
+      final service = make(
+        download: (_) async {
+          if (++downloads == 4) {
+            full.complete();
+          }
+          await release.future;
+          return http.Response.bytes([1, 2, 3, 4], 200);
+        },
+      );
+      for (var i = 0; i < 5; i++) {
+        final id = await service.create(
+          id: 'download-$i',
+          novelId: 'work',
+          sourceType: 'production_clip',
+          sourceId: 'clip-$i',
+          providerId: provider.id,
+          request: request,
+        );
+        await service.submit(id);
+      }
+      const limit = Duration(seconds: 5);
+      final active = Future.wait([
+        for (var i = 0; i < 4; i++) service.refresh('download-$i'),
+      ]);
+      const id = 'download-4';
+      try {
+        await full.future.timeout(limit);
+        await db.generationTaskDao.transition(
+          id,
+          {GenerationTaskStatus.running},
+          const GenerationTasksCompanion(
+            status: Value(GenerationTaskStatus.action_required),
+          ),
+        );
+        final queued = service.retryDownload(id);
+        await service
+            .watchTask(id)
+            .firstWhere((t) => t?.outputUrl != null)
+            .timeout(limit);
+        await service.refresh(id).timeout(limit);
+        expect(queries, 5);
+        service.setOnline(false);
+        await queued.timeout(limit);
+        expect(downloads, 4);
+        expect(
+          (await service.getTask(id))!.status,
+          GenerationTaskStatus.saving,
+        );
+      } finally {
+        release.complete();
+        await active.timeout(limit);
+      }
+      service.setOnline(true);
+      await service.refreshDue().timeout(limit);
+      expect(
+        (await service.getTask(id))!.status,
+        GenerationTaskStatus.completed,
+      );
+      expect(downloads, 5);
+      expect(posts, 5);
+    },
+  );
+
   test(
     'interrupted download leaves saving; explicit retry never submits',
     () async {

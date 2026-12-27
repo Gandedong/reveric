@@ -4,7 +4,7 @@
 //   lib/shared/services/ai/tools_production_schema.dart
 //   lib/shared/services/storyboard/service.dart
 //   lib/shared/services/production/canvas_service.dart
-//   lib/shared/services/production/share_asset_orchestrator.dart
+//   lib/shared/services/production/asset_commands.dart
 part of 'tools.dart';
 
 extension _ProductionStyleAccess on _AiToolManagerBase {
@@ -37,14 +37,10 @@ extension _ProductionTools on _AiToolManagerScreenplayMixin {
     ({String oldText, String newText, bool replaceAll})? edit,
   ) async {
     try {
-      final service = StoryboardService(
-        _contentService.database,
-        contentKind: _targetContentKind,
-      );
       final settingsPath = _targetContentKind == contentKindCanvas
           ? 'production/settings'
           : 'screenplay';
-      return await service.write('UPDATE_SETTINGS', settingsPath, () async {
+      return await _withWorkingChangeTransaction(() async {
         final root = await _screenplayQueries.getRoot(_work);
         if (root == null) {
           return _notFound(parsed, 'screenplay');
@@ -98,7 +94,10 @@ extension _ProductionTools on _AiToolManagerScreenplayMixin {
           settings['resolution'] as String? ?? root.resolution,
         );
         if (next != null && (fields.containsKey('style_id') || editsStyle)) {
-          await (await _productionStyleService()).requireStyle(next);
+          final styles = LocalStoryboardStyleQueries(
+            await _productionStyleService(),
+          );
+          await styles.requireStyle(_work, next);
         }
         if (next != root.styleId) {
           final change = await workingOverlayService.stageTextChange(
@@ -171,7 +170,8 @@ extension _ProductionTools on _AiToolManagerScreenplayMixin {
       );
     }
     final host = await build();
-    if (!identical(host.canvas.db, _contentService.database)) {
+    if (host.canvas.novelId != _work.workId ||
+        !identical(host.canvas.db, _contentService.database)) {
       throw const ToolPermissionException(
         'permission_denied',
         'Cross-work media queries are unavailable.',
@@ -180,13 +180,7 @@ extension _ProductionTools on _AiToolManagerScreenplayMixin {
     final entries = <Map<String, dynamic>>[];
     final clipId = parsed.locator('clip_id')!;
     await host.nodeForClip(clipId);
-    final tasks = await host.database.generationTaskDao
-        .watchSource(
-          novelId: host.canvas.novelId,
-          sourceType: 'production_clip',
-          sourceId: clipId,
-        )
-        .first;
+    final tasks = await host.canvas.generationTasks.watchSource(clipId).first;
     final taskId = parsed.locator('task_id');
     for (final task in tasks) {
       if (!parsed.isResourceListing && task.id != taskId) {
@@ -227,23 +221,25 @@ extension _ProductionTools on _AiToolManagerScreenplayMixin {
   }) async {
     final db = _contentService.database;
     final shots = StoryboardService(db, contentKind: _targetContentKind);
+    final work = _work;
+    final content = _contentService.forNovel(work.workId);
+    final queries = LocalProductionCanvasQueries(work, shots);
+    final graph = LocalProductionGraphCommands(content, shots);
     final canvasWork = _targetContentKind == contentKindCanvas;
     final episodeId = canvasWork ? '' : parsed.locator('episode_id')!;
+    final episode = (work: work, episodeId: episodeId);
     final base = canvasWork
         ? 'production/canvas'
         : 'episodes/$episodeId/production/canvas';
     final segment = parsed.resourceSegment;
     final tool = operation.tool;
-    Future<Map<String, dynamic>> nodeData(CanvasNode node) async {
-      final editing = node.editingId == null
-          ? null
-          : await db.editingDao.get(node.editingId!);
+    Map<String, dynamic> nodeData(CanvasNode node) {
       return {
         'id': node.id,
         'type': node.type,
         'ref_type': node.refType,
         'ref_id': node.refId,
-        'title': editing?.title ?? node.title,
+        'title': node.title,
         if (node.type == canvasNodeTypeText) 'content': node.content,
         'x': node.x,
         'y': node.y,
@@ -257,11 +253,6 @@ extension _ProductionTools on _AiToolManagerScreenplayMixin {
         'path': '$base/nodes/${node.id}',
       };
     }
-
-    // Mutation results leave out text the caller just wrote.
-    Future<Map<String, dynamic>> nodeSummary(String id) async =>
-        (await nodeData((await db.canvasDao.getNodeById(id))!))
-          ..remove('content');
 
     Map<String, dynamic> edgeData(ProductionConnection edge) => {
       'id': edge.id,
@@ -283,24 +274,10 @@ extension _ProductionTools on _AiToolManagerScreenplayMixin {
         };
         return parsed.hasField ? {'value': data[parsed.field]} : data;
       }
-      Future<CanvasEntry?> readCanvas() async {
-        if (canvasWork) {
-          return shots.ensureCanvas('');
-        }
-        final episode = (await _screenplayQueries.getEpisode(
-          _episodeRef(episodeId),
-        ))!;
-        final canvas = episode.canvasId == null
-            ? null
-            : await db.canvasDao.getCanvasById(episode.canvasId!);
-        if (canvas != null && canvas.kind != canvasKindProduction) {
-          throw const StoryboardException('invalid_reference');
-        }
-        return canvas;
-      }
-
       if (tool == _ResourceTool.read) {
-        final canvas = await readCanvas();
+        final canvas = canvasWork
+            ? await graph.ensureCanvas(episode)
+            : await queries.forEpisode(episode);
         if (canvas == null) {
           return _resourceError(
             parsed.displayPath,
@@ -308,23 +285,24 @@ extension _ProductionTools on _AiToolManagerScreenplayMixin {
             'Production canvas has not been created. Use Create on this canvas path.',
           );
         }
-        final nodes = await db.canvasDao.getNodesByCanvas(canvas.id);
-        final edges = (await ProductionCanvasService.readContent(
-          db,
-          canvas.id,
-        )).edges;
+        final snapshot = await queries.snapshot((
+          work: work,
+          canvasId: canvas.id,
+        ));
+        final nodes = snapshot.nodes;
+        final edges = snapshot.edges;
         if (segment == 'canvas') {
           final data = {
             'id': canvas.id,
             'path': base,
             if (!canvasWork) 'episode_id': episodeId,
-            'nodes': await Future.wait(nodes.map(nodeData)),
+            'nodes': nodes.map(nodeData).toList(),
             'edges': edges.map(edgeData).toList(),
           };
           return parsed.hasField ? {'value': data[parsed.field]} : data;
         }
         final values = segment == 'nodes'
-            ? await Future.wait(nodes.map(nodeData))
+            ? nodes.map(nodeData).toList()
             : edges.map(edgeData).toList();
         if (parsed.isResourceListing) {
           return {'type': 'listing', 'entries': values};
@@ -365,7 +343,8 @@ extension _ProductionTools on _AiToolManagerScreenplayMixin {
           );
         }
         final host = await build();
-        if (!identical(host.canvas.db, db)) {
+        if (!identical(host.canvas.db, db) ||
+            host.canvas.novelId != work.workId) {
           throw const ToolPermissionException(
             'permission_denied',
             'Cross-work media writes are unavailable.',
@@ -401,26 +380,32 @@ extension _ProductionTools on _AiToolManagerScreenplayMixin {
         );
       }
       return await shots.write('AI_PRODUCTION', episodeId, () async {
-        final canvas = await shots.ensureCanvas(episodeId);
-        Future<CanvasNode> requireNode(String id) async {
-          final node = await db.canvasDao.getNodeById(id);
-          if (node == null || node.canvasId != canvas.id) {
-            throw const StoryboardException('source_missing');
+        final canvas = await graph.ensureCanvas(episode);
+        final target = (work: work, canvasId: canvas.id);
+        Future<CanvasNode> requireNode(String id) async =>
+            await queries.node(target, id) ??
+            (throw const StoryboardException('source_missing'));
+
+        // Mutation results leave out text the caller just wrote.
+        Future<Map<String, dynamic>> nodeSummary(String id) async =>
+            nodeData(await requireNode(id))..remove('content');
+
+        Optional<double> coordinate(Object? value) {
+          if (value == null) {
+            return const Optional.absent();
           }
-          return node;
-        }
-
-        final groups = ProductionGroupService(shots);
-        // 分组规则统一在 group_service：删除分组连带成员，分组移动带动成员，分镜组成员不能单独移动。
-        Future<void> removeNode(CanvasNode node) => groups.remove(node);
-
-        Future<void> position(CanvasNode node, Map values) async {
-          final x = values['x'] ?? node.x, y = values['y'] ?? node.y;
-          if (x is! num || y is! num || !x.isFinite || !y.isFinite) {
+          if (value is! num || !value.isFinite) {
             throw const StoryboardException('invalid_config');
           }
-          await groups.move(node, x.toDouble(), y.toDouble());
+          return Optional.present(value.toDouble());
         }
+
+        Future<void> position(String id, Map values) => graph.updateNode(
+          target,
+          id,
+          x: coordinate(values['x']),
+          y: coordinate(values['y']),
+        );
 
         if (segment == 'canvas') {
           final positions = fields['positions'] as List? ?? const [];
@@ -431,15 +416,15 @@ extension _ProductionTools on _AiToolManagerScreenplayMixin {
                 !ids.add(item['id'] as String)) {
               throw const StoryboardException('invalid_config');
             }
-            await position(await requireNode(item['id'] as String), item);
+            await position(item['id'] as String, item);
           }
           final types = (fields['remove_types'] as List? ?? const [])
               .cast<String>()
               .toSet();
           if (types.isNotEmpty) {
-            for (final node in await db.canvasDao.getNodesByCanvas(canvas.id)) {
+            for (final node in (await queries.snapshot(target)).nodes) {
               if (types.contains(node.type)) {
-                await removeNode(node);
+                await graph.removeNode(target, node.id);
               }
             }
           }
@@ -461,90 +446,62 @@ extension _ProductionTools on _AiToolManagerScreenplayMixin {
           CanvasNode node;
           if ({'video', 'image', 'audio'}.contains(type)) {
             if (refId == null) {
-              final clip = await StoryboardEditOrchestrator().create(
-                service: shots,
-                overlay: workingOverlayService,
-                episodeId: episodeId,
-                values: {
-                  'kind': type,
-                  'title': fields['title'] ?? '',
-                  if (type == 'video') 'duration_ms': 6000,
-                },
-                origin: ShotEditOrigin.agent(
-                  sessionId: _resolvedScreenplaySessionId(),
-                  tool: 'Create',
-                  turnId: _currentToolExecutionContext?.sourceTurnId,
-                ),
-              );
+              final clip =
+                  await LocalStoryboardCommands(
+                    content,
+                    shots,
+                    workingOverlayService,
+                  ).create(
+                    work,
+                    episode: episode,
+                    kind: type as String,
+                    changes: ClipChanges(
+                      title: Optional.present(fields['title'] as String? ?? ''),
+                      durationMs: type == 'video'
+                          ? const Optional.present(
+                              ProductionCanvasService.defaultDurationMs,
+                            )
+                          : const Optional.absent(),
+                    ),
+                    origin: ShotEditOrigin.agent(
+                      sessionId: _resolvedScreenplaySessionId(),
+                      tool: 'Create',
+                      turnId: _currentToolExecutionContext?.sourceTurnId,
+                    ),
+                  );
               refId = clip.id;
             }
-            final clip = await shots.getShot(refId);
-            if (clip == null ||
-                clip.kind != type ||
-                clip.episodeId != episodeId) {
-              throw const StoryboardException('invalid_reference');
-            }
-            node = await shots.ensureClipNode(refId);
+            node = await graph.attachClip(episode, refId, type as String);
           } else if (type == canvasNodeTypeMedia) {
-            node = await media!.canvas.addMedia(canvas.id, media.assetId);
+            node = await LocalProductionCanvasCommands(
+              media!.canvas,
+              target,
+            ).addMedia(media.assetId);
           } else if (type == canvasNodeTypeText ||
               type == canvasNodeTypeEditing) {
             if (refId != null || fields['ref_type'] != null) {
               throw const StoryboardException('invalid_reference');
             }
-            final service = await _productionStyleService();
+            final commands = LocalProductionCanvasCommands(
+              await _productionStyleService(),
+              target,
+            );
             node = type == canvasNodeTypeText
-                ? await service.addText(
-                    canvas.id,
+                ? await commands.addText(
                     title: fields['title'] as String? ?? '',
                     content: fields['content'] as String? ?? '',
                   )
-                : await service.addEditing(
-                    canvas.id,
-                    title: fields['title'] as String? ?? '',
-                  );
+                : await commands.addEditing(fields['title'] as String? ?? '');
           } else if (type == canvasNodeTypeStaging) {
             final stagings = _contentService.stagingEditService;
             final staging = refId == null
                 ? await stagings.create(fields['title'] as String? ?? 'Staging')
                 : await stagings.require(refId);
-            refId = staging.id;
-            final existingNodes = await db.canvasDao.getNodesByCanvas(
-              canvas.id,
-            );
-            var x = 0.0;
-            for (final existing in existingNodes) {
-              final right = existing.x + (existing.width ?? 300) + 120;
-              if (right > x) {
-                x = right;
-              }
-            }
-            final id = await insertWithShortEntityId(
-              type: ShortEntityIdType.canvasNode,
-              tableName: 'canvas_nodes',
-              idExists: db.canvasDao.nodeIdExists,
-              insert: (id) => db
-                  .into(db.canvasNodes)
-                  .insert(
-                    CanvasNodesCompanion.insert(
-                      id: id,
-                      canvasId: canvas.id,
-                      type: const Value(canvasNodeTypeStaging),
-                      refType: const Value(canvasNodeRefTypeStaging),
-                      refId: Value(refId),
-                      title: Value(staging.title),
-                      x: Value(x),
-                      y: const Value(80),
-                      width: const Value(300),
-                      height: const Value(220),
-                    ),
-                  ),
-            );
-            node = (await db.canvasDao.getNodeById(id))!;
+            node = await graph.attachStaging(target, staging.id);
           } else {
             throw const StoryboardException('invalid_config');
           }
-          await position(node, fields);
+          await position(node.id, fields);
           return {'ok': true, 'created': true, ...await nodeSummary(node.id)};
         }
         final node = await requireNode(parsed.locator('node_id')!);
@@ -563,11 +520,10 @@ extension _ProductionTools on _AiToolManagerScreenplayMixin {
             return AiToolManager._replaceTextErrorResult(replaced);
           }
           if (replaced.changed) {
-            await (await _productionStyleService()).updateText(
-              node.id,
-              title: node.title,
-              content: replaced.value!,
-            );
+            await LocalProductionCanvasCommands(
+              await _productionStyleService(),
+              target,
+            ).editText(node.id, content: Optional.present(replaced.value!));
           }
           return {
             'ok': true,
@@ -578,7 +534,7 @@ extension _ProductionTools on _AiToolManagerScreenplayMixin {
           };
         }
         if (tool == _ResourceTool.remove) {
-          await removeNode(node);
+          await graph.removeNode(target, node.id);
           return {
             'ok': true,
             'removed': true,
@@ -589,35 +545,21 @@ extension _ProductionTools on _AiToolManagerScreenplayMixin {
           if (node.type != canvasNodeTypeText) {
             throw const StoryboardException('invalid_config');
           }
-          await (await _productionStyleService()).updateText(
+          await LocalProductionCanvasCommands(
+            await _productionStyleService(),
+            target,
+          ).editText(
             node.id,
-            content: fields['content'] as String,
-            title: fields['title'] as String? ?? node.title,
+            content: Optional.present(fields['content'] as String),
           );
         }
-        if (fields.containsKey('title')) {
-          // Video content is owned by /clips; canvas writes only change its layout.
-          if (node.clipId != null) {
-            throw const StoryboardException('invalid_config');
-          }
-          if (node.editingId != null) {
-            final project = await db.editingDao.get(node.editingId!);
-            if (project == null) {
-              throw const StoryboardException('source_missing');
-            }
-            await db.editingDao.save(
-              project.id,
-              expectedRevision: project.revision,
-              document: project.document,
-              title: fields['title'] as String,
-            );
-          }
-          await db.canvasDao.updateActiveNodeFields(
-            node.id,
-            CanvasNodesCompanion(title: Value(fields['title'] as String)),
-          );
-        }
-        await position(node, fields);
+        await graph.updateNode(
+          target,
+          node.id,
+          x: coordinate(fields['x']),
+          y: coordinate(fields['y']),
+          title: Optional.ofNullable(fields['title'] as String?),
+        );
         return {'ok': true, 'updated': true, ...await nodeSummary(node.id)};
       });
     } on ToolOperationException catch (error) {
@@ -640,19 +582,15 @@ extension _ProductionTools on _AiToolManagerScreenplayMixin {
   }
 }
 
-const _assetAudioHelp =
-    'assets inspect_audio: id, start_ms, end_ms required. Measure up to 10 seconds of audio or video, optional window_ms (10-1000). '
-    'assets visualize_audio: id, start_ms, end_ms required. Generate a waveform, spectrogram and level chart for up to 600 seconds. '
-    'assets listen_audio: id, start_ms, end_ms required. Listen to up to 60 seconds. '
-    'Call visualize_audio and listen_audio outside Codemode.';
-
 const _assetsHelp =
-    'assets list: optional type and search (name substring). '
-    '$_assetAudioHelp '
+    'assets list: optional type, search (name substring), offset (zero-based, '
+    'default 0) and limit (default $_defaultReadListLimit, maximum $_maxReadListLimit). '
+    'Returns entries, total, limit and has_more. If has_more, pass next_offset '
+    'as offset with the same filters. '
     'assets read: id required. Returns id, name, type, file_path, specifications and certifications. '
     'assets resolve-path: asset_id required. Returns absolute_path for an existing local asset file. '
-    'assets view-image: id required. Returns the same fields plus viewable image content; '
-    'only image assets are accepted. '
+    'read and resolve-path accept an optional work_id to scope the lookup. '
+    'Inspect other works by asset ID. Share a private asset before referencing it in another work. '
     'assets share: id required. Makes an asset in a work\'s asset library '
     'available to all works, keeping its id and references. '
     'assets certify: id and provider_id required; image assets only. '
@@ -682,7 +620,7 @@ extension _AssetCommands on _AiToolManagerBase {
     final novelQuery =
         contentKind == contentKindNovel &&
         operationHost?.externalAssetAccess == true &&
-        const {'list', 'read', 'view-image'}.contains(action);
+        const {'list', 'read'}.contains(action);
     if (!novelQuery &&
         contentKind != contentKindScreenplay &&
         contentKind != contentKindCanvas) {
@@ -695,8 +633,6 @@ extension _AssetCommands on _AiToolManagerBase {
       'list',
       'read',
       'resolve-path',
-      'view-image',
-      ..._audioAccess.keys,
       'certify',
       'share',
       'transcribe',
@@ -707,10 +643,9 @@ extension _AssetCommands on _AiToolManagerBase {
       );
     }
     _productionCommandKeys(options, switch (action) {
-      'list' => {'type', 'search', 'work_id'},
-      'resolve-path' => {'asset_id'},
-      'inspect_audio' => {'id', 'start_ms', 'end_ms', 'window_ms'},
-      'visualize_audio' || 'listen_audio' => {'id', 'start_ms', 'end_ms'},
+      'list' => {'type', 'search', 'work_id', 'offset', 'limit'},
+      'read' => {'id', 'work_id'},
+      'resolve-path' => {'asset_id', 'work_id'},
       'certify' => {'id', 'provider_id'},
       'transcribe' => {'id', 'provider_id', 'model_id'},
       _ => {'id'},
@@ -720,18 +655,12 @@ extension _AssetCommands on _AiToolManagerBase {
       'resolve-path' => _productionCommandText(options, 'asset_id'),
       _ => _productionCommandText(options, 'id'),
     };
-    final listWorkId = options.containsKey('work_id')
-        ? _productionCommandText(options, 'work_id').trim()
-        : null;
     for (final key in ['type', 'search']) {
       if (options.containsKey(key) && options[key] is! String) {
         throw FormatException('$key must be a string.');
       }
     }
-    final audio = _audioAccess.containsKey(action);
-    final build = audio
-        ? operationHost?.audioProduction
-        : operationHost?.production;
+    final build = operationHost?.production;
     if (build == null) {
       throw const ToolOperationException(
         'unavailable',
@@ -745,118 +674,12 @@ extension _AssetCommands on _AiToolManagerBase {
         'The asset host does not match the active work session.',
       );
     }
-    if (listWorkId != null &&
-        listWorkId != host.canvas.novelId &&
-        await host.database.novelDao.get(listWorkId) == null) {
-      throw ToolOperationException(
-        'not_found',
-        'Work not found: $listWorkId.',
-        hint: 'Use Read /works to find the source work_id.',
-      );
-    }
     if (action == 'share') {
       return _shareAsset(host, id!);
     }
-    if (action == 'resolve-path' || audio) {
-      final asset = await host.database.assetDao.getAsset(id!);
-      if (asset == null ||
-          (asset.novelId != null && asset.novelId != host.canvas.novelId)) {
-        throw const ToolOperationException(
-          'not_found',
-          'Asset not found in this work.',
-        );
-      }
-      if (asset.path == null) {
-        throw const ToolOperationException(
-          'not_found',
-          'The asset has no local file.',
-        );
-      }
-      if (audio && asset.type != 'audio' && asset.type != 'video') {
-        throw const FormatException('Select an audio or video asset.');
-      }
-      final library = host.canvas.library;
-      final File file;
-      try {
-        file = File(library.resolve(asset)).absolute;
-      } on MediaException {
-        throw const ToolOperationException(
-          'failed_precondition',
-          'The asset has an invalid stored file path.',
-        );
-      }
-      final shared = RevericPaths.fileWorkspaceDirectory(null);
-      final workspace = RevericPaths.fileWorkspaceDirectory(asset.novelId);
-      if (!p.isWithin(
-            p.join(library.root.absolute.path, workspace),
-            file.path,
-          ) &&
-          !p.isWithin(p.join(library.root.absolute.path, shared), file.path)) {
-        throw const ToolPermissionException(
-          'permission_denied',
-          'The asset file is outside its registered work directory.',
-        );
-      }
-      await RevericPaths.requireNoLinks(library.root, file.path);
-      if (!await file.exists()) {
-        throw const ToolOperationException(
-          'not_found',
-          'The asset file does not exist.',
-        );
-      }
-      if (audio) {
-        final session = _currentToolExecutionContext?.sessionId ?? sessionId;
-        if (session == null) {
-          throw const ToolOperationException(
-            'unavailable',
-            'Audio inspection requires an active chat session.',
-          );
-        }
-        final files = SessionFiles(
-          root: library.root.path,
-          novelId: host.canvas.novelId,
-        );
-        final command = FfmpegCommand(files, FfmpegRunner());
-        final cancellation = MediaCancellation();
-        final unlink = _currentToolExecutionContext?.cancellationToken
-            ?.onCancel(() => unawaited(cancellation.cancel()));
-        try {
-          final result = action == 'inspect_audio'
-              ? await command.inspectAudio(
-                  asset.path!,
-                  options,
-                  cancellation,
-                  assetFile: file,
-                )
-              : await command.audioContent(
-                  session,
-                  asset.path!,
-                  options,
-                  cancellation,
-                  listen: action == 'listen_audio',
-                  assetFile: file,
-                );
-          return commandFileResult({...result, 'id': id}, files);
-        } on MediaException catch (error) {
-          return {
-            'ok': false,
-            'error_code': error.reason.name,
-            'error': error.message ?? 'Cannot read audio from this asset.',
-            if (error.nativeLog != null) ...{
-              'exit_code': error.nativeExitCode,
-              'log': error.nativeLog,
-            },
-          };
-        } on UnsupportedError {
-          throw const ToolOperationException(
-            'unsupported',
-            'Audio inspection is unavailable on this device.',
-          );
-        } finally {
-          unlink?.call();
-        }
-      }
-      return {'ok': true, 'asset_id': id, 'absolute_path': file.path};
+    if (action == 'resolve-path') {
+      final source = await _resolveMediaAsset(host, id!, options);
+      return {'ok': true, 'asset_id': id, 'absolute_path': source.file.path};
     }
     if (action == 'transcribe' || action == 'separate-audio') {
       final manager = operationHost?.operations;
@@ -879,14 +702,124 @@ extension _AssetCommands on _AiToolManagerBase {
             )
           : host.separateAudioAsset(id, context, manager, callId);
     }
-    final assets = await host.database.assetDao
-        .watchAssets(
-          novelId: listWorkId ?? host.canvas.novelId,
-          type: options['type'] as String?,
-        )
-        .first;
+    if (action == 'list') {
+      final owner = await _assetReadScope(host, options);
+      final workAssets = host.workAssets(owner ?? host.canvas.novelId);
+      final offset = int.tryParse('${options['offset'] ?? 0}');
+      final requestedLimit = int.tryParse(
+        '${options['limit'] ?? _defaultReadListLimit}',
+      );
+      if (offset == null || offset < 0) {
+        throw const FormatException('offset must be an integer >= 0.');
+      }
+      if (requestedLimit == null || requestedLimit < 1) {
+        throw const FormatException('limit must be an integer >= 1.');
+      }
+      final limit = requestedLimit.clamp(1, _maxReadListLimit);
+      final page = await workAssets.page(
+        type: options['type'] as String?,
+        search: options['search'] as String?,
+        offset: offset,
+        limit: limit,
+      );
+      final end = offset + page.rows.length;
+      return {
+        'ok': true,
+        'entries': await _assetEntries(host, page.rows),
+        'total': page.total,
+        'limit': limit,
+        if (requestedLimit != limit) 'requested_limit': requestedLimit,
+        'has_more': end < page.total,
+        if (end < page.total) 'next_offset': end,
+      };
+    }
+    if (action == 'certify') {
+      final asset = await host.workAssets(host.canvas.novelId).get(id!);
+      if (asset == null) {
+        throw const ToolOperationException(
+          'not_found',
+          'Asset not found in this work.',
+        );
+      }
+      return _certifyAsset(
+        host,
+        asset,
+        _productionCommandText(options, 'provider_id'),
+      );
+    }
+    final asset = await _readAsset(host, id!, options);
+    return {
+      'ok': true,
+      ...(await _assetEntries(host, [asset])).single,
+    };
+  }
+
+  Future<String?> _assetReadScope(
+    ProductionToolHost host,
+    Map<String, dynamic> options,
+  ) async {
+    final current = host.canvas.novelId;
+    final requested = options.containsKey('work_id')
+        ? _productionCommandText(options, 'work_id').trim()
+        : null;
+    // 外部 MCP 已通过顶层 work_id 取得作品租约，不允许 options 改换作品。
+    if (operationHost?.externalAssetAccess == true) {
+      if (requested != null && requested != current) {
+        throw const ToolPermissionException(
+          'permission_denied',
+          'Use the source work as the top-level work_id.',
+        );
+      }
+      return current;
+    }
+    if (requested != null &&
+        requested != current &&
+        await host.workQueries.getWork(localWorkRef(requested)) == null) {
+      throw ToolOperationException(
+        'not_found',
+        'Work not found: $requested.',
+        hint: 'Use Read /works to find the source work_id.',
+      );
+    }
+    return requested;
+  }
+
+  Future<AssetRow> _readAsset(
+    ProductionToolHost host,
+    String id,
+    Map<String, dynamic> options,
+  ) async {
+    final scope = await _assetReadScope(host, options);
+    final asset = scope == null
+        ? await host.assetQueries.getById(localAssetRef(id))
+        : await host.workAssets(scope).get(id);
+    final owner = asset?.novelId;
+    // 未指定作品时按全局唯一素材 ID 查找，仍需排除已移入回收站的来源作品。
+    final unavailable =
+        scope == null &&
+        owner != null &&
+        owner != host.canvas.novelId &&
+        await host.workQueries.getWork(localWorkRef(owner)) == null;
+    if (asset == null || unavailable) {
+      throw const ToolOperationException(
+        'not_found',
+        'Asset not found in the requested scope.',
+        hint:
+            'Use Run assets list with the source work_id to check the asset id.',
+      );
+    }
+    return asset;
+  }
+
+  Future<List<Map<String, dynamic>>> _assetEntries(
+    ProductionToolHost host,
+    List<AssetRow> assets,
+  ) async {
+    if (assets.isEmpty) {
+      return const [];
+    }
     final certifications = <String, List<Map<String, dynamic>>>{};
-    for (final row in await host.database.providerAssetDao.watchByAssets([
+    for (final row in await host.assetQueries.watchCertifications([
       for (final asset in assets) asset.id,
     ]).first) {
       (certifications[row.assetId] ??= []).add({
@@ -895,72 +828,86 @@ extension _AssetCommands on _AiToolManagerBase {
         if (row.errorCode != null) 'error_code': row.errorCode,
       });
     }
-    final search = (options['search'] as String?)?.toLowerCase();
     final files = SessionFiles(
       root: host.canvas.library.root.path,
       novelId: host.canvas.novelId,
     );
-    final entries = <Map<String, dynamic>>[
+    return [
       for (final asset in assets)
-        if ((id == null || asset.id == id) &&
-            (search == null || asset.name.toLowerCase().contains(search)))
-          {
-            'id': asset.id,
-            'name': asset.name,
-            'type': asset.type,
-            'source': asset.source,
-            'shared': asset.novelId == null,
-            'in_library': asset.inLibrary,
-            'file_path': commandFileResult({
-              'file_path': asset.path,
-            }, files)['file_path'],
-            'specifications': {
-              'mime_type': asset.mimeType,
-              'width': asset.width,
-              'height': asset.height,
-              'duration_ms': asset.durationMs,
-              'bytes': asset.bytes,
-            },
-            'certifications': certifications[asset.id] ?? const [],
+        {
+          'id': asset.id,
+          'name': asset.name,
+          'type': asset.type,
+          'source': asset.source,
+          'shared': asset.novelId == null,
+          'in_library': asset.inLibrary,
+          'file_path': commandFileResult({
+            'file_path': asset.path,
+          }, files)['file_path'],
+          'specifications': {
+            'mime_type': asset.mimeType,
+            'width': asset.width,
+            'height': asset.height,
+            'duration_ms': asset.durationMs,
+            'bytes': asset.bytes,
           },
+          'certifications': certifications[asset.id] ?? const [],
+        },
     ];
-    if (action == 'list') {
-      return {'ok': true, 'entries': entries};
-    }
-    if (entries.isEmpty) {
+  }
+
+  Future<({AssetRow asset, File file})> _resolveMediaAsset(
+    ProductionToolHost host,
+    String id,
+    Map<String, dynamic> options, {
+    String? kind,
+  }) async {
+    final asset = await _readAsset(host, id, options);
+    if (asset.path == null) {
       throw const ToolOperationException(
         'not_found',
-        'Asset not found in this work.',
+        'The asset has no local file.',
       );
     }
-    final entry = entries.single;
-    if (action == 'read') {
-      return {'ok': true, ...entry};
+    if (kind != null &&
+        asset.type != kind &&
+        !(kind == 'audio' && asset.type == 'video')) {
+      throw FormatException('This command requires a $kind asset.');
     }
-    if (action == 'certify') {
-      return _certifyAsset(
-        host,
-        assets.singleWhere((asset) => asset.id == id),
-        _productionCommandText(options, 'provider_id'),
+    final library = host.canvas.library;
+    final File file;
+    try {
+      file = File(library.resolve(asset)).absolute;
+    } on MediaException {
+      throw const ToolOperationException(
+        'failed_precondition',
+        'The asset has an invalid stored file path.',
       );
     }
-    if (entry['type'] != 'image') {
-      throw const FormatException(
-        'assets view-image requires an image asset. Use assets read for metadata.',
+    final shared = RevericPaths.fileWorkspaceDirectory(null);
+    final workspace = RevericPaths.fileWorkspaceDirectory(asset.novelId);
+    if (!p.isWithin(p.join(library.root.absolute.path, workspace), file.path) &&
+        !p.isWithin(p.join(library.root.absolute.path, shared), file.path)) {
+      throw const ToolPermissionException(
+        'permission_denied',
+        'The asset file is outside its registered work directory.',
       );
     }
-    final stored = assets.singleWhere((asset) => asset.id == id).path;
-    return {
-      ...commandFileResult(await _viewAssetFile(stored), files),
-      ...entry,
-    };
+    await RevericPaths.requireNoLinks(library.root, file.path);
+    if (!await file.exists()) {
+      throw const ToolOperationException(
+        'not_found',
+        'The asset file does not exist.',
+      );
+    }
+    return (asset: asset, file: file);
   }
 
   Future<Map<String, dynamic>> _shareAsset(
     ProductionToolHost host,
     String id,
   ) async {
-    final asset = await host.database.assetDao.getAsset(id);
+    final asset = await host.assetQueries.getById(localAssetRef(id));
     if (asset == null ||
         (operationHost?.externalAssetAccess == true &&
             asset.novelId != null &&
@@ -969,10 +916,9 @@ extension _AssetCommands on _AiToolManagerBase {
     }
     final canvas = host.canvas;
     try {
-      final shared = await ShareAssetOrchestrator().run(
-        library: canvas.library,
-        assetId: asset.id,
-        sourceNovelId: asset.novelId ?? canvas.novelId,
+      final shared = await host.assetCommands.shareForHost(
+        localAssetRef(asset.id),
+        owner: localWorkRef(asset.novelId ?? canvas.novelId),
       );
       return {
         'ok': true,
@@ -1035,53 +981,5 @@ extension _AssetCommands on _AiToolManagerBase {
       'provider_id': providerId,
       'status': ProviderAssetStatus.processing.name,
     };
-  }
-
-  /// Asset content is the work's own data: read it directly without the files.read gate.
-  Future<Map<String, dynamic>> _viewAssetFile(String? path) async {
-    final session = _currentToolExecutionContext?.sessionId ?? sessionId;
-    if (session == null) {
-      throw const ToolOperationException(
-        'unavailable',
-        'Viewing assets requires an active chat session.',
-      );
-    }
-    if (path == null || path.isEmpty) {
-      throw const ToolOperationException(
-        'not_found',
-        'This asset has no file.',
-      );
-    }
-    final cancellation = MediaCancellation();
-    final unlink = _currentToolExecutionContext?.cancellationToken?.onCancel(
-      () => unawaited(cancellation.cancel()),
-    );
-    try {
-      return await FileReader(SessionFiles(novelId: workId), FfmpegRunner())
-          .read(session, {'path': path, 'mode': 'image'}, cancellation)
-          .timeout(
-            const Duration(seconds: 30),
-            onTimeout: () async {
-              await cancellation.cancel();
-              throw const ToolOperationException(
-                'timeout',
-                'Viewing the asset exceeded 30 seconds.',
-              );
-            },
-          );
-    } on UnsupportedError {
-      throw const ToolOperationException(
-        'unsupported',
-        'Media inspection is unavailable on this device.',
-      );
-    } on FileSystemException catch (error, stack) {
-      _log.error('Asset view failed', error: error, stackTrace: stack);
-      throw const ToolOperationException(
-        'unavailable',
-        'The asset file could not be read.',
-      );
-    } finally {
-      unlink?.call();
-    }
   }
 }

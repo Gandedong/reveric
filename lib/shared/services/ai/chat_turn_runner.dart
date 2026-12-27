@@ -26,7 +26,6 @@ import '../../providers/mcp_providers.dart';
 import 'mcp/agent_dispatcher.dart';
 import 'package:reveric/shared/utils/ai_error.dart';
 import 'dart:async';
-import 'dart:io' show Platform;
 import '../../providers/plugin_providers.dart';
 import '../plugins/agent_dispatcher.dart';
 import 'dart:math';
@@ -67,7 +66,6 @@ import '../../models/subagent.dart';
 import '../../models/work_ref.dart';
 import '../../heuristic/chat_next_action.dart';
 import '../../providers/ai_providers.dart';
-import '../../providers/tool_operations.dart';
 import '../../providers/codemode_provider.dart';
 import '../../providers/ai_mode_processing.dart';
 import '../system_notification_service.dart';
@@ -105,8 +103,6 @@ import 'spawn_agent_handler.dart';
 import 'tool_result_payloads.dart';
 import 'sessions/run_command_handler.dart';
 import 'tool_error_normalize.dart';
-import '../working_overlay.dart'
-    show workingChangeSourceAi, workingChangeStatusActive;
 import 'tools.dart';
 
 final _log = AppLogger.forModule('ChatTurnRunner');
@@ -639,15 +635,11 @@ class ChatTurnRunner {
             container.read(mediaLibraryServiceProvider),
             novel.id,
           );
-    final media = container.read(mediaOperationsSupportedProvider);
     Future<ProductionToolHost> buildProduction() async => container
         .productionToolHost(await toolManager.productionStyleServiceBuilder!());
     toolManager.operationHost = ToolOperationHost.forChat(
       operationRuntime.operations,
       openSettings: container.read(settingsNavigationProvider).open,
-      mediaSupported: media,
-      android: Platform.isAndroid,
-      contentKind: novel.contentKind,
       production: operationDatabasePath == null ? null : buildProduction,
     );
     if (operationDatabasePath != null) {
@@ -1166,8 +1158,9 @@ class ChatTurnRunner {
           ? (callId, suggestions) =>
                 _suggestNextAction(sessionId, callId, suggestions)
           : null,
-      canvasActivityReporter: (activity) =>
-          container.read(canvasAiActivityProvider.notifier).report(activity),
+      canvasActivityReporter: (work, activity) => container
+          .read(canvasAiActivityProvider(work).notifier)
+          .report(activity),
     );
     await service.initialize();
     final toolManager = service.toolManager;
@@ -1402,8 +1395,9 @@ class ChatTurnRunner {
           container.read(imageEditCallbackProvider(novel.id)) == null
           ? null
           : container.runImageEdit(novel.id),
-      canvasActivityReporter: (activity) =>
-          container.read(canvasAiActivityProvider.notifier).report(activity),
+      canvasActivityReporter: (work, activity) => container
+          .read(canvasAiActivityProvider(work).notifier)
+          .report(activity),
       subAgentListProvider: () => availableSubAgents,
     );
 
@@ -1793,10 +1787,19 @@ class ChatTurnRunner {
           );
         }
       }
+      final activeSubSessionIds = {
+        for (final run
+            in container.read(aiChatRuntimeProvider(sessionId)).subAgents.runs)
+          run.subSessionId,
+      };
       final operationNotices = runtime.operations.state.pending;
       for (final notice in operationNotices) {
         if (runtime.cancelledRequestIds.contains(requestId)) {
           return;
+        }
+        // 子代理存活期间由其自己在轮间消费后台操作通知，不抢先投递给父会话。
+        if (activeSubSessionIds.contains(notice.record.sourceSessionId)) {
+          continue;
         }
         final turnId = notice.record.sourceTurnId;
         final originExists = container
@@ -2457,20 +2460,14 @@ class ChatTurnRunner {
               final isCompletionReminder = completionMessageIds.contains(
                 message.id,
               );
-              final isPluginContext = message.content.trim().startsWith(
-                '<system-remind type="plugin_context"',
-              );
-              // 完成通知与插件快照在请求前送达；先移除空占位，让落库顺序与模型上下文一致。
-              // 已有正文或工具的上一轮必须保留其完整记录。
-              if ((isCompletionReminder || isPluginContext) &&
+              // 请求前送达的提醒（如插件快照、后台任务完成通知）插在空流式占位之前：
+              // 既保证落库与模型上下文顺序一致，又不删掉用于承接等待态的空占位。
+              // 已有正文或工具的上一轮必须保留其完整记录，提醒追加在其后。
+              final hasEmptyStreamingPlaceholder =
                   uiAssistantStreaming &&
                   !currentMessageHasVisibleText &&
                   !currentMessageHasVisibleBlock &&
-                  !currentMessageHasToolCall) {
-                sessionNotifier.endStreamingMessage();
-                sessionNotifier.removeLastAssistantMessageIfInvisible();
-                uiAssistantStreaming = false;
-              }
+                  !currentMessageHasToolCall;
               final alreadyPersisted = container
                   .read(aiChatSessionProvider(sessionId))
                   .messages
@@ -2480,6 +2477,7 @@ class ChatTurnRunner {
                   message.content,
                   id: message.id,
                   type: AiMessageType.system_remind,
+                  insertBeforeActiveStreaming: hasEmptyStreamingPlaceholder,
                 );
                 // 已知的低概率 crash-consistency 窗口：截断续写的 continuation
                 // remind 会早于 AgentMessageEnd 到达；此时对应的 partial assistant
@@ -2575,6 +2573,30 @@ class ChatTurnRunner {
             _log.info(
               'requestId=$requestId AgentLoopDetected reason=$reason details=$details',
             );
+          case AgentToolResultsPurged(:final callIds):
+            // 流式占位尚未产生回复。把清理记录留在请求前最后一条已完成消息上。
+            final anchor = container
+                .read(aiChatSessionProvider(sessionId))
+                .messages
+                .lastWhere(
+                  (m) =>
+                      !m.isStreaming &&
+                      m.role != AiMessageRole.system &&
+                      m.type != AiMessageType.compact_summary,
+                );
+            sessionNotifier.updateMessageMetadata(
+              anchor.id,
+              toolResultPurgeMetadata({
+                ...messagePurgedToolCallIds(anchor),
+                ...callIds,
+              }),
+            );
+            final persisted = await persistCompletedMessagesFromAgentEvent(
+              'AgentToolResultsPurged',
+            );
+            if (!persisted && databasePath?.isNotEmpty == true) {
+              throw StateError('Tool result purge could not be saved.');
+            }
           case AgentCompactionStart(:final tokensBefore):
             _log.info(
               'requestId=$requestId AgentCompactionStart tokensBefore=$tokensBefore',
@@ -2801,40 +2823,22 @@ class ChatTurnRunner {
     if (!force && !container.read(aiAgentAutoAcceptProvider)) {
       return;
     }
-    final dbPath = databasePath;
     final normalizedSessionId = sessionId?.trim();
-    if (dbPath == null ||
-        dbPath.isEmpty ||
+    // 未启用持久化的内存会话没有可提交的作品改动，不能据作品快照打开内容库。
+    if (databasePath?.isNotEmpty != true ||
         normalizedSessionId == null ||
         normalizedSessionId.isEmpty) {
       return;
     }
     try {
-      final overlay = container.read(
-        workOverlayServiceProvider((path: dbPath, novelId: novel.id)),
+      final work = localWorkRef(novel.id);
+      final commands = await container.read(
+        workingChangeCommandsProvider(work).future,
       );
-      if (sourceTurnIds != null) {
-        final ids = (await overlay.getWorkingChanges())
-            .where(
-              (change) =>
-                  change.sourceSessionId == normalizedSessionId &&
-                  sourceTurnIds.contains(change.sourceTurnId) &&
-                  change.source == workingChangeSourceAi &&
-                  change.status == workingChangeStatusActive,
-            )
-            .map((change) => change.id)
-            .toList();
-        await overlay.commitWorkingChanges(
-          ids,
-          source: workingChangeSourceAi,
-          message: 'history.commit_message.auto_commit_ai_changes',
-        );
-      } else {
-        await overlay.commitActiveAiChangesForSession(
-          normalizedSessionId,
-          message: 'history.commit_message.auto_commit_ai_changes',
-        );
-      }
+      await commands.commitSession((
+        work: work,
+        sessionId: normalizedSessionId,
+      ), sourceTurnIds: sourceTurnIds);
     } catch (error, stackTrace) {
       _log.error(
         'autoCommitTurn session=$sessionId error=$error',

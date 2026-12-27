@@ -8,19 +8,16 @@
 // 遵循的 Rules:
 //   .agents/rules/error-handling.md
 
+import '../../providers/storyboard.dart';
 import 'dart:io';
 
-import 'package:drift/drift.dart' show BooleanExpressionOperators;
 import 'package:flutter/widgets.dart';
 
+import '../../services/production/asset_queries.dart';
+import '../../providers/production_media.dart';
 import '../../models/work_ref.dart';
-import '../../database/app_database.dart' show AppDatabase, AssetRow;
-import '../../database/novel_content_database.dart'
-    show
-        canvasKindProduction,
-        canvasNodeRefTypeEditing,
-        canvasNodeTypeEditing,
-        notDeletedSentinel;
+import '../../database/app_database.dart' show AssetRow;
+import '../../providers/production_canvas.dart';
 import '../../services/editing/render_service.dart';
 import '../../services/editing/service.dart';
 import '../../services/editing/session.dart';
@@ -80,8 +77,8 @@ abstract class EditingWorkspaceHost {
   EditingPlatform get platform;
   bool get readOnly;
 
-  /// 若需向工作区面包屑上报当前子页，返回内容库路径；独立页面（如画廊）返回 null。
-  String? get subpageDatabasePath;
+  /// 若需向工作区面包屑上报当前子页，返回作品身份；独立页面（如画廊）返回 null。
+  WorkRef? get subpageWork;
 
   /// 仅可写作品模式使用（导入采用片段、素材面板、导出命名）。
   String? get novelId;
@@ -136,21 +133,21 @@ class WorkEditingHost extends EditingWorkspaceHost {
     required this.projects,
     required this.renderer,
     required this.sessions,
-    required this.appDb,
+    required this.sources,
     required this.screenplay,
   });
 
   @override
   final EditingPlatform platform;
   final EditingSessions sessions;
-  final AppDatabase appDb;
+  final LocalWorkAssets sources;
   final Future<ScreenplayQueries> screenplay;
 
   @override
   bool get readOnly => false;
 
   @override
-  String? get subpageDatabasePath => databasePath;
+  WorkRef get subpageWork => localWorkRef(novelId);
 
   @override
   final String novelId;
@@ -182,7 +179,7 @@ class WorkEditingHost extends EditingWorkspaceHost {
   }
 
   @override
-  Stream<List<AssetRow>> watchSources() => appDb.assetDao.watchAssets();
+  Stream<List<AssetRow>> watchSources() => sources.watchAll();
 
   @override
   Stream<EditingSpec?> watchSpec() async* {
@@ -219,7 +216,7 @@ class GalleryEditingHost extends EditingWorkspaceHost {
   bool get readOnly => true;
 
   @override
-  String? get subpageDatabasePath => null;
+  WorkRef? get subpageWork => null;
 
   @override
   String? get novelId => null;
@@ -249,32 +246,25 @@ class GalleryEditingHost extends EditingWorkspaceHost {
   @override
   Future<void> verifyAccess(String editingId) async {
     await projects.read(editingId);
-    final node =
-        await (canvas.db.select(canvas.db.canvasNodes)..where(
-              (t) =>
-                  t.type.equals(canvasNodeTypeEditing) &
-                  t.refType.equals(canvasNodeRefTypeEditing) &
-                  t.refId.equals(editingId) &
-                  t.deletedAt.equals(notDeletedSentinel),
-            ))
-            .getSingleOrNull();
-    final row = node == null
-        ? null
-        : await canvas.db.canvasDao.getCanvasById(node.canvasId);
-    if (row == null || row.kind != canvasKindProduction) {
+    final node = await canvas.canvasQueries.editingNode(
+      localWorkRef(canvas.novelId),
+      editingId,
+    );
+    if (node == null) {
       throw StateError('Editing canvas node is missing');
     }
   }
 
   @override
-  Stream<List<AssetRow>> watchSources() =>
-      canvas.library.database.assetDao.watchAssets();
+  Stream<List<AssetRow>> watchSources() => canvas.workAssets.watchAll();
 
   @override
-  Stream<EditingSpec?> watchSpec() => canvas.shots.watchSettings().map(
-    (row) =>
-        row == null ? null : (ratio: row.ratio, resolution: row.resolution),
-  );
+  Stream<EditingSpec?> watchSpec() => canvas.clipQueries
+      .watchSettings(canvas.clipWork)
+      .map(
+        (row) =>
+            row == null ? null : (ratio: row.ratio, resolution: row.resolution),
+      );
 
   @override
   Future<void> dispose() async {

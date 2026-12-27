@@ -1283,6 +1283,7 @@ void main() {
               allowedToolNames: () => tools ? ['Read'] : [],
               availableSkills: const [
                 AgentSkillSummary(name: '我的写法', description: '用户选定方法'),
+                AgentSkillSummary(name: '可视化展示', description: '只读业务卡片与图表'),
               ],
             );
             final first = await handler(
@@ -1320,6 +1321,7 @@ void main() {
               expect(system, contains('当前作品工作路径：/works/$novelId'));
               expect(system, isNot(contains('<work_context>')));
               expect(system, contains('<name>我的写法</name>'));
+              expect(system, isNot(contains('<name>可视化展示</name>')));
               expect(system.contains('路径语法：'), tools);
               for (final rule in [
                 'Read /_schema/{collection}',
@@ -1670,6 +1672,76 @@ void main() {
       expect(client.capturedStreamRequests, hasLength(2));
     },
   );
+
+  test('purged child keeps original JSON through save and resume', () async {
+    final original = {'ok': true, 'content': '章' * 35000};
+    late String activeId;
+    late List<AiMessage> beforeReply;
+    const responses = [
+      FakeProviderClientResponse.toolCalls([
+        ToolCall(callId: 'old', toolName: 'Read', arguments: {'path': 'a'}),
+      ]),
+      FakeProviderClientResponse.toolCalls([
+        ToolCall(callId: 'new', toolName: 'Read', arguments: {'path': 'b'}),
+      ], usage: AiUsage(inputTokens: 75000)),
+      FakeProviderClientResponse.text(
+        'done',
+        usage: AiUsage(inputTokens: 75000),
+      ),
+      FakeProviderClientResponse.text('resumed'),
+    ];
+    final client = FakeProviderClient(
+      responder: (request) async {
+        if (request.callIndex == 2) {
+          beforeReply = (await persistence.loadSessionMessages(
+            sessionId: activeId,
+            novelDatabase: novelDb,
+          )).messages;
+        }
+        return responses[request.callIndex];
+      },
+    );
+    final handler = buildHandler(
+      client,
+      defaultModel: 'deepseek-chat',
+      onSessionStarted: (_, id) => activeId = id,
+      allowedToolNames: () => ['Read'],
+      toolManager: FakeAgentToolDispatcher.withResults(
+        results: {'Read': original},
+      ),
+    );
+    final result = await handler.run(
+      callId: 'purge_child',
+      input: {'agent': reviewer.name, 'name': 'Author', 'task': 'Review'},
+    );
+    expect(result['ok'], isTrue, reason: '$result');
+    final sessionId = result['session_id'] as String;
+    expect(beforeReply.last.metadata?['context_purge'], ['old']);
+    final resumed = await handler.run(
+      input: await handler.prepareResume(sessionId, 'Continue'),
+      resumeSessionId: sessionId,
+    );
+    expect(resumed['ok'], isTrue, reason: '$resumed');
+    expect(client.capturedStreamRequests, hasLength(4));
+    List<String> results(int index) => client
+        .capturedStreamRequests[index]
+        .messages
+        .expand((m) => m.blocks)
+        .whereType<ToolResultBlock>()
+        .map((b) => (b.content.single as TextBlock).text)
+        .toList();
+    expect(results(2).first, '[历史工具输出已清理]');
+    expect(jsonDecode(results(2).last), original);
+    expect(results(3), results(2));
+    final saved = await persistence.loadSessionMessages(
+      sessionId: sessionId,
+      novelDatabase: novelDb,
+    );
+    final calls = saved.messages
+        .expand((m) => m.blocks)
+        .whereType<AiToolCallBlock>();
+    expect(calls.singleWhere((b) => b.callId == 'old').result, original);
+  });
 
   test(
     'compacted history survives continuation and compaction count belongs to each run',

@@ -557,6 +557,31 @@ VideoTaskResult videoResult(String status, Object? url, {bool wan = false}) {
   return VideoTaskResult(status: parsed, videoUrl: result);
 }
 
+/// 帧和纯文本请求不属于全模态子任务。编辑时只在协议层使用自动时长。
+({String? type, String ratio, int duration}) seedanceTask(
+  VideoRequest request, {
+  required bool supportsOmniReferenceTaskType,
+}) {
+  final type = switch (request.mode) {
+    VideoMode.reference when supportsOmniReferenceTaskType => 'reference',
+    VideoMode.video_edit when supportsOmniReferenceTaskType => 'edit',
+    VideoMode.video_extend when supportsOmniReferenceTaskType => 'extend',
+    VideoMode.video_edit ||
+    VideoMode.video_extend => throw const VideoException(
+      VideoErrorCode.invalid_request,
+      field: 'references',
+    ),
+    _ => null,
+  };
+  return (
+    type: type,
+    ratio: request.mode.usesSourceVideo ? 'adaptive' : request.ratio,
+    duration: request.mode == VideoMode.video_edit
+        ? -1
+        : request.durationSeconds,
+  );
+}
+
 List<Map<String, dynamic>> videoContent(
   VideoRequest request,
   List<VideoReference> references,
@@ -569,3 +594,47 @@ List<Map<String, dynamic>> videoContent(
       'role': ref.role.name,
     },
 ];
+
+// OpenRouter 与 ModelGo 统一视频接口使用相同的首尾帧和参考素材结构。
+Map<String, dynamic> encodeVideoWithFrameImages(
+  VideoRequest request,
+  List<VideoReference> references,
+) {
+  const referenceTypes = {
+    VideoInputRole.reference_image: 'image_url',
+    VideoInputRole.reference_video: 'video_url',
+    VideoInputRole.reference_audio: 'audio_url',
+  };
+  final inputReferences = [
+    for (final reference in references)
+      if (referenceTypes[reference.role] case final type?)
+        {
+          'type': type,
+          type: {'url': reference.url},
+        },
+  ];
+  return {
+    'model': request.modelId,
+    'prompt': request.prompt,
+    'duration': request.durationSeconds,
+    'resolution': request.resolution,
+    'aspect_ratio': request.ratio,
+    if (request.audio != null) 'generate_audio': request.audio,
+    if (references.any(
+      (r) =>
+          r.role == VideoInputRole.first_frame ||
+          r.role == VideoInputRole.last_frame,
+    ))
+      'frame_images': [
+        for (final r in references)
+          if (r.role == VideoInputRole.first_frame ||
+              r.role == VideoInputRole.last_frame)
+            {
+              'type': 'image_url',
+              'image_url': {'url': r.url},
+              'frame_type': r.role.name,
+            },
+      ],
+    if (inputReferences.isNotEmpty) 'input_references': inputReferences,
+  };
+}

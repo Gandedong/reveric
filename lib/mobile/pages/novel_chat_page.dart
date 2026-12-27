@@ -28,6 +28,7 @@
 //   lib/mobile/widgets/chat_image_actions.dart
 //   lib/mobile/widgets/model_effort_sheet.dart
 //   lib/mobile/widgets/mobile_ai_session_app_bar.dart
+//   lib/mobile/features/production/canvas_page.dart
 //   lib/mobile/widgets/mobile_ai_mode.dart
 //   lib/mobile/widgets/ai_session_history_sheet.dart
 //   lib/mobile/providers/chat_providers.dart
@@ -87,6 +88,7 @@ import '../../shared/models/ai_chat_models.dart';
 import '../../shared/models/ai_session_mode.dart';
 import '../../shared/models/agent_skill.dart';
 import '../../shared/models/novel_workspace.dart';
+import '../../shared/models/content_kind.dart';
 import '../../shared/models/screenplay_workspace_state.dart';
 import '../../shared/models/slash_entry.dart';
 import '../../shared/models/subagent.dart';
@@ -98,7 +100,9 @@ import '../../shared/providers/chat_continue_offer_provider.dart';
 import '../../shared/models/work_ref.dart';
 import '../../shared/providers/session_access.dart';
 import '../../shared/providers/novel_providers.dart';
+import '../../shared/providers/production_canvas.dart';
 import '../../shared/providers/production_view.dart';
+import '../../shared/widgets/a2ui/chat_surface.dart' show ChatOpenCanvasCallback;
 import '../../shared/providers/settings_providers.dart';
 import '../../shared/providers/subagent_providers.dart';
 import '../../shared/providers/prompt_template_provider.dart';
@@ -142,7 +146,10 @@ import '../features/cover_studio/apply_cover.dart';
 import '../features/cover_studio/studio_page.dart';
 import '../features/map/draft_navigation.dart';
 import '../features/map/studio_page.dart';
+import '../features/production/canvas_page.dart';
+import '../features/production/workspace_page.dart';
 import '../widgets/ai_session_history_sheet.dart';
+import '../widgets/production_media_preview.dart';
 import '../widgets/sheet.dart';
 import '../widgets/chat_composer.dart';
 import '../widgets/chat_image_actions.dart';
@@ -231,6 +238,7 @@ class MobileNovelChatPage extends MobileNovelChatPanel {
     super.chapterNumber,
     super.handoff,
     super.existingSessionId,
+    super.restorePreferred,
     super.currentSeasonId,
     super.currentEpisodeId,
     super.hasMultipleSeasons,
@@ -250,6 +258,7 @@ class MobileNovelChatPanel extends HookConsumerWidget {
     this.chapterNumber,
     this.handoff,
     this.existingSessionId,
+    this.restorePreferred = false,
     this.currentSeasonId,
     this.currentEpisodeId,
     this.hasMultipleSeasons = false,
@@ -285,6 +294,9 @@ class MobileNovelChatPanel extends HookConsumerWidget {
   /// 改由 body 从持久化加载历史消息注入 provider，可继续对话。
   final String? existingSessionId;
 
+  /// 仅从作品入口直接进入时恢复一次。新建、接力和历史切换均不启用。
+  final bool restorePreferred;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return NovelOpenBoundary(
@@ -307,10 +319,7 @@ class MobileNovelChatPanel extends HookConsumerWidget {
                     context,
                     message: context.t(LocaleKeys.editorNovelNotFound),
                   )
-                : HookConsumer(
-                    builder: (context, ref, _) =>
-                        _buildContent(context, ref, novel),
-                  ),
+                : _openWorkChat(novel),
             loading: () => _buildWorkLoadingState(context),
             error: (_, _) => _buildWorkLoadingState(
               context,
@@ -319,6 +328,47 @@ class MobileNovelChatPanel extends HookConsumerWidget {
           );
         },
       ),
+    );
+  }
+
+  Widget _openWorkChat(Novel novel) {
+    Widget chat(String? initialId) => HookConsumer(
+      key: ValueKey((novel.id, initialId)),
+      builder: (context, ref, _) =>
+          _buildContent(context, ref, novel, initialId),
+    );
+    if (!restorePreferred || existingSessionId != null || handoff != null) {
+      return chat(existingSessionId);
+    }
+    return HookConsumer(
+      builder: (context, ref, _) {
+        final persistence = ref.watch(
+          aiSessionPersistenceServiceProvider(
+            novelId: novelId,
+            databasePath: databasePath,
+          ),
+        );
+        // 只取入场时的首选会话。画布内发起的独立任务不能切走下面的草稿。
+        final preferred = useFuture(
+          useMemoized(persistence.getPreferredSession, [persistence]),
+          preserveState: false,
+        );
+        if (preferred.hasError) {
+          _log.error(
+            'Failed to restore preferred chat work=$novelId',
+            error: preferred.error,
+            stackTrace: preferred.stackTrace,
+          );
+          return _buildWorkLoadingState(
+            context,
+            message: context.t(LocaleKeys.mobileChatLoadFailed),
+          );
+        }
+        if (preferred.connectionState != ConnectionState.done) {
+          return _buildWorkLoadingState(context);
+        }
+        return chat(preferred.data?.id);
+      },
     );
   }
 
@@ -346,13 +396,18 @@ class MobileNovelChatPanel extends HookConsumerWidget {
           );
   }
 
-  Widget _buildContent(BuildContext context, WidgetRef ref, Novel novel) {
+  Widget _buildContent(
+    BuildContext context,
+    WidgetRef ref,
+    Novel novel,
+    String? initialId,
+  ) {
     final initialSessionId = useMemoized(
-      () => existingSessionId ?? '__new__${buildRandomId('mobile_chat_draft')}',
-      [novelId, existingSessionId],
+      () => initialId ?? '__new__${buildRandomId('mobile_chat_draft')}',
+      [novelId, initialId],
     );
     final sessionId = useState(initialSessionId);
-    final history = useState(existingSessionId != null);
+    final history = useState(initialId != null);
     final bodyGeneration = useState(0);
     final localHandoff = useState<PendingChatHandoff?>(null);
     final ignoredHandoff = useRef<PendingChatHandoff?>(null);
@@ -376,68 +431,6 @@ class MobileNovelChatPanel extends HookConsumerWidget {
       ),
     );
 
-    if (onCollapse == null) {
-      // 独立页处理 Agent 提交的制图草案，等本轮结束后再跳到制图工作台。
-      ref.listen(workspaceNavigationProvider, (previous, next) {
-        if (next == null ||
-            !next.appliesTo(localWorkRef(novelId)) ||
-            next.section != NovelWorkspaceSection.maps) {
-          return;
-        }
-        ref.read(workspaceNavigationProvider.notifier).clear();
-        pendingMapTarget.value = next.itemId;
-      });
-    }
-
-    useEffect(
-      () {
-        // 无论新建还是打开历史会话，都先设置 AI 作用域，供 aiServiceProvider / prompt 构建使用。
-        // updateContext 会写 provider，hooks 的 effect 在首帧 build 期同步执行，需延后到帧后。
-        Future<void>(() {
-          if (!context.mounted) {
-            return;
-          }
-          ref
-              .read(aiSessionContextNotifierProvider.notifier)
-              .updateContext(
-                AiSessionContext(
-                  databasePath: databasePath,
-                  currentSeasonId: currentSeasonId,
-                  currentEpisodeId: currentEpisodeId,
-                  hasMultipleSeasons: hasMultipleSeasons,
-                  chapterId: chapterId,
-                  chapterTitle: chapterTitle,
-                  workspaceType: workspaceSection == null
-                      ? null
-                      : ChatPromptBuilder(
-                          workspaceSection: workspaceSection,
-                        ).workspaceTypeLabel(),
-                ).withWork(novel),
-              );
-        });
-        return null;
-      },
-      [
-        databasePath,
-        novel,
-        currentSeasonId,
-        currentEpisodeId,
-        hasMultipleSeasons,
-        chapterId,
-        chapterTitle,
-        workspaceSection,
-      ],
-    );
-
-    final id = sessionId.value;
-    useEffect(() {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (context.mounted && sessionId.value == id) {
-          sessionChanged.value?.call(id);
-        }
-      });
-      return null;
-    }, [id]);
     final novelContext = MobileAiNovelContext(
       novelId: novel.id,
       novelName: novel.title,
@@ -453,6 +446,78 @@ class MobileNovelChatPanel extends HookConsumerWidget {
       hasMultipleSeasons: hasMultipleSeasons,
       workspaceSection: workspaceSection,
     );
+    final section = novelContext.chatWorkspaceSection;
+    final canvasChat =
+        novel.contentKind == contentKindCanvas && workspaceSection == null;
+    final foreground =
+        visible && (!canvasChat || (ModalRoute.isCurrentOf(context) ?? true));
+    if (onCollapse == null) {
+      // 独立页处理 Agent 提交的制图草案，等本轮结束后再跳到制图工作台。
+      ref.listen(workspaceNavigationProvider, (previous, next) {
+        if (next == null ||
+            !next.appliesTo(localWorkRef(novelId)) ||
+            next.section != NovelWorkspaceSection.maps) {
+          return;
+        }
+        ref.read(workspaceNavigationProvider.notifier).clear();
+        pendingMapTarget.value = next.itemId;
+      });
+    }
+
+    useEffect(
+      () {
+        if (canvasChat && !foreground) {
+          return null;
+        }
+        // 无论新建还是打开历史会话，都先设置 AI 作用域，供 aiServiceProvider / prompt 构建使用。
+        // updateContext 会写 provider，hooks 的 effect 在首帧 build 期同步执行，需延后到帧后。
+        Future<void>(() {
+          if (!context.mounted ||
+              (canvasChat && ModalRoute.isCurrentOf(context) == false)) {
+            return;
+          }
+          ref
+              .read(aiSessionContextNotifierProvider.notifier)
+              .updateContext(
+                AiSessionContext(
+                  databasePath: databasePath,
+                  currentSeasonId: currentSeasonId,
+                  currentEpisodeId: currentEpisodeId,
+                  hasMultipleSeasons: hasMultipleSeasons,
+                  chapterId: chapterId,
+                  chapterTitle: chapterTitle,
+                  workspaceType: section == null
+                      ? null
+                      : ChatPromptBuilder(
+                          workspaceSection: section,
+                        ).workspaceTypeLabel(),
+                ).withWork(novel),
+              );
+        });
+        return null;
+      },
+      [
+        databasePath,
+        novel,
+        currentSeasonId,
+        currentEpisodeId,
+        hasMultipleSeasons,
+        chapterId,
+        chapterTitle,
+        section,
+        foreground,
+      ],
+    );
+
+    final id = sessionId.value;
+    useEffect(() {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (context.mounted && sessionId.value == id) {
+          sessionChanged.value?.call(id);
+        }
+      });
+      return null;
+    }, [id]);
     void switchEmbeddedSession(String? existing, PendingChatHandoff? draft) {
       history.value = existing != null;
       ignoredHandoff.value = handoff;
@@ -472,7 +537,7 @@ class MobileNovelChatPanel extends HookConsumerWidget {
           : handoff,
       loadFromHistory: history.value,
       onCollapse: onCollapse,
-      visible: visible,
+      visible: foreground,
       switchEmbeddedSession: onCollapse == null ? null : switchEmbeddedSession,
       onSessionIdChanged: (nextSessionId) {
         sessionId.value = nextSessionId;
@@ -865,8 +930,10 @@ class _MobileNovelChatBody extends HookConsumerWidget {
     final slashMatches = useState<List<SlashEntry>>(const []);
 
     final promptBuilder = useMemoized(
-      () => ChatPromptBuilder(workspaceSection: novelContext.workspaceSection),
-      [novelContext.workspaceSection],
+      () => ChatPromptBuilder(
+        workspaceSection: novelContext.chatWorkspaceSection,
+      ),
+      [novelContext.chatWorkspaceSection],
     );
     final aiPromptService = ref.read(aiPromptServiceProvider);
     final mergedSubAgents = ref.watch(mergedSubAgentsProvider);
@@ -977,7 +1044,7 @@ class _MobileNovelChatBody extends HookConsumerWidget {
               chapterId: chapterId,
               chapterTitle: chapterTitle,
               workspaceTitle: chapterTitle ?? (embedded ? novelName : null),
-              workspaceType: novelContext.workspaceSection == null
+              workspaceType: novelContext.chatWorkspaceSection == null
                   ? null
                   : promptBuilder.workspaceTypeLabel(),
               workspaceContent: promptBuilder.buildWorkspaceSeedContent(),
@@ -1191,7 +1258,7 @@ class _MobileNovelChatBody extends HookConsumerWidget {
           activeSessionId: sessionId,
           novel: novel,
           databasePath: databasePath,
-          workspaceSection: novelContext.workspaceSection,
+          workspaceSection: novelContext.chatWorkspaceSection,
         ),
         host: ChatHost(
           encodeComposerBlocks: composerController.encodeBlocks,
@@ -1200,7 +1267,11 @@ class _MobileNovelChatBody extends HookConsumerWidget {
               composerController.clear();
             }
           },
-          focusComposer: composerFocusNode.requestFocus,
+          focusComposer: () {
+            if (context.mounted && ModalRoute.isCurrentOf(context) != false) {
+              composerFocusNode.requestFocus();
+            }
+          },
           openModelSelector: chooseModel,
           resetScroll: () => userScrolledUp.value = false,
           isMounted: () => context.mounted,
@@ -1436,21 +1507,22 @@ class _MobileNovelChatBody extends HookConsumerWidget {
 
     // 回退本轮 AI 改动并把原 prompt 放回输入框供编辑重发；冲突时弹覆盖确认。
     Future<void> rollbackTurnAndRedraft(String messageId) async {
+      bool isCurrent() =>
+          context.mounted && activeSessionIdRef.value == sessionId;
       final confirmed = await showAiRollbackMessageConfirmDialog(context);
-      if (!confirmed || !context.mounted) {
+      if (!confirmed || !isCurrent()) {
         return;
       }
       final prompt = await buildController().rollbackTurnAndPrepareResend(
         messageId,
       );
       if (prompt != null) {
-        final current = composerController.value.text;
-        final text = current.isEmpty ? prompt : '$current\n$prompt';
-        composerController.value = TextEditingValue(
-          text: text,
-          selection: TextSelection.collapsed(offset: text.length),
+        appendRolledBackPrompt(
+          controller: composerController,
+          prompt: prompt,
+          isCurrent: isCurrent,
+          focus: composerFocusNode.requestFocus,
         );
-        composerFocusNode.requestFocus();
       }
     }
 
@@ -1544,21 +1616,19 @@ class _MobileNovelChatBody extends HookConsumerWidget {
     }
 
     // 本会话最近 AI 改动（active + committed）。用于底部「最近改动」bar 与轮次 ↩ 门控。
-    final sessionChanges = databasePath.isEmpty
-        ? const <WorkingChange>[]
-        : (ref
-                  .watch(sessionChangesProvider(databasePath, sessionId))
-                  .asData
-                  ?.value ??
-              const <WorkingChange>[]);
+    final sessionChanges =
+        ref
+            .watch(sessionChangesProvider(localWorkRef(novelId), sessionId))
+            .asData
+            ?.value ??
+        const <WorkingChange>[];
 
     Future<void> openRecentChangesSheet() async {
       final request = await showMobileSheet<WorkspaceNavigationRequest>(
         context: context,
         wide: true,
         builder: (sheetContext) => _RecentChangesSheet(
-          novelId: novelId,
-          databasePath: databasePath,
+          work: localWorkRef(novelId),
           sessionId: sessionId,
         ),
       );
@@ -1572,6 +1642,84 @@ class _MobileNovelChatBody extends HookConsumerWidget {
           novelId,
           request,
         );
+      }
+    }
+
+    void openCanvas() {
+      if (ModalRoute.isCurrentOf(context) != true) {
+        return;
+      }
+      composerFocusNode.unfocus();
+      unawaited(
+        Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => MobileProductionCanvasPage(
+              novel: novel,
+              onAttachReference: (reference) {
+                if (!context.mounted) {
+                  return;
+                }
+                attachedReferences.value = {
+                  ...attachedReferences.value,
+                  reference,
+                }.toList();
+                composerFocusNode.requestFocus();
+              },
+            ),
+          ),
+        ),
+      );
+    }
+
+    Future<void> openProductionCanvasFromCard(
+      String canvasId, {
+      String? nodeId,
+    }) async {
+      final work = localWorkRef(novelId);
+      if (nodeId != null && nodeId.isNotEmpty) {
+        ref
+            .read(productionCanvasFocusProvider.notifier)
+            .request(work: work, canvasId: canvasId, nodeId: nodeId);
+      }
+      if (contentKind == contentKindCanvas) {
+        openCanvas();
+        return;
+      }
+      if (ModalRoute.isCurrentOf(context) != true) {
+        return;
+      }
+      try {
+        final queries = await ref.read(
+          productionCanvasQueriesProvider(work).future,
+        );
+        final episodeId = await queries.episodeIdForCanvas(canvasId);
+        if (!context.mounted ||
+            episodeId == null ||
+            ModalRoute.isCurrentOf(context) != true) {
+          return;
+        }
+        composerFocusNode.unfocus();
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => MobileProductionWorkspacePage.episode(
+              novel: novel,
+              episodeId: episodeId,
+              seasonId: currentSeasonId,
+              hasMultipleSeasons: hasMultipleSeasons,
+            ),
+          ),
+        );
+      } catch (error, stackTrace) {
+        _log.error(
+          'open production canvas failed canvasId=$canvasId nodeId=$nodeId',
+          error: error,
+          stackTrace: stackTrace,
+        );
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(context.t(LocaleKeys.commonLoadFailed))),
+          );
+        }
       }
     }
 
@@ -1596,6 +1744,8 @@ class _MobileNovelChatBody extends HookConsumerWidget {
       userScrolledUp: userScrolledUp,
       onFork: (sourceId) => _forkFromMessage(context, ref, sourceId),
       onOpenSessionReference: openSource,
+      onOpenCanvas: (canvasId, {nodeId}) =>
+          unawaited(openProductionCanvasFromCard(canvasId, nodeId: nodeId)),
       onRollbackTurn: rollbackTurnAndRedraft,
       emptyStateActions: emptyStateActions(nextActionEnv),
       onEmptyStateAction: (action) {
@@ -1737,12 +1887,12 @@ class _MobileNovelChatBody extends HookConsumerWidget {
         novelContext.workspaceSection == NovelWorkspaceSection.storyboard
         ? ref.watch(
             productionSubpageProvider(
-              databasePath,
+              localWorkRef(novelId),
             ).select((page) => page?.stagingId == null ? null : page!.label),
           )
         : null;
     final compactBody = compact
-        ? _EmbeddedChatLayout(
+        ? _BoundedChatLayout(
             header: Padding(
               padding: const EdgeInsets.symmetric(
                 horizontal: RevericSpacing.xs,
@@ -1823,27 +1973,36 @@ class _MobileNovelChatBody extends HookConsumerWidget {
               onHistory: openHistory,
               onNew: startNewSession,
               onPermissions: openPermissions,
-              body: Column(
-                children: [
-                  todo,
-                  Expanded(child: messages),
-                  ...composerArea,
-                ],
-              ),
+              onOpenCanvas: contentKind == contentKindCanvas
+                  ? openCanvas
+                  : null,
+              // 横屏画布退出时方向尚未恢复，长草稿和节点引用允许在有限高度内滚动。
+              body: contentKind == contentKindCanvas
+                  ? _BoundedChatLayout(
+                      messages: messages,
+                      composer: Column(children: [todo, ...composerArea]),
+                    )
+                  : Column(
+                      children: [
+                        todo,
+                        Expanded(child: messages),
+                        ...composerArea,
+                      ],
+                    ),
             ),
     );
   }
 }
 
 /// 为会话滚动区和输入区分配键盘上方的可用空间。
-class _EmbeddedChatLayout extends StatelessWidget {
-  const _EmbeddedChatLayout({
-    required this.header,
+class _BoundedChatLayout extends StatelessWidget {
+  const _BoundedChatLayout({
+    this.header,
     required this.messages,
     required this.composer,
   });
 
-  final Widget header;
+  final Widget? header;
   final Widget messages;
   final Widget composer;
 
@@ -1851,13 +2010,12 @@ class _EmbeddedChatLayout extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final headerHeight = constraints.maxHeight.clamp(
-          0.0,
-          RevericSizes.touchTargetSize,
-        );
+        final headerHeight = header == null
+            ? 0.0
+            : constraints.maxHeight.clamp(0.0, RevericSizes.touchTargetSize);
         return Column(
           children: [
-            SizedBox(height: headerHeight, child: header),
+            if (header != null) SizedBox(height: headerHeight, child: header),
             Expanded(child: messages),
             ConstrainedBox(
               constraints: BoxConstraints(
@@ -1888,6 +2046,7 @@ class _MobileChatMessageList extends HookConsumerWidget {
     required this.userScrolledUp,
     required this.onFork,
     required this.onOpenSessionReference,
+    required this.onOpenCanvas,
     required this.onRollbackTurn,
     required this.emptyStateActions,
     required this.onEmptyStateAction,
@@ -1902,6 +2061,7 @@ class _MobileChatMessageList extends HookConsumerWidget {
   /// 以消息的 sourceId 为切点分叉会话。
   final ValueChanged<String> onFork;
   final Future<void> Function(String, AiSessionMode) onOpenSessionReference;
+  final ChatOpenCanvasCallback onOpenCanvas;
   final Future<void> Function(String messageId) onRollbackTurn;
 
   /// 空会话固定目录（客户端产出，非模型建议）。
@@ -1910,45 +2070,25 @@ class _MobileChatMessageList extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final messages = ref
-        .watch(
-          aiChatSessionProvider(
-            sessionId,
-          ).select((session) => session.messages),
-        )
-        .where((m) => m.role != AiMessageRole.system)
-        .toList(growable: false);
-    final uiMessages = groupMessagesForUi(messages);
-    // 该状态由 ChatTurnRunner 在 AgentCompactionStart/End 间维护，瞬态字段直接订阅。
-    final isCompacting = ref.watch(
-      aiChatSessionProvider(
-        sessionId,
-      ).select((session) => session.isCompactingContext),
+    final uiMessagesKey = (sessionId: sessionId, excludeSystem: true);
+    final itemCount = ref.watch(
+      chatUiMessagesProvider(uiMessagesKey).select((list) => list.length),
     );
-    final retryProgress = ref.watch(
-      aiChatSessionProvider(
-        sessionId,
-      ).select((session) => session.retryProgress),
-    );
-    final isWaitingForResponse = ref.watch(
-      aiChatSessionProvider(
-        sessionId,
-      ).select((session) => session.isWaitingForResponse),
-    );
-    // 共享 hook 负责流式贴底、用户上滑暂停、AskUser 强制滚底。
-    final scrollController = useChatAutoScroll(
-      uiMessages: uiMessages,
+    // 共享 hook 通过 ref.listenManual 驱动流式贴底、用户上滑暂停、AskUser 强制滚底，
+    // 避免列表容器因流式消息更新而整表重建。
+    final scrollController = useSessionChatAutoScroll(
+      ref: ref,
+      uiMessagesKey: uiMessagesKey,
       userScrolledUp: userScrolledUp,
       sessionId: sessionId,
-      hasTrailingActivity: isCompacting || isWaitingForResponse,
     );
     final revealSlot = useApprovalReveal(
       locator: ref.watch(toolApprovalLocatorProvider),
       controller: scrollController,
-      uiMessages: uiMessages,
+      readUiMessages: () => ref.read(chatUiMessagesProvider(uiMessagesKey)),
     );
 
-    if (messages.isEmpty) {
+    if (itemCount == 0) {
       return AssistantEmptyState(
         actions: emptyStateActions,
         onActionTap: onEmptyStateAction,
@@ -1966,61 +2106,148 @@ class _MobileChatMessageList extends HookConsumerWidget {
           RevericSpacing.lg,
           RevericSpacing.lg,
         ),
-        itemCount: uiMessages.length,
+        itemCount: itemCount,
         separatorBuilder: (_, _) => const SizedBox(height: RevericSpacing.lg),
         itemBuilder: (context, index) {
-          final msg = uiMessages[index];
           return revealSlot(
             index,
-            ChatMessageView(
-              message: msg,
-              activeSessionId: sessionId,
-              onConfigureImageModel: () =>
-                  openMobileAiProvidersSettingsPage(context),
-              onSetAsAvatar: (assetId, characterId) =>
-                  setGeneratedImageAsAvatar(
-                    context,
-                    ref,
-                    novelId: novelId,
-                    assetId: assetId,
-                    characterId: characterId,
-                  ),
-              onAddPhoto: (assetId, {characterId, itemId}) =>
-                  addGeneratedImageAsPhoto(
-                    context,
-                    ref,
-                    novelId: novelId,
-                    assetId: assetId,
-                    characterId: characterId,
-                    itemId: itemId,
-                  ),
-              onOpenSessionReference: onOpenSessionReference,
-              databasePath: databasePath,
+            _MobileChatMessageItem(
+              uiMessagesKey: uiMessagesKey,
+              index: index,
+              sessionId: sessionId,
               novelId: novelId,
-              isCompactingContext:
-                  isCompacting && index == uiMessages.length - 1,
-              isWaitingForResponse:
-                  isWaitingForResponse && index == uiMessages.length - 1,
-              retryProgress: index == uiMessages.length - 1
-                  ? retryProgress
-                  : '',
-              // 事件回调按需 read 全量会话态，不在 build 期订阅。
-              onFeedback: () => showAiChatFeedbackDialog(
-                context: context,
-                ref: ref,
-                sessionState: ref.read(aiChatSessionProvider(sessionId)),
-                novelId: novelId,
-                databasePath: databasePath,
-              ),
-              onFork: () => onFork(msg.sourceIds.last),
-              onRollbackTurn: (id) async {
-                await onRollbackTurn(id);
-                return null;
-              },
+              databasePath: databasePath,
+              onFork: onFork,
+              onOpenSessionReference: onOpenSessionReference,
+              onOpenCanvas: onOpenCanvas,
+              onRollbackTurn: onRollbackTurn,
             ),
           );
         },
       ),
+    );
+  }
+}
+
+/// 移动端单条消息订阅边界：仅 watch 自身下标对应的 [UIMessage]（末条再 watch
+/// 瞬态压缩/等待/重试状态），流式输出时历史消息零重建。
+class _MobileChatMessageItem extends ConsumerWidget {
+  const _MobileChatMessageItem({
+    required this.uiMessagesKey,
+    required this.index,
+    required this.sessionId,
+    required this.novelId,
+    required this.databasePath,
+    required this.onFork,
+    required this.onOpenSessionReference,
+    required this.onOpenCanvas,
+    required this.onRollbackTurn,
+  });
+
+  final ChatUiMessagesKey uiMessagesKey;
+  final int index;
+  final String sessionId;
+  final String novelId;
+  final String databasePath;
+  final ValueChanged<String> onFork;
+  final Future<void> Function(String, AiSessionMode) onOpenSessionReference;
+  final ChatOpenCanvasCallback onOpenCanvas;
+  final Future<void> Function(String messageId) onRollbackTurn;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final msg = ref.watch(
+      chatUiMessagesProvider(
+        uiMessagesKey,
+      ).select((list) => index < list.length ? list[index] : null),
+    );
+    if (msg == null) {
+      return const SizedBox.shrink();
+    }
+    final isLast = ref.watch(
+      chatUiMessagesProvider(
+        uiMessagesKey,
+      ).select((list) => index == list.length - 1),
+    );
+    final trailing = isLast
+        ? ref.watch(
+            aiChatSessionProvider(sessionId).select(
+              (session) => (
+                isCompacting: session.isCompactingContext,
+                isWaitingForResponse: session.isWaitingForResponse,
+                retryProgress: session.retryProgress,
+              ),
+            ),
+          )
+        : const (
+            isCompacting: false,
+            isWaitingForResponse: false,
+            retryProgress: '',
+          );
+
+    return ChatMessageView(
+      key: ValueKey(msg.id),
+      message: msg,
+      activeSessionId: sessionId,
+      onConfigureImageModel: () => openMobileAiProvidersSettingsPage(context),
+      onSetAsAvatar: (assetId, characterId) => setGeneratedImageAsAvatar(
+        context,
+        ref,
+        novelId: novelId,
+        assetId: assetId,
+        characterId: characterId,
+      ),
+      onAddPhoto: (assetId, {characterId, itemId}) => addGeneratedImageAsPhoto(
+        context,
+        ref,
+        novelId: novelId,
+        assetId: assetId,
+        characterId: characterId,
+        itemId: itemId,
+      ),
+      onOpenSessionReference: onOpenSessionReference,
+      onOpenResource: (request) {
+        if (request.work == localWorkRef(novelId)) {
+          unawaited(
+            _openWorkspaceResource(
+              context,
+              ref,
+              databasePath,
+              novelId,
+              request,
+            ),
+          );
+        }
+      },
+      onOpenCanvas: onOpenCanvas,
+      onOpenMedia: (assetId) => unawaited(
+        Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => MobileAssetPreviewPage(
+              asset: (source: localSource, assetId: assetId),
+              work: localWorkRef(novelId),
+            ),
+          ),
+        ),
+      ),
+      databasePath: databasePath,
+      novelId: novelId,
+      isCompactingContext: trailing.isCompacting,
+      isWaitingForResponse: trailing.isWaitingForResponse,
+      retryProgress: trailing.retryProgress,
+      // 事件回调按需 read 全量会话态，不在 build 期订阅。
+      onFeedback: () => showAiChatFeedbackDialog(
+        context: context,
+        ref: ref,
+        sessionState: ref.read(aiChatSessionProvider(sessionId)),
+        novelId: novelId,
+        databasePath: databasePath,
+      ),
+      onFork: () => onFork(msg.sourceIds.last),
+      onRollbackTurn: (id) async {
+        await onRollbackTurn(id);
+        return null;
+      },
     );
   }
 }
@@ -2123,27 +2350,17 @@ class _RecentChangesBar extends StatelessWidget {
 /// 直接 watch [sessionChangesProvider]，回退后列表实时更新（已回退项即时消失），
 /// 避免用 sheet 打开时的快照导致「已回退仍可点击」。
 class _RecentChangesSheet extends ConsumerWidget {
-  const _RecentChangesSheet({
-    required this.databasePath,
-    required this.novelId,
-    required this.sessionId,
-  });
+  const _RecentChangesSheet({required this.work, required this.sessionId});
 
-  final String databasePath;
-  final String novelId;
+  final WorkRef work;
   final String sessionId;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = RevericTheme.colorsOf(context);
     final typo = RevericTheme.typographyOf(context);
-    final changes = databasePath.isEmpty
-        ? const <WorkingChange>[]
-        : (ref
-                  .watch(sessionChangesProvider(databasePath, sessionId))
-                  .asData
-                  ?.value ??
-              const <WorkingChange>[]);
+    final rows = ref.watch(sessionChangesProvider(work, sessionId));
+    final changes = rows.value ?? const <WorkingChange>[];
 
     return SafeArea(
       child: ConstrainedBox(
@@ -2169,21 +2386,26 @@ class _RecentChangesSheet extends ConsumerWidget {
                 ),
               ),
               const SizedBox(height: RevericSpacing.md),
-              if (changes.isEmpty)
+              if (rows.isLoading && !rows.hasValue)
+                const Center(child: CircularProgressIndicator())
+              else if (changes.isEmpty)
                 Padding(
                   padding: const EdgeInsets.symmetric(
                     vertical: RevericSpacing.x2l,
                   ),
                   child: Text(
-                    context.t(LocaleKeys.workspaceNoPendingChanges),
+                    context.t(
+                      rows.hasError
+                          ? LocaleKeys.commonLoadFailed
+                          : LocaleKeys.workspaceNoPendingChanges,
+                    ),
                     textAlign: TextAlign.center,
                     style: typo.uiSmall.copyWith(color: colors.textMuted),
                   ),
                 )
               else
                 RecentChangesLog(
-                  novelId: novelId,
-                  databasePath: databasePath,
+                  work: work,
                   changes: changes,
                   bounded: false,
                   onNavigate: (request) {

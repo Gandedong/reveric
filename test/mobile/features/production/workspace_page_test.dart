@@ -1,9 +1,10 @@
-// 职责: 验证移动制片三块工作区共用横屏生命周期、聊天和可保存的侧边编辑面板。
+// 职责: 验证移动制片画布支持竖屏/横屏自适应，仅在导演台与剪辑启用横屏，并支持引用回传和独立全屏任务对话。
 // 关联文件:
 //   lib/mobile/features/production/workspace_page.dart
 //   lib/shared/widgets/ai/chat/floating.dart
 //   lib/shared/widgets/production/region.dart
 
+import 'package:reveric/shared/models/work_ref.dart';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -22,6 +23,7 @@ import 'package:reveric/shared/database/app_database.dart';
 import 'package:reveric/shared/database/novel_content_database.dart';
 import 'package:reveric/shared/models/content_kind.dart';
 import 'package:reveric/shared/models/novel_workspace.dart';
+import 'package:reveric/shared/models/production/style.dart';
 import 'package:reveric/shared/providers/novel_providers.dart';
 import 'package:reveric/shared/providers/ai_providers.dart'
     show aiChatRuntimeProvider, aiChatSessionProvider;
@@ -44,15 +46,61 @@ import 'package:reveric/shared/widgets/ai/chat/floating.dart';
 import 'package:reveric/shared/widgets/ai/chat/attachment_input.dart';
 import 'package:reveric/shared/widgets/ai/chat/composer_controller.dart';
 import 'package:reveric/shared/widgets/ai/chat/todo_panel.dart';
+import 'package:reveric/shared/widgets/canvas/floating_cluster.dart';
 import 'package:reveric/shared/widgets/editing/region.dart';
 import 'package:reveric/shared/widgets/md/reveric_markdown_editor.dart';
+import 'package:reveric/shared/widgets/production/canvas_controls.dart';
+import 'package:reveric/shared/widgets/production/canvas_empty.dart';
 import 'package:reveric/shared/widgets/production/image_composer.dart';
 import 'package:reveric/shared/widgets/production/node_bar.dart';
+import 'package:reveric/shared/widgets/production/spec_panel.dart';
+import 'package:reveric/shared/widgets/production/style_button.dart';
+import 'package:reveric/shared/widgets/production/style_editor.dart';
+import 'package:reveric/shared/widgets/production/style_picker.dart';
 import 'package:reveric/shared/widgets/production/text_composer.dart';
 import 'package:reveric/shared/widgets/production/text_input_tile.dart';
 import 'package:reveric/third/flow/vyuh_node_flow.dart' as flow;
 
 import '../../../desktop/director/harness.dart';
+
+Future<void> _setVideoDefaults(
+  WidgetTester tester, {
+  required bool landscape,
+}) async {
+  final chip = find.byType(ProductionSpecChip);
+  final style = find.byType(ProductionScreenplayStyle);
+  expect(style.hitTestable(), findsOneWidget);
+  expect(chip.hitTestable(), findsOneWidget);
+  expect(tester.getRect(style).right, lessThan(tester.getRect(chip).left));
+  await tester.tap(chip);
+  await tester.pumpAndSettle();
+  expect(
+    landscape
+        ? find.byKey(const ValueKey('mobile-side-sheet'))
+        : find.byType(BottomSheet),
+    findsOneWidget,
+  );
+  final panel = find.byType(ProductionSpecPanel);
+  for (final label in ['1080P', '9:16']) {
+    final option = find.descendant(of: panel, matching: find.text(label));
+    await tester.ensureVisible(option);
+    await tester.pumpAndSettle();
+    await tester.tap(option);
+    await tester.pumpAndSettle();
+  }
+  final selected = tester.widget<ProductionSpecPanel>(panel);
+  expect((selected.ratio, selected.resolution), ('9:16', '1080p'));
+  await tester.binding.handlePopRoute();
+  await tester.pumpAndSettle();
+  expect(
+    find.descendant(of: chip, matching: find.textContaining('9:16')),
+    findsOneWidget,
+  );
+  expect(
+    find.descendant(of: chip, matching: find.textContaining('1080P')),
+    findsOneWidget,
+  );
+}
 
 void main() {
   setUpAll(() async {
@@ -62,7 +110,7 @@ void main() {
   setUp(() => rootBundle.clear());
 
   for (final size in [const Size(800, 380), const Size(640, 320)]) {
-    testWidgets('workspace keeps the chat and saves side edits at $size', (
+    testWidgets('full-screen workspace saves side edits at $size', (
       tester,
     ) async {
       tester.view.devicePixelRatio = 1;
@@ -77,6 +125,16 @@ void main() {
       const systemUi = MethodChannel('reveric/system_ui');
       const pathProvider = MethodChannel('plugins.flutter.io/path_provider');
       final statusBarRequests = <bool>[];
+      final orientations = <List<Object?>>[];
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'SystemChrome.setPreferredOrientations') {
+          orientations.add(List<Object?>.of(call.arguments as List));
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
       final root = (await tester.runAsync(
         () => Directory.systemTemp.createTemp('landscape-workspace-'),
       ))!;
@@ -146,10 +204,12 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        final finished = Navigator.of(libraryContext).push<void>(
+        final attached = <AiContextReference>[];
+        Future<void> openWorkspace() => Navigator.of(libraryContext).push<void>(
           MaterialPageRoute(
             builder: (_) => MobileProductionWorkspacePage.canvas(
               novel: novel,
+              onAttachReference: attached.add,
               directorViewportBuilder: (_, _) => const ColoredBox(
                 key: ValueKey('test-director-viewport'),
                 color: Colors.black,
@@ -157,9 +217,23 @@ void main() {
             ),
           ),
         );
+        var finished = openWorkspace();
         await tester.pumpAndSettle();
 
         expect(find.text('Storyboard'), findsNothing);
+        final cluster = tester.getRect(find.byType(CanvasFloatingCluster));
+        final dock = tester.getRect(find.byType(ProductionAddDock));
+        expect(cluster.width, greaterThan(cluster.height));
+        expect(cluster.right, lessThanOrEqualTo(dock.left));
+        expect(dock.center.dx, closeTo(size.width / 2, 1));
+        await tester.tap(find.byTooltip('Rename'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('mobile-side-sheet')), findsOneWidget);
+        await tester.enterText(find.byType(EditableText), 'Discard me');
+        await tester.tap(find.byTooltip('Cancel'));
+        await tester.pumpAndSettle();
+        expect((await app.novelDao.get(id))!.title, novel.title);
+        expect(find.text(novel.title), findsOneWidget);
         final board = find.byType(flow.NodeFlowEditor<String, String>);
         final editor = tester.widget<flow.NodeFlowEditor<String, String>>(
           board,
@@ -227,26 +301,27 @@ void main() {
           'Saved in the workspace',
         );
 
-        final chat = find.byType(FloatingAiChat);
-        final openChat = find.byTooltip('Open AI panel');
-        await tester.tap(openChat);
-        await tester.pumpAndSettle();
-        await tester.enterText(
-          find.descendant(
-            of: find.byKey(const ValueKey('floating-chat-panel')),
-            matching: find.byType(TextField),
-          ),
-          'Keep this draft throughout',
-        );
-        final sessionId = tester.widget<FloatingAiChat>(chat).sessionId;
-        expect(sessionId, startsWith('__new__'));
-        final panel = tester.widget<MobileNovelChatPanel>(
-          find.byType(MobileNovelChatPanel),
-        );
-        expect(panel.workspaceSection, NovelWorkspaceSection.storyboard);
-        expect(panel.currentEpisodeId, isNull);
-        await tester.tap(find.byTooltip('Minimize to bubble').last);
-        await tester.pumpAndSettle();
+        final chat = find.byType(FloatingAiChat, skipOffstage: false);
+        expect(chat, findsNothing);
+        expect(find.byTooltip('Open AI panel'), findsNothing);
+        if (size.width == 800) {
+          await tester.tap(find.byTooltip('Add to chat'));
+          await tester.pumpAndSettle();
+          await finished;
+          expect(attached.single.itemId, text.id);
+          expect(attached.single.path, '/production/canvas/nodes/${text.id}');
+          expect(find.text('Test library'), findsOneWidget);
+          expect(
+            find.byType(MobileProductionWorkspacePage, skipOffstage: false),
+            findsNothing,
+          );
+          expect(statusBarRequests, isEmpty);
+          expect(orientations, isEmpty);
+          attached.clear();
+          statusBarRequests.clear();
+          finished = openWorkspace();
+          await tester.pumpAndSettle();
+        }
 
         Future<void> add(String label) async {
           await tester.tap(find.byTooltip('Add node'));
@@ -281,46 +356,35 @@ void main() {
           findsNothing,
         );
         expect(board, findsNothing);
-        await tester.tap(openChat);
-        await tester.pumpAndSettle();
-        expect(tester.widget<FloatingAiChat>(chat).sessionId, sessionId);
+        expect(chat, findsNothing);
+        expect(statusBarRequests, [true]);
         final stage = (await db.select(db.videoStagings).getSingle());
         final directorLabel = ProviderScope.containerOf(
-          tester.element(chat),
-        ).read(productionSubpageProvider(path))!;
+          tester.element(viewport),
+        ).read(productionSubpageProvider(localWorkRef(id)))!;
         expect(directorLabel.stagingId, stage.id);
-        expect(
-          find.descendant(of: chat, matching: find.text(directorLabel.label)),
-          findsOneWidget,
-        );
-        expect(find.text('Keep this draft throughout'), findsOneWidget);
-        await tester.tap(find.byTooltip('Minimize to bubble').last);
-        await tester.pumpAndSettle();
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
         expect(board, findsOneWidget);
+        expect(statusBarRequests, [true, false]);
+        expect(orientations.last, isEmpty);
 
         await add('Editing');
         expect(find.byType(EditingRegion), findsOneWidget);
-        await tester.tap(openChat);
-        await tester.pumpAndSettle();
-        expect(tester.widget<FloatingAiChat>(chat).sessionId, sessionId);
-        expect(find.text('Keep this draft throughout'), findsOneWidget);
-        expect(
-          find.descendant(of: chat, matching: find.text(novel.title)),
-          findsOneWidget,
-        );
-        expect(statusBarRequests, [true]);
+        expect(chat, findsNothing);
+        expect(statusBarRequests, [true, false, true]);
 
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
         expect(board, findsOneWidget);
-        expect(statusBarRequests, [true]);
+        expect(statusBarRequests, [true, false, true, false]);
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
         await finished;
+        expect(attached, isEmpty);
         expect(find.text('Test library'), findsOneWidget);
-        expect(statusBarRequests, [true, false]);
+        expect(statusBarRequests, [true, false, true, false]);
+        expect(orientations.last, isEmpty);
         expect(tester.takeException(), isNull);
       } finally {
         await tester.pumpWidget(const SizedBox.shrink());
@@ -403,6 +467,7 @@ void main() {
         await tester.pumpAndSettle();
         final board = find.byType(flow.NodeFlowEditor<String, String>);
         expect(board, findsOneWidget);
+        await _setVideoDefaults(tester, landscape: true);
         await tester.tap(find.text('Storyboard'));
         await tester.pumpAndSettle();
         expect(board, findsNothing);
@@ -417,6 +482,7 @@ void main() {
           },
         );
         await tester.pumpAndSettle();
+        expect((shot.ratio, shot.resolution), ('9:16', '1080p'));
         final row = find.textContaining('Lantern');
         expect(row, findsOneWidget);
         expect(find.byTooltip('View source'), findsOneWidget);
@@ -435,10 +501,25 @@ void main() {
           find.byKey(const ValueKey('production-open-composer')),
           findsOneWidget,
         );
-        await tester.tap(find.text('Storyboard'));
+        tester.view.physicalSize = const Size(320, 680);
+        await tester.pumpAndSettle();
+        expect(find.byType(ProductionSpecChip).hitTestable(), findsOneWidget);
+        expect(
+          find.byType(ProductionScreenplayStyle).hitTestable(),
+          findsOneWidget,
+        );
+        expect(
+          tester.getSize(find.byType(ProductionScreenplayStyle)).width,
+          greaterThanOrEqualTo(48),
+        );
+        expect(
+          tester.getSize(find.byType(ProductionSpecChip)).width,
+          greaterThanOrEqualTo(48),
+        );
+        await tester.tap(find.byTooltip('Storyboard'));
         await tester.pumpAndSettle();
         expect(row, findsOneWidget);
-        await tester.tap(find.text('Canvas'));
+        await tester.tap(find.byTooltip('Canvas'));
         await tester.pumpAndSettle();
         expect(board, findsOneWidget);
         expect(
@@ -568,14 +649,13 @@ void main() {
               }),
             ],
             child: directorTestApp(
-              MobileProductionWorkspacePage.episode(
-                novel: novel,
-                seasonId: episode.seasonId,
-                episodeId: episode.episodeId,
-                directorViewportBuilder: (session, _) {
-                  director = session;
-                  return const SizedBox.expand(key: ValueKey('scan-viewport'));
-                },
+              MobileNovelChatPage(
+                novelId: id,
+                databasePath: path,
+                workspaceSection: NovelWorkspaceSection.storyboard,
+                currentSeasonId: episode.seasonId,
+                currentEpisodeId: episode.episodeId,
+                existingSessionId: originalId,
               ),
             ),
           ),
@@ -600,27 +680,15 @@ void main() {
         }
 
         final sheet = find.byKey(const ValueKey('mobile-side-sheet'));
-        final overlay = find.byType(FloatingAiChat);
-        final floatingPanel = find.byKey(const ValueKey('floating-chat-panel'));
-        final attachmentInput = find.descendant(
-          of: floatingPanel,
-          matching: find.byType(ChatAttachmentInput),
-        );
+        final overlay = find.byType(FloatingAiChat, skipOffstage: false);
+        final attachmentInput = find.byType(ChatAttachmentInput);
         final input = find.descendant(
           of: attachmentInput,
           matching: find.byType(TextField),
         );
-        final openChat = find.byTooltip('Open AI panel');
-        final minimize = find.byTooltip('Minimize to bubble');
-        await tester.tap(openChat);
-        await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('Session History'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text(originalTitle));
-        await tester.pumpAndSettle();
-        expect(tester.widget<FloatingAiChat>(overlay).sessionId, originalId);
-
-        final container = ProviderScope.containerOf(tester.element(overlay));
+        final container = ProviderScope.containerOf(
+          tester.element(attachmentInput),
+        );
         final originalRuntime = container.read(
           aiChatRuntimeProvider(originalId).notifier,
         );
@@ -634,8 +702,35 @@ void main() {
         );
         final originalQueue = originalRuntime.queuedMessage!;
         expect(originalQueue.sessionId, originalId);
-        await tester.tap(minimize.last);
+        await tester.enterText(input, draftText);
+        final originalComposer =
+            tester.widget<ChatAttachmentInput>(attachmentInput).controller
+                as ChatComposerController;
+        originalComposer.insertFiles([
+          NamedChatFile.data(Uint8List.fromList([65]), name: 'draft-notes.txt'),
+        ]);
+        final originalValue = originalComposer.value;
+        expect(
+          originalComposer.snapshot().attachments.values.single.name,
+          'draft-notes.txt',
+        );
         await tester.pumpAndSettle();
+
+        Navigator.of(tester.element(attachmentInput)).push<void>(
+          MaterialPageRoute(
+            builder: (_) => MobileProductionWorkspacePage.episode(
+              novel: novel,
+              seasonId: episode.seasonId,
+              episodeId: episode.episodeId,
+              directorViewportBuilder: (session, _) {
+                director = session;
+                return const SizedBox.expand(key: ValueKey('scan-viewport'));
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(overlay, findsNothing);
 
         final board = find.byType(flow.NodeFlowEditor<String, String>);
         final graph = tester
@@ -655,26 +750,22 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Add to chat'));
         await tester.pumpAndSettle();
-        final reference = find.descendant(
-          of: floatingPanel,
-          matching: find.text(referenceTitle),
+        final referencePage = tester.widget<MobileNovelChatPage>(
+          find.byType(MobileNovelChatPage),
         );
-        expect(reference, findsOneWidget);
-        await tester.enterText(input, draftText);
-        final originalComposer =
-            tester.widget<ChatAttachmentInput>(attachmentInput).controller
-                as ChatComposerController;
-        originalComposer.insertFiles([
-          NamedChatFile.data(Uint8List.fromList([65]), name: 'draft-notes.txt'),
-        ]);
-        final originalValue = originalComposer.value;
+        expect(referencePage.currentEpisodeId, episode.episodeId);
+        expect(referencePage.handoff!.autoSend, isFalse);
+        final reference = referencePage.handoff!.references.single;
+        expect(reference.label, referenceTitle);
+        expect(reference.itemId, note.id);
         expect(
-          originalComposer.snapshot().attachments.values.single.name,
-          'draft-notes.txt',
+          reference.path,
+          '/episodes/${episode.episodeId}/production/canvas/nodes/${note.id}',
         );
+        expect(find.text(referenceTitle), findsOneWidget);
+        await tester.tap(find.byTooltip('Close'));
         await tester.pumpAndSettle();
-        await tester.tap(minimize.last);
-        await tester.pumpAndSettle();
+        expect(board, findsOneWidget);
 
         await tester.tap(
           find.byKey(const ValueKey('production-open-composer')),
@@ -806,13 +897,15 @@ void main() {
         director.history.addObject('actor.male.v1', 'Before scan');
         final stageId = (await db.select(db.videoStagings).getSingle()).id;
         expect(
-          container.read(productionSubpageProvider(path))?.stagingId,
+          container
+              .read(productionSubpageProvider(localWorkRef(id)))
+              ?.stagingId,
           stageId,
         );
         await tester.tap(submit);
         final chat = find.byWidgetPredicate(
           (widget) =>
-              widget is MobileNovelChatPanel &&
+              widget is MobileNovelChatPage &&
               widget.handoff?.files.isNotEmpty == true,
         );
         await waitFor(chat);
@@ -868,14 +961,13 @@ void main() {
         await tester.pumpAndSettle();
         expect(chat, findsNothing);
         expect(find.byKey(const ValueKey('scan-viewport')), findsOneWidget);
-        expect(overlay, findsOneWidget);
-        expect(floatingPanel, findsNothing);
+        expect(overlay, findsNothing);
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
         expect(board, findsOneWidget);
-        await tester.tap(openChat);
+        await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
-        expect(tester.widget<FloatingAiChat>(overlay).sessionId, originalId);
+        expect(find.byType(MobileNovelChatPage), findsOneWidget);
         expect(
           tester.widget<ChatAttachmentInput>(attachmentInput).controller,
           same(originalComposer),
@@ -886,7 +978,7 @@ void main() {
           originalComposer.snapshot().attachments.values.single.name,
           'draft-notes.txt',
         );
-        expect(reference, findsOneWidget);
+        expect(find.text(referenceTitle), findsNothing);
         expect(originalRuntime.queuedMessage, same(originalQueue));
         expect(find.textContaining(queuedText), findsOneWidget);
         expect(
@@ -910,6 +1002,357 @@ void main() {
       }
     },
   );
+  for (final size in [const Size(390, 844), const Size(360, 780)]) {
+    testWidgets(
+      'portrait canvas stays upright, clears safe areas and avoids dock overlap at $size',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        tester.view.padding = const FakeViewPadding(top: 48, bottom: 34);
+        tester.view.viewPadding = const FakeViewPadding(top: 48, bottom: 34);
+        addTearDown(tester.view.reset);
+        if (size.width == 360) {
+          tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        }
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        const systemUi = MethodChannel('reveric/system_ui');
+        const pathProvider = MethodChannel('plugins.flutter.io/path_provider');
+        final statusBarRequests = <bool>[];
+        final orientations = <List<Object?>>[];
+        messenger.setMockMethodCallHandler(SystemChannels.platform, (
+          call,
+        ) async {
+          if (call.method == 'SystemChrome.setPreferredOrientations') {
+            orientations.add(List<Object?>.of(call.arguments as List));
+          }
+          return null;
+        });
+        addTearDown(
+          () =>
+              messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+        );
+        final root = (await tester.runAsync(
+          () => Directory.systemTemp.createTemp('portrait-workspace-'),
+        ))!;
+        messenger.setMockMethodCallHandler(systemUi, (call) async {
+          if (call.method == 'setStatusBarHidden') {
+            statusBarRequests.add(call.arguments['enabled'] as bool);
+          }
+          return null;
+        });
+        messenger.setMockMethodCallHandler(
+          pathProvider,
+          (_) async => root.path,
+        );
+        await tester.runAsync(RevericPaths.initialize);
+
+        const id = 'portrait-canvas';
+        const path = 'memory:portrait-canvas';
+        final app = AppDatabase.forTest(NativeDatabase.memory());
+        final db = NovelContentDatabase.forTest(NativeDatabase.memory());
+        final library = MediaLibraryService(
+          app,
+          MediaService(FfmpegRunner()),
+          root,
+        );
+        try {
+          await app.novelDao.create(
+            id: id,
+            title: 'Portrait Production Canvas Title',
+            description: '',
+            contentKind: contentKindCanvas,
+            contentDatabasePath: path,
+          );
+          final novel = (await app.novelDao.get(id))!;
+          await ScreenplayService(db).createCanvasStructure();
+          final service = ProductionCanvasService(
+            StoryboardService(db, contentKind: contentKindCanvas),
+            library,
+            id,
+          );
+          await service.ensureCanvas('');
+
+          await tester.pumpWidget(
+            ProviderScope(
+              overrides: [
+                appDatabaseProvider.overrideWithValue(app),
+                appSettingsDatabaseProvider.overrideWithValue(app),
+                novelContentDatabaseProvider(path).overrideWithValue(db),
+                mediaLibraryServiceProvider.overrideWithValue(library),
+              ],
+              child: directorTestApp(
+                MobileProductionWorkspacePage.canvas(
+                  novel: novel,
+                  directorViewportBuilder: (_, _) => const ColoredBox(
+                    key: ValueKey('portrait-director-viewport'),
+                    color: Colors.black,
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          // Opening canvas must not force landscape or hide status bar.
+          expect(statusBarRequests, isEmpty);
+          expect(orientations, isEmpty);
+
+          // Top back capsule clears top safe area.
+          final backRect = tester.getRect(find.byTooltip('Back'));
+          expect(backRect.top, greaterThanOrEqualTo(48));
+
+          final rename = find.byTooltip('Rename');
+          final style = find.byType(ProductionScreenplayStyle);
+          expect(
+            tester.getRect(rename).right,
+            lessThan(tester.getRect(style).left),
+          );
+          expect(tester.getRect(style).top, greaterThanOrEqualTo(48));
+          await tester.tap(find.text(novel.title));
+          await tester.pumpAndSettle();
+          final titleInput = find.descendant(
+            of: find.byType(BottomSheet),
+            matching: find.byType(EditableText),
+          );
+          expect(
+            tester.widget<EditableText>(titleInput).controller.text,
+            novel.title,
+          );
+          await tester.enterText(titleInput, '   ');
+          await tester.tap(find.text('Save'));
+          await tester.pumpAndSettle();
+          expect(find.text('Required'), findsOneWidget);
+          await app.novelDao.create(
+            id: 'other',
+            title: 'Taken',
+            description: '',
+          );
+          await tester.enterText(titleInput, 'Taken');
+          await tester.tap(find.text('Save'));
+          await tester.pumpAndSettle();
+          expect(find.textContaining('"Taken"'), findsOneWidget);
+          expect((await app.novelDao.get(id))!.title, novel.title);
+          await tester.enterText(titleInput, '  新画布  ');
+          await tester.pump();
+          expect(find.textContaining('"Taken"'), findsNothing);
+          await tester.tap(find.text('Save'));
+          await tester.pumpAndSettle();
+          expect(find.byType(BottomSheet), findsNothing);
+          expect(find.text('新画布'), findsOneWidget);
+          expect((await app.novelDao.get(id))!.title, '新画布');
+
+          await app.productionStyleDao.insertStyle(
+            'warm',
+            'Warm',
+            ProductionStylePrompt(before: 'Warm light', after: ''),
+          );
+          await tester.tap(style);
+          await tester.pumpAndSettle();
+          expect(find.byType(ProductionStylePicker), findsOneWidget);
+          final edit = find.descendant(
+            of: find.byType(ProductionStylePicker),
+            matching: find.byTooltip('Edit'),
+          );
+          await tester.ensureVisible(edit);
+          await tester.pumpAndSettle();
+          await tester.tap(edit);
+          await tester.pumpAndSettle();
+          await tester.enterText(
+            find
+                .descendant(
+                  of: find.byType(ProductionStyleEditor),
+                  matching: find.byType(EditableText),
+                )
+                .first,
+            'Warm film',
+          );
+          await tester.tap(find.text('Save'));
+          await tester.pumpAndSettle();
+          expect(find.text('Warm film'), findsOneWidget);
+          expect(
+            (await app.productionStyleDao.getStyle('warm'))!.name,
+            'Warm film',
+          );
+
+          final preset = builtinProductionStyles.first;
+          await tester.ensureVisible(find.text(preset.name));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(preset.name));
+          await tester.pumpAndSettle();
+          expect(find.byType(ProductionStylePicker), findsNothing);
+          expect(find.text(preset.name), findsOneWidget);
+          expect(
+            (await db.screenplayDao.getRoot())!.styleId,
+            PresetProductionStyle(preset.id).stored,
+          );
+
+          // 竖屏工具条在顶栏和底部居中的添加按钮之间，内部各组也按列排列。
+          final clusterRect = tester.getRect(
+            find.byType(CanvasFloatingCluster),
+          );
+          final addDockRect = tester.getRect(find.byType(ProductionAddDock));
+          expect(clusterRect.height, greaterThan(clusterRect.width));
+          expect(clusterRect.right, lessThanOrEqualTo(addDockRect.left));
+          expect(clusterRect.top, greaterThanOrEqualTo(backRect.bottom));
+          expect(clusterRect.bottom, lessThanOrEqualTo(addDockRect.top));
+          expect(addDockRect.center.dx, closeTo(size.width / 2, 1));
+          expect(addDockRect.bottom, lessThanOrEqualTo(size.height - 34));
+          for (final label in [
+            'Fit to View',
+            'Undo',
+            'Redo',
+            'Import',
+            'Zoom options',
+          ]) {
+            final button = find.descendant(
+              of: find.byType(CanvasFloatingCluster),
+              matching: find.byTooltip(label),
+            );
+            expect(
+              tester.getCenter(button).dx,
+              closeTo(clusterRect.center.dx, 1),
+            );
+          }
+          expect(find.byTooltip('Add node').hitTestable(), findsOneWidget);
+
+          // Empty start tiles render cleanly without overflow and clear chrome.
+          expect(find.byType(CanvasEmptyStart), findsOneWidget);
+          final writePromptRect = tester.getRect(
+            find.byKey(const ValueKey('canvas-write-prompt')),
+          );
+          expect(writePromptRect.overlaps(clusterRect), isFalse);
+          expect(
+            tester
+                .getRect(find.byKey(const ValueKey('canvas-import-media')))
+                .overlaps(clusterRect),
+            isFalse,
+          );
+          expect(writePromptRect.top, greaterThanOrEqualTo(backRect.bottom));
+          expect(
+            writePromptRect.bottom,
+            lessThanOrEqualTo(addDockRect.top + 1),
+          );
+
+          // Adding a node via the portrait bottom-sheet menu works and stays upright.
+          await tester.tap(find.byTooltip('Add node'));
+          await tester.pumpAndSettle();
+          expect(find.byKey(const ValueKey('mobile-side-sheet')), findsNothing);
+          expect(find.byType(BottomSheet), findsOneWidget);
+          await tester.tap(find.widgetWithText(ListTile, 'Images'));
+          await tester.pumpAndSettle();
+          expect(find.byType(CanvasEmptyStart), findsNothing);
+          expect(
+            tester
+                .getRect(find.byType(ProductionNodeBar))
+                .overlaps(clusterRect),
+            isFalse,
+          );
+          expect(statusBarRequests, isEmpty);
+
+          // Opening composer in portrait uses a bottom sheet, not a left side sheet.
+          await tester.tap(
+            find.byKey(const ValueKey('production-open-composer')),
+          );
+          await tester.pumpAndSettle();
+          expect(find.byKey(const ValueKey('mobile-side-sheet')), findsNothing);
+          expect(find.byType(ProductionImageComposer), findsOneWidget);
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+          expect(find.byType(ProductionImageComposer), findsNothing);
+
+          await _setVideoDefaults(tester, landscape: false);
+          final defaults = (await db.screenplayDao.getRoot())!;
+          expect((defaults.ratio, defaults.resolution), ('9:16', '1080p'));
+          expect(defaults.styleId, PresetProductionStyle(preset.id).stored);
+          await tester.tap(find.byTooltip('Add node'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.widgetWithText(ListTile, 'Video'));
+          await tester.pumpAndSettle();
+          final clips = await db.select(db.productionClips).get();
+          final video = clips.singleWhere((clip) => clip.kind == 'video');
+          final image = clips.singleWhere((clip) => clip.kind == 'image');
+          expect((video.ratio, video.resolution), ('9:16', '1080p'));
+          expect((image.ratio, image.resolution), ('1:1', '1K'));
+
+          await tester.tap(find.byTooltip('Fit to View'));
+          await tester.pumpAndSettle();
+          final graph = tester
+              .widget<flow.NodeFlowEditor<String, String>>(
+                find.byType(flow.NodeFlowEditor<String, String>),
+              )
+              .controller;
+          for (final node in graph.nodes.values) {
+            final origin = graph.viewport
+                .toScreen(flow.GraphPosition(node.position.value))
+                .offset;
+            expect(origin.dx, greaterThanOrEqualTo(clusterRect.right));
+          }
+
+          // Opening 3D Director acquires landscape and releases it on return.
+          await tester.tap(find.byTooltip('Add node'));
+          await tester.pumpAndSettle();
+          final addDirector = find.widgetWithText(ListTile, '3D Director');
+          await tester.scrollUntilVisible(
+            addDirector,
+            120,
+            scrollable: find.descendant(
+              of: find.byType(BottomSheet),
+              matching: find.byType(Scrollable),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final importItem = find.widgetWithText(ListTile, 'Import');
+          await tester.ensureVisible(importItem);
+          await tester.pumpAndSettle();
+          final sheet = find.byType(BottomSheet);
+          double labelX(String label) => tester
+              .getTopLeft(
+                find.descendant(of: sheet, matching: find.text(label)),
+              )
+              .dx;
+          expect(labelX('Import'), closeTo(labelX('3D Director'), 1));
+          await tester.ensureVisible(addDirector);
+          await tester.pumpAndSettle();
+          await tester.tap(addDirector);
+          final viewport = find.byKey(
+            const ValueKey('portrait-director-viewport'),
+          );
+          final watch = Stopwatch()..start();
+          while (viewport.evaluate().isEmpty &&
+              watch.elapsed < const Duration(seconds: 5)) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 20)),
+            );
+            await tester.pump();
+          }
+          await tester.pumpAndSettle();
+          expect(viewport, findsOneWidget);
+          expect(statusBarRequests, [true]);
+
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+          expect(viewport, findsNothing);
+          expect(find.text('新画布'), findsOneWidget);
+          expect(find.text(preset.name), findsOneWidget);
+          expect(statusBarRequests, [true, false]);
+          expect(orientations.last, isEmpty);
+          expect(tester.takeException(), isNull);
+        } finally {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pumpAndSettle();
+          messenger.setMockMethodCallHandler(systemUi, null);
+          messenger.setMockMethodCallHandler(pathProvider, null);
+          await tester.runAsync(() async {
+            await db.close();
+            await app.close();
+            await root.delete(recursive: true);
+          });
+        }
+      },
+    );
+  }
 }
 
 class _ImagePicker extends FileSelectorPlatform {

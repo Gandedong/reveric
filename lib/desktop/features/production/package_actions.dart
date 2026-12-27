@@ -27,9 +27,8 @@ import '../../../shared/models/novel.dart';
 import '../../../shared/models/work_ref.dart';
 import '../../../shared/providers/novel_providers.dart';
 import '../../../shared/providers/production_media.dart';
-import '../../../shared/providers/storyboard.dart';
+import '../../../shared/providers/production_canvas.dart';
 import '../../../shared/services/production/canvas_package.dart';
-import '../../../shared/services/production/canvas_service.dart';
 import '../../../shared/theme/theme.dart';
 import '../../pages/workspace_editor_page.dart';
 import 'canvas_package_file.dart';
@@ -149,29 +148,18 @@ Future<void> _runCanvasImport(
 
 Future<void> exportCanvasFromShelf(BuildContext context, Novel novel) async {
   final messenger = ScaffoldMessenger.of(context);
-  final databasePath = novel.contentDatabasePath;
-  if (databasePath == null || databasePath.isEmpty) {
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(context.t(LocaleKeys.productionExportCanvasFailed)),
-      ),
-    );
-    return;
-  }
   final title = novel.title.trim().isEmpty
       ? context.t(LocaleKeys.libraryDefaultCanvasTitle)
       : novel.title.trim();
   final container = ProviderScope.containerOf(context);
-  final service = ProductionCanvasService(
-    container.read(storyboardServiceProvider(databasePath, novelId: novel.id)),
-    container.read(mediaLibraryServiceProvider),
-    novel.id,
-  );
   final result = await showRevericDialog<_CanvasExportOutcome>(
     context: context,
     barrierDismissible: false,
     builder: (_) => _CanvasExportProgressDialog(
       run: (report) async {
+        final service = await container.read(
+          productionCanvasServiceProvider(localWorkRef(novel.id)).future,
+        );
         final canvas = await service.ensureCanvas('');
         final file = await const ProductionCanvasPackageOrchestrator()
             .exportToFile(

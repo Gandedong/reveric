@@ -9,14 +9,30 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "112.0.0"
+  a2ui_agent:
+    dependency: "direct main"
+    description:
+      name: a2ui_agent
+      sha256: a6150f2df35fc8da786b29cff31975b4f3572f1e8d4203756145d52103227711
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.8.0"
   a2ui_core:
     dependency: "direct main"
     description:
       name: a2ui_core
-      sha256: "1067c6964267a381b666154b10c734528dd8ada369a7de3da4aee587af762e38"
+      sha256: "13aa13087acf85692da3e0a3ed1318cb12571dc9cff2f54e96b4c068e194955d"
       url: "https://pub.dev"
     source: hosted
-    version: "0.4.0"
+    version: "0.12.0"
+  a2ui_flutter:
+    dependency: "direct main"
+    description:
+      name: a2ui_flutter
+      sha256: d8dae6dbcd40d8dc5e8a051017e96a09d80b8abe40c8fffb6167044fca507997
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.8.0"
   adb:
     dependency: transitive
     description:
@@ -56,6 +72,14 @@ packages:
       relative: true
     source: path
     version: "6.0.0"
+  antlr4:
+    dependency: transitive
+    description:
+      name: antlr4
+      sha256: "752b4a6e4ad97953652a2b2bbf5377f46c94b579d3372b50080c7e5858234a05"
+      url: "https://pub.dev"
+    source: hosted
+    version: "4.13.2"
   app_links:
     dependency: "direct main"
     description:
@@ -2130,6 +2154,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.13.0"
+  video_player_avfoundation:
+    dependency: transitive
+    description:
+      name: video_player_avfoundation
+      sha256: "9338f3ec22774f88146b22f13273a446719b1da010fd200c4d1d97802156ac58"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.9.7"
   video_player_platform_interface:
     dependency: transitive
     description:

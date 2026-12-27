@@ -10,6 +10,7 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:reveric/shared/agent/tool_approval.dart';
 import 'package:reveric/shared/database/app_database.dart';
 import 'package:reveric/shared/database/novel_content_database.dart';
@@ -102,6 +103,7 @@ void main() {
         readNovel: app.novelDao.get,
       ),
       workId: 'work',
+      supportsImageInput: true,
       sessionId: 'owner',
       operationHost: ToolOperationHost(operations),
 
@@ -178,12 +180,12 @@ void main() {
     'blocked actions and unknown actions never reach their handlers',
     () async {
       const blocked = {
-        'files': ['view-image'],
-        'assets': ['view-image', 'visualize_audio', 'listen_audio'],
-        'ffmpeg': ['frames', 'visualize_audio', 'listen_audio'],
+        'images': ['view'],
+        'audios': ['visualize', 'listen'],
+        'videos': ['frames', 'visualize', 'watch'],
         'stagings': ['frames'],
         'editing': ['frames', 'visualize_audio', 'listen_audio'],
-        'map': ['draft'],
+        'maps': ['draft'],
         'notify': ['progress', 'question', 'complete', 'error'],
       };
       for (final entry in blocked.entries) {
@@ -241,7 +243,7 @@ void main() {
       for (final forbidden in [
         'account:',
         'notify:',
-        'map:',
+        'maps:',
         'view-image',
         'frames',
       ]) {
@@ -253,8 +255,11 @@ void main() {
           'editing: list, read, create, duplicate, apply, undo, redo, preview, export, cleanup',
         ),
       );
-      expect(help, contains('read-video-metadata'));
+      expect(help, contains('videos: metadata, inspect'));
+      expect(help, contains('images: inspect'));
+      expect(help, contains('audios: metadata, inspect'));
       expect(help, contains('capture-frame'));
+      expect(help, contains('read, read-collection, read-object'));
       for (final group in [
         'files',
         'assets',
@@ -262,12 +267,18 @@ void main() {
         'editing',
         'ffmpeg',
         'account',
-        'map',
+        'maps',
         'notify',
       ]) {
         final text =
             (await run({'command': alias, 'subcommand': group}))['output']
                 as String;
+        final reversed = await run({'command': group, 'subcommand': 'help'});
+        expect(reversed['ok'], isTrue, reason: group);
+        expect(
+          (reversed['output'] as String).split('\n[exit:').first,
+          text.split('\n[exit:').first,
+        );
         expect(text, isNot(contains('view-image')));
         expect(text, isNot(contains('visualize_audio')));
         expect(text, isNot(contains('listen_audio')));
@@ -743,13 +754,7 @@ void main() {
   test(
     'file reading commands reject unknown options before starting an operation',
     () async {
-      for (final action in [
-        'read-text',
-        'grep',
-        'view-image',
-        'read-video-metadata',
-        'read-audio-metadata',
-      ]) {
+      for (final action in ['read-text', 'grep']) {
         final result = await run({
           'command': 'files',
           'subcommand': action,
@@ -766,6 +771,28 @@ void main() {
     },
   );
 
+  test(
+    'script inspects image dimensions without delivering any image data',
+    () async {
+      final work = await Directory(
+        '${root.path}/file_workspaces/work',
+      ).create(recursive: true);
+      await File(
+        '${work.path}/样本.png',
+      ).writeAsBytes(img.encodePng(img.Image(width: 15, height: 23)));
+      final reply = await run({
+        'command': 'images',
+        'subcommand': 'inspect',
+        'options': {'path': '样本.png'},
+      });
+      expect(reply['ok'], true, reason: '$reply');
+      final info = reply['result'] as Map;
+      expect((info['width'], info['height'], info['format']), (15, 23, 'png'));
+      expect(info, isNot(contains('content')));
+      expect(await Directory('${work.path}/sessions').exists(), false);
+    },
+  );
+
   test('each file action rejects mismatched media before reading', () async {
     await permissions.setRule(
       'files.read',
@@ -773,20 +800,21 @@ void main() {
       ToolPermissionDecision.allow,
     );
     for (final sample in [
-      ('read-text', 'png'),
-      ('grep', 'png'),
-      ('view-image', 'txt'),
-      ('read-video-metadata', 'txt'),
-      ('read-audio-metadata', 'mp4'),
+      ('files', 'read-text', 'png'),
+      ('files', 'grep', 'png'),
+      ('images', 'view', 'txt'),
+      ('images', 'inspect', 'txt'),
+      ('videos', 'metadata', 'txt'),
+      ('audios', 'metadata', 'mp4'),
     ]) {
-      final file = File('${root.path}/sample.${sample.$2}');
+      final file = File('${root.path}/sample.${sample.$3}');
       await file.writeAsString('not the requested media');
       final result = await run({
-        'command': 'files',
-        'subcommand': sample.$1,
+        'command': sample.$1,
+        'subcommand': sample.$2,
         'options': {
           'path': file.path,
-          if (sample.$1 == 'grep') 'pattern': 'not',
+          if (sample.$2 == 'grep') 'pattern': 'not',
         },
       }, direct: true);
       expect(result['ok'], false, reason: '$sample: $result');

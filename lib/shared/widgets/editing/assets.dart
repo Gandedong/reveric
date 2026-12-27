@@ -21,16 +21,16 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import '../../components/reveric_button.dart';
 import '../../components/reveric_icon_button.dart';
 import '../../components/reveric_more_menu_button.dart';
-import '../../components/reveric_segmented_control.dart';
 import '../../models/work_ref.dart';
-import '../../database/app_database.dart' show AssetMediaSummary;
+import '../../models/optional.dart';
+import '../../models/production/library_asset.dart';
+import '../production/asset_thumbnail.dart';
 import '../../localization/app_localization.dart';
 import '../../localization/locale_keys.dart';
 import '../../providers/production_media.dart';
 import '../../providers/screenplay_providers.dart';
 import '../../providers/storyboard.dart';
 import '../../services/production/ffmpeg_runner.dart';
-import '../../services/production/media_file.dart';
 import '../../theme/theme.dart';
 import '../production/library_menu_item.dart';
 import 'controller.dart';
@@ -38,7 +38,6 @@ import 'host.dart';
 import '../../services/editing/service.dart';
 import '../../database/novel_content_database.dart';
 import '../../models/screenplay.dart';
-import 'inspector.dart';
 import 'support.dart';
 
 class EditingAssets extends HookConsumerWidget {
@@ -54,15 +53,23 @@ class EditingAssets extends HookConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final novelId = host.novelId!;
-    final path = host.databasePath!;
     final episodeId = host.episodeId;
     final colors = RevericTheme.colorsOf(context);
     final typo = RevericTheme.typographyOf(context);
-    final assets = ref.watch(mediaAssetsProvider).value ?? const [];
+    final assets =
+        ref.watch(mediaAssetsProvider(localWorkRef(novelId))).value ?? const [];
     final adoptedById = {for (final asset in assets) asset.id: asset};
     final shots = episodeId == null
         ? const <ProductionClipRow>[]
-        : ref.watch(storyboardShotsProvider(path, episodeId)).value ?? const [];
+        : ref
+                  .watch(
+                    storyboardShotsProvider((
+                      work: localWorkRef(novelId),
+                      episodeId: episodeId,
+                    )),
+                  )
+                  .value ??
+              const [];
     final scenes = episodeId == null
         ? const <ScreenplaySceneSummary>[]
         : ref
@@ -97,7 +104,6 @@ class EditingAssets extends HookConsumerWidget {
       }
       return null;
     }, [replaceFor]);
-    final library = controller.session.projects.library;
     final doc = controller.doc;
     final used = <String, int>{};
     for (final c in doc.clips) {
@@ -135,17 +141,20 @@ class EditingAssets extends HookConsumerWidget {
       final canReplace =
           replaceFor != null &&
           (media.type == 'video' || media.type == 'image');
-      final asset = adoptedById[media.assetId];
-      final libraryItem = asset == null || asset.isProtectedBuiltin
+      final asset = adoptedById[media.assetId]!;
+      final libraryItem = asset.isProtectedBuiltin
           ? null
           : assetLibraryMenuItem(
               context,
-              asset: asset,
+              inLibrary: asset.inLibrary,
               onToggle: () => act(
-                () => library.database.assetDao.setInLibrary(
-                  asset.id,
-                  !asset.inLibrary,
-                ),
+                () => ref
+                    .read(assetCommandsProvider(asset.ref.source))
+                    .update(
+                      asset.ref,
+                      ownerId: asset.novelId,
+                      inLibrary: Optional.present(!asset.inLibrary),
+                    ),
               ),
             );
       final primary = canReplace
@@ -167,7 +176,7 @@ class EditingAssets extends HookConsumerWidget {
         media: media,
         tile: tile,
         touch: touch,
-        thumbPath: library.resolvePath(media.path),
+        asset: asset,
         subtitle: [
           ?subtitle,
           if (count != null)
@@ -195,16 +204,30 @@ class EditingAssets extends HookConsumerWidget {
       );
     }
 
-    Widget section(String label) => Padding(
+    Widget section(String label, {int? count}) => Padding(
       padding: const EdgeInsets.fromLTRB(
         RevericSpacing.xs,
         RevericSpacing.md,
         RevericSpacing.xs,
         RevericSpacing.xs,
       ),
-      child: Text(
-        label,
-        style: typo.uiTinySemibold.copyWith(color: colors.textSubtle),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: typo.uiTinySemibold.copyWith(color: colors.textMuted),
+            ),
+          ),
+          if (count != null)
+            Text(
+              '$count',
+              style: typo.uiTiny.copyWith(
+                color: colors.textSubtle,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+        ],
       ),
     );
 
@@ -239,12 +262,8 @@ class EditingAssets extends HookConsumerWidget {
     };
     List<EditingMedia> of(String type) => [
       for (final a in assets)
-        if (a.path != null &&
-            a.inLibrary &&
-            (a.novelId == null || a.novelId == novelId) &&
-            !adoptedIds.contains(a.id) &&
-            productionMediaFormat(a.path!)?.$1 == type)
-          EditingMedia(assetId: a.id, path: a.path!, type: type, name: a.name),
+        if (a.inLibrary && !adoptedIds.contains(a.id) && a.type == type)
+          EditingMedia(assetId: a.id, type: type, name: a.name),
     ];
     final others = of('video');
     final replacing = replaceFor == null
@@ -257,10 +276,10 @@ class EditingAssets extends HookConsumerWidget {
         if (replacing != null)
           Container(
             margin: const EdgeInsets.fromLTRB(
-              RevericSpacing.lg,
-              0,
-              RevericSpacing.lg,
+              RevericSpacing.md,
               RevericSpacing.sm,
+              RevericSpacing.md,
+              RevericSpacing.xs,
             ),
             padding: const EdgeInsets.fromLTRB(RevericSpacing.md, 2, 2, 2),
             decoration: BoxDecoration(
@@ -297,47 +316,29 @@ class EditingAssets extends HookConsumerWidget {
               ],
             ),
           ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            RevericSpacing.lg,
-            0,
-            RevericSpacing.lg,
-            RevericSpacing.xs,
-          ),
-          child: RevericSegmentedControl<String>(
-            selected: filter.value,
-            segments: [
-              RevericSegment(
-                value: 'video',
-                label: context.t(LocaleKeys.editingFilterVideo),
-              ),
-              RevericSegment(
-                value: 'image',
-                label: context.t(LocaleKeys.editingFilterImage),
-              ),
-              RevericSegment(
-                value: 'audio',
-                label: context.t(LocaleKeys.editingFilterAudio),
-              ),
-            ],
-            onChanged: (v) => filter.value = v,
-          ),
+        _MediaCategoryTabs(
+          selected: filter.value,
+          touch: touch,
+          onChanged: (v) => filter.value = v,
         ),
         Expanded(
           child: ListView(
             padding: const EdgeInsets.fromLTRB(
               RevericSpacing.sm,
-              0,
+              RevericSpacing.xs,
               RevericSpacing.sm,
               RevericSpacing.lg,
             ),
             children: [
               if (filter.value == 'video') ...[
-                section(context.t(LocaleKeys.editingAdoptedSegments)),
+                section(
+                  context.t(LocaleKeys.editingAdoptedSegments),
+                  count: segments.length,
+                ),
                 if (canvasClips.hasError)
                   Text(context.t(LocaleKeys.commonLoadFailed)),
                 for (final s in segments)
-                  if (adoptedById[s.assetId]?.path == null)
+                  if (adoptedById[s.assetId] == null)
                     _PendingItem(
                       title: s.number == null
                           ? s.title
@@ -347,7 +348,6 @@ class EditingAssets extends HookConsumerWidget {
                     item(
                       EditingMedia(
                         assetId: s.assetId!,
-                        path: adoptedById[s.assetId]!.path!,
                         type: 'video',
                         name: s.title,
                         productionClipId: s.clipId,
@@ -360,37 +360,62 @@ class EditingAssets extends HookConsumerWidget {
                             ),
                     ),
                 if (others.isNotEmpty) ...[
-                  section(context.t(LocaleKeys.editingOtherVideos)),
+                  section(
+                    context.t(LocaleKeys.editingOtherVideos),
+                    count: others.length,
+                  ),
                   for (final m in others) item(m),
                 ],
-              ] else if (filter.value == 'image')
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    const gap = RevericSpacing.sm;
-                    final width = (constraints.maxWidth - gap) / 2;
-                    return Wrap(
-                      spacing: gap,
-                      runSpacing: gap,
-                      children: [
-                        for (final m in of('image'))
-                          SizedBox(width: width, child: item(m, tile: true)),
-                      ],
-                    );
-                  },
-                )
-              else
-                for (final m in of(filter.value)) item(m),
+                if (segments.isEmpty && others.isEmpty && !canvasClips.hasError)
+                  _EmptyBinBox(
+                    icon: RevericIcons.movie_outlined,
+                    message: context.t(LocaleKeys.editingDragHint),
+                  ),
+              ] else if (filter.value == 'image') ...[
+                if (of('image').isEmpty)
+                  _EmptyBinBox(
+                    icon: RevericIcons.image_outlined,
+                    message: context.t(LocaleKeys.editingDragHint),
+                  )
+                else
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      const gap = RevericSpacing.sm;
+                      final width = (constraints.maxWidth - gap) / 2;
+                      final images = of('image');
+                      return Wrap(
+                        spacing: gap,
+                        runSpacing: gap,
+                        children: [
+                          for (final m in images)
+                            SizedBox(width: width, child: item(m, tile: true)),
+                        ],
+                      );
+                    },
+                  ),
+              ] else ...[
+                if (of(filter.value).isEmpty)
+                  _EmptyBinBox(
+                    icon: RevericIcons.music_notes,
+                    message: context.t(LocaleKeys.editingDragHint),
+                  )
+                else
+                  for (final m in of(filter.value)) item(m),
+              ],
             ],
           ),
         ),
         Container(
           padding: const EdgeInsets.all(RevericSpacing.md),
           decoration: BoxDecoration(
-            border: Border(top: BorderSide(color: colors.border)),
+            border: Border(top: BorderSide(color: colors.borderSubtle)),
           ),
           child: RevericButton.secondary(
             label: context.t(LocaleKeys.commonImport),
             icon: RevericIcons.upload,
+            size: touch
+                ? RevericButtonSize.standard
+                : RevericButtonSize.compact,
             onPressed: busy.value ? null : () => act(import),
           ),
         ),
@@ -403,7 +428,7 @@ class EditingAssets extends HookConsumerWidget {
 class _BinItem extends HookWidget {
   const _BinItem({
     required this.media,
-    required this.thumbPath,
+    required this.asset,
     this.subtitle = '',
     this.action,
     this.tile = false,
@@ -414,7 +439,7 @@ class _BinItem extends HookWidget {
   /// 网格格子：上方 16:9 缩略图、下方名称，操作浮在缩略图右上角。
   final bool tile;
   final bool touch;
-  final String? thumbPath;
+  final LibraryAsset asset;
   final String subtitle;
   final Widget? action;
   @override
@@ -437,10 +462,9 @@ class _BinItem extends HookWidget {
             child: LayoutBuilder(
               builder: (context, constraints) => Stack(
                 children: [
-                  EditingMediaThumb(
-                    path: thumbPath,
-                    type: m.type,
+                  SizedBox.fromSize(
                     size: constraints.biggest,
+                    child: AssetLibraryThumbnail(asset: asset),
                   ),
                   if (action != null)
                     Positioned(
@@ -490,10 +514,10 @@ class _BinItem extends HookWidget {
       ),
       child: Row(
         children: [
-          EditingMediaThumb(
-            path: thumbPath,
-            type: m.type,
-            size: const Size(48, 27),
+          SizedBox(
+            width: 48,
+            height: 27,
+            child: AssetLibraryThumbnail(asset: asset),
           ),
           const SizedBox(width: RevericSpacing.sm),
           Expanded(
@@ -545,6 +569,146 @@ class _BinItem extends HookWidget {
           ),
           child: item,
         ),
+      ),
+    );
+  }
+}
+
+/// 顶部图标 + 标签分类条，带底部高亮指示条。
+class _MediaCategoryTabs extends StatelessWidget {
+  const _MediaCategoryTabs({
+    required this.selected,
+    required this.touch,
+    required this.onChanged,
+  });
+  final String selected;
+  final bool touch;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = RevericTheme.colorsOf(context);
+    final typo = RevericTheme.typographyOf(context);
+    final tabs = [
+      (
+        value: 'video',
+        icon: RevericIcons.movie_outlined,
+        label: context.t(LocaleKeys.editingFilterVideo),
+      ),
+      (
+        value: 'image',
+        icon: RevericIcons.image_outlined,
+        label: context.t(LocaleKeys.editingFilterImage),
+      ),
+      (
+        value: 'audio',
+        icon: RevericIcons.music_notes,
+        label: context.t(LocaleKeys.editingFilterAudio),
+      ),
+    ];
+    return Container(
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: colors.borderSubtle)),
+      ),
+      child: Row(
+        children: [
+          for (final tab in tabs)
+            Expanded(
+              child: InkWell(
+                onTap: () => onChanged(tab.value),
+                child: SizedBox(
+                  height: touch ? RevericSizes.touchTargetSize : 46,
+                  child: Stack(
+                    children: [
+                      Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            RevericIcon(
+                              tab.icon,
+                              size: 15,
+                              color: selected == tab.value
+                                  ? colors.textPrimary
+                                  : colors.textMuted,
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              tab.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style:
+                                  (selected == tab.value
+                                          ? typo.uiTinySemibold
+                                          : typo.uiTiny)
+                                      .copyWith(
+                                        color: selected == tab.value
+                                            ? colors.textPrimary
+                                            : colors.textMuted,
+                                      ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Positioned(
+                        left: RevericSpacing.lg,
+                        right: RevericSpacing.lg,
+                        bottom: 0,
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          height: 2,
+                          decoration: BoxDecoration(
+                            color: selected == tab.value
+                                ? colors.accent
+                                : Colors.transparent,
+                            borderRadius: const BorderRadius.vertical(
+                              top: Radius.circular(2),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 空分类占位盒。
+class _EmptyBinBox extends StatelessWidget {
+  const _EmptyBinBox({required this.icon, required this.message});
+  final String icon;
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = RevericTheme.colorsOf(context);
+    final typo = RevericTheme.typographyOf(context);
+    return Container(
+      margin: const EdgeInsets.only(top: RevericSpacing.md),
+      padding: const EdgeInsets.symmetric(
+        horizontal: RevericSpacing.lg,
+        vertical: RevericSpacing.x3l,
+      ),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainer.withValues(alpha: .6),
+        border: Border.all(color: colors.borderSubtle),
+        borderRadius: BorderRadius.circular(RevericRadius.large),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          RevericIcon(icon, size: 18, color: colors.textSubtle),
+          const SizedBox(height: RevericSpacing.sm),
+          Text(
+            message,
+            textAlign: TextAlign.center,
+            style: typo.uiTiny.copyWith(color: colors.textMuted),
+          ),
+        ],
       ),
     );
   }

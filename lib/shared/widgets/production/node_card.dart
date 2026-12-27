@@ -22,9 +22,10 @@
 //   .agents/rules/hooks.md
 //   .agents/rules/design-system.md
 
+import 'history_region.dart';
+import '../../providers/production_canvas.dart';
 import 'dart:io';
 import 'dart:math' as math;
-import 'package:drift/drift.dart' show BooleanExpressionOperators;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
@@ -32,12 +33,12 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import '../../components/reveric_button.dart';
 import '../../database/app_database.dart' show AssetRow;
 import '../../database/novel_content_database.dart';
+import '../../providers/storyboard.dart';
 import '../../localization/app_localization.dart';
 import '../../localization/locale_keys.dart';
 import '../../logger/app_logger.dart';
 import '../../models/director/document.dart';
-export '../../models/production/group_layout.dart'
-    show productionAspect;
+export '../../models/production/group_layout.dart' show productionAspect;
 import '../../models/storyboard/prompt.dart';
 import '../../providers/production_media.dart';
 import '../../services/director/file_output.dart';
@@ -171,40 +172,23 @@ class ProductionNodeCard extends HookWidget {
       useMemoized(
         () => node.clipId == null
             ? const Stream<ProductionClipRow?>.empty()
-            : (service.db.select(service.db.productionClips)..where(
-                    (t) =>
-                        t.id.equals(node.clipId!) &
-                        t.deletedAt.equals(notDeletedSentinel),
-                  ))
-                  .watchSingleOrNull(),
+            : service.clipQueries.watchClip(service.clipRef(node.clipId!)),
         [service, node.clipId],
       ),
+      preserveState: false,
     ).data;
+    final target = service.canvasRef(node.canvasId);
+    final queries = ProductionHistoryScope.queriesFor(context, service);
     final staging = useStream(
       useMemoized(
         () => node.stagingId == null
             ? const Stream<VideoStagingRow?>.empty()
-            : (service.db.select(service.db.videoStagings)
-                    ..where((t) => t.id.equals(node.stagingId!)))
-                  .watchSingleOrNull(),
-        [service, node.stagingId],
+            : queries.watchStaging(target, node.stagingId!),
+        [queries, target, node.stagingId],
       ),
+      preserveState: false,
     ).data;
-    final media = useStream(
-      useMemoized(
-        () => node.mediaAssetId == null
-            ? const Stream<String?>.empty()
-            : service.library.database.assetDao
-                  .watchAssets(novelId: service.novelId)
-                  .map(
-                    (assets) => assets
-                        .where((a) => a.id == node.mediaAssetId)
-                        .firstOrNull
-                        ?.type,
-                  ),
-        [service, node.mediaAssetId],
-      ),
-    ).data;
+    final media = useProductionAsset(service, node.mediaAssetId)?.type;
     final titleEditing = useListenableSelector(
       textTitle?.editing,
       () => textTitle?.editing.value == node.id,
@@ -213,14 +197,10 @@ class ProductionNodeCard extends HookWidget {
       useMemoized(
         () => node.editingId == null
             ? const Stream<VideoEditingRow?>.empty()
-            : (service.db.select(service.db.videoEditings)..where(
-                    (t) =>
-                        t.id.equals(node.editingId!) &
-                        t.deletedAt.equals(notDeletedSentinel),
-                  ))
-                  .watchSingleOrNull(),
-        [service, node.editingId],
+            : queries.watchEditing(target, node.editingId!),
+        [queries, target, node.editingId],
       ),
+      preserveState: false,
     );
     final ports = productionNodePorts(node, derived: fromDirector || derived);
     final radius = BorderRadius.circular(
@@ -589,7 +569,14 @@ class _NodeHeader extends StatelessWidget {
             const SizedBox.shrink()
           else ...[
             if (segmentLabel != null) ...[
-              Text(segmentLabel!, maxLines: 1, style: muted),
+              Flexible(
+                child: Text(
+                  segmentLabel!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: muted,
+                ),
+              ),
               if (name.isNotEmpty) const SizedBox(width: RevericSpacing.xs),
             ],
             if (name.isNotEmpty)
@@ -604,7 +591,14 @@ class _NodeHeader extends StatelessWidget {
                 ),
               )
             else if (segmentLabel == null)
-              Text(context.t(type), maxLines: 1, style: muted),
+              Flexible(
+                child: Text(
+                  context.t(type),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: muted,
+                ),
+              ),
             ?certification,
           ],
         ],
@@ -655,7 +649,7 @@ class _VideoBody extends StatelessWidget {
 }
 
 /// 生成节点的卡片内容：画面铺满，任务反馈叠在画面上（生成中盖住画面，其余在左下角）。
-class ProductionNodeFrame extends StatelessWidget {
+class ProductionNodeFrame extends HookWidget {
   const ProductionNodeFrame({
     super.key,
     required this.service,
@@ -669,15 +663,14 @@ class ProductionNodeFrame extends StatelessWidget {
   final ProductionTaskActions? taskActions;
   @override
   Widget build(BuildContext context) {
+    final clipTasks = useMemoized(() => service.clipTasks, [service]);
     return Stack(
       fit: StackFit.expand,
       children: [
         frame,
         Positioned.fill(
           child: ProductionTaskStatus(
-            shots: service.shots,
-            database: service.library.database,
-            novelId: service.novelId,
+            access: clipTasks,
             clipId: node.clipId!,
             actions: taskActions,
             compact: true,
@@ -778,7 +771,8 @@ class ProductionAdoptedFrame extends HookWidget {
   Widget build(BuildContext context) {
     final colors = RevericTheme.colorsOf(context);
     final radius = BorderRadius.circular(borderRadius);
-    final filePath = useProductionAsset(service, assetId)?.path;
+    final asset = useProductionAsset(service, assetId);
+    final filePath = asset?.path;
     if (filePath == null) {
       final empty = _EmptyFrame(
         service: service,
@@ -808,7 +802,7 @@ class ProductionAdoptedFrame extends HookWidget {
             ProductionPanoramaNode(
               service: service,
               node: node!,
-              path: filePath,
+              asset: asset!,
               selected: playing ?? false,
               readOnly: readOnly,
             )
@@ -1096,18 +1090,7 @@ class _MediaBody extends HookWidget {
   final bool readOnly;
   @override
   Widget build(BuildContext context) {
-    final result = useStream(
-      useMemoized(
-        () => service.library.database.assetDao
-            .watchAssets(novelId: service.novelId)
-            .map(
-              (assets) =>
-                  assets.where((a) => a.id == node.mediaAssetId).firstOrNull,
-            ),
-        [service, node.mediaAssetId],
-      ),
-    );
-    final asset = result.hasError ? null : result.data;
+    final asset = useProductionAsset(service, node.mediaAssetId);
     if (asset == null) {
       return Center(child: Text(context.t(LocaleKeys.productionFileMissing)));
     }
@@ -1131,7 +1114,7 @@ class _MediaBody extends HookWidget {
       return ProductionPanoramaNode(
         service: service,
         node: node,
-        path: asset.path!,
+        asset: asset,
         selected: selected,
         readOnly: readOnly,
       );

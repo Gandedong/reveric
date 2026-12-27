@@ -29,6 +29,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:reveric/desktop/features/production/canvas_work.dart';
 import 'package:reveric/shared/widgets/production/text_composer.dart';
 import 'package:reveric/shared/components/reveric_dialog.dart';
+import 'package:reveric/shared/components/reveric_select.dart';
 import 'package:reveric/shared/widgets/production/node_title.dart';
 import 'package:reveric/shared/widgets/md/reveric_markdown_editor.dart';
 import 'package:reveric/desktop/widgets/ai/chat/panel.dart';
@@ -182,12 +183,10 @@ void main() {
       await tester.pump();
       expect(progress, findsOneWidget);
       expect(tester.getTopLeft(import), importPosition);
-      for (
-        var i = 0;
-        i < 100 &&
-            (import.evaluate().isNotEmpty || progress.evaluate().isNotEmpty);
-        i++
-      ) {
+      // 导入经过真实文件 IO，等待进度条消失和节点挂载，避免按固定帧数推断完成。
+      final importing = Stopwatch()..start();
+      while ((import.evaluate().isNotEmpty || progress.evaluate().isNotEmpty) &&
+          importing.elapsed < const Duration(seconds: 5)) {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 10)),
         );
@@ -201,6 +200,96 @@ void main() {
       expect(ordered.map((node) => node.title), ['第一张.png', '第二张.png']);
       expect(ordered.first.y, ordered.last.y);
       expect(tester.takeException(), isNull);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      await db.close();
+      await app.close();
+    }
+  });
+
+  testWidgets('switching to a custom video keeps audio visible and editable', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final app = AppDatabase.forTest(NativeDatabase.memory());
+    final db = NovelContentDatabase.forTest(NativeDatabase.memory());
+    try {
+      await ScreenplayService(db).createCanvasStructure();
+      await app.novelDao.create(
+        id: 'audio-choice',
+        title: 'Audio choice',
+        description: '',
+        contentKind: contentKindCanvas,
+        contentDatabasePath: db.filePath,
+      );
+      await app
+          .into(app.aiProviders)
+          .insert(
+            AiProvidersCompanion.insert(
+              id: 'video',
+              name: 'Video',
+              type: 'qwen',
+              enabled: const Value(true),
+              apiKey: const Value('test-only'),
+              videoModels: const Value(['wan3.0-video', 'custom-video']),
+            ),
+          );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(app),
+            appSettingsDatabaseProvider.overrideWithValue(app),
+            novelContentDatabaseProvider(db.filePath).overrideWithValue(db),
+          ],
+          child: directorTestApp(
+            const WorkspaceEditorPage(novelId: 'audio-choice'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('canvas-write-prompt')));
+      await tester.pumpAndSettle();
+      final picker = find.byType(RevericSelect<(String, String)>);
+      Future<void> selectModel(String model) async {
+        final select = tester.widget<RevericSelect<(String, String)>>(picker);
+        expect(
+          select.items.map((item) => item.value),
+          contains(('video', model)),
+        );
+        select.onChanged(('video', model));
+        await tester.pumpAndSettle();
+      }
+
+      final pill = find.byType(ProductionSpecPill);
+      await selectModel('wan3.0-video');
+      expect(tester.widget<ProductionSpecPill>(pill).audio, true);
+      tester.widget<ProductionSpecPill>(pill).onAudio!(false);
+      await tester.pumpAndSettle();
+      await selectModel('custom-video');
+      expect(tester.widget<ProductionSpecPill>(pill).audio, false);
+      await tester.tap(pill);
+      await tester.pumpAndSettle();
+      for (final (label, expected) in [
+        ('Audio on', true),
+        ('Audio off', false),
+        ('Default', null),
+      ]) {
+        await tester.tap(
+          find.descendant(
+            of: find.byType(ProductionSpecPanel),
+            matching: find.text(label),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 650));
+        await tester.pumpAndSettle();
+        expect(tester.widget<ProductionSpecPill>(pill).audio, expected);
+        final clip = await db.select(db.productionClips).getSingle();
+        expect(clip.modelId, 'custom-video');
+        expect(clip.generateAudio, expected);
+      }
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
@@ -1313,6 +1402,34 @@ void main() {
             expect(style.overlaps(captionButtons), isFalse);
             expect(specs.right, lessThanOrEqualTo(captionButtons.left));
           }
+          await tester.tap(find.byType(ProductionSpecChip));
+          await tester.pumpAndSettle();
+          for (final label in ['9:16', '1080P']) {
+            await tester.tap(
+              find.descendant(
+                of: find.byType(ProductionSpecPanel),
+                matching: find.text(label),
+              ),
+            );
+            await tester.pumpAndSettle();
+          }
+          final defaults = (await db.screenplayDao.getRoot())!;
+          expect((defaults.ratio, defaults.resolution), ('9:16', '1080p'));
+          await tester.tapAt(specs.center);
+          await tester.pumpAndSettle();
+          expect(find.byType(ProductionSpecPanel), findsNothing);
+          final chip = find.byType(ProductionSpecChip);
+          for (final label in ['9:16', '1080P']) {
+            expect(
+              find.descendant(of: chip, matching: find.textContaining(label)),
+              findsOneWidget,
+            );
+          }
+          expect(tester.getRect(chip).right, lessThanOrEqualTo(specs.right));
+          expect(
+            find.byType(ProductionScreenplayStyle).hitTestable(),
+            findsOneWidget,
+          );
           await app.novelDao.create(
             id: 'taken',
             title: 'Taken',

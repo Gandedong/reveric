@@ -1,8 +1,8 @@
 <div align="center">
 
-# Reveric | 幻界
+# Reveric（幻界）| AI ショートドラマ・漫劇・小説デスクトップ制作スタジオ
 
-### 作品全体を理解する AI ネイティブのデスクトップ スタジオ。最初の章から最終カットまで
+### ローカルファースト＆エージェントネイティブ：小説・脚本・無限キャンバス絵コンテ・3D プリビズからマルチトラック編集・書き出しまで
 
 <p align="center">
   <a href="https://qm.qq.com/q/Ap8pfOWHDO"><img src="https://img.shields.io/badge/QQ%20Group-924148054-12B7F5?style=for-the-badge&logo=qq&logoColor=white&labelColor=0E7FC9" alt="QQ グループに参加" height="40"></a>
@@ -33,19 +33,41 @@ Revericを支援してくださるスポンサーの皆さまに感謝します�
 
 <table width="100%">
   <tr>
-    <td width="33.3%" align="center" valign="top">
+    <td width="50%" align="center" valign="top">
+      <a href="https://modelgo.ai/?utm_source=reveric&utm_medium=sponsorship&utm_content=readme&campaign_id=reveric&ad_group_id=readme">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset=".github/images/modelgo-logo-white.svg"/>
+          <source media="(prefers-color-scheme: light)" srcset=".github/images/modelgo-logo.svg"/>
+          <img src=".github/images/modelgo-logo.svg" alt="ModelGo" height="60"/>
+        </picture>
+        <br/>
+        <strong>ModelGo · AI モデル統合プラットフォーム</strong>
+      </a>
+      <p align="left">1 つの API キーで <strong>Claude・GPT・Gemini・DeepSeek</strong> や最新の画像・音声・動画モデルを呼び出せるワンストップ統合基盤。24 時間 365 日の技術サポート、リクエスト単位の課金明細、可視化ダッシュボードと予算上限管理を備えています。</p>
+      <p align="left">🎁 <a href="https://modelgo.ai/?utm_source=reveric&utm_medium=sponsorship&utm_content=readme&campaign_id=reveric&ad_group_id=readme">専用リンクから登録</a>で、<strong>Seedance 66% OFF</strong>・<strong>GPT / Claude / Gemini / DeepSeek 50% OFF</strong>・<strong>初回チャージ最大 25 ドル特典</strong>。</p>
+      <p align="left">
+        公式サイト：<a href="https://modelgo.ai/?utm_source=reveric&utm_medium=sponsorship&utm_content=readme&campaign_id=reveric&ad_group_id=readme">modelgo.ai</a><br/>
+        ドキュメント：<a href="https://modelgo.ai/zh/docs/quickstart/overview/?utm_source=reveric&utm_medium=sponsorship&utm_content=readme&campaign_id=reveric&ad_group_id=readme">ModelGo ドキュメント</a>
+      </p>
+    </td>
+    <td width="50%" align="center" valign="top">
       <a href="https://88api.net/sign-up?aff=5q8X">
         <img src=".github/images/88api-banner.png" alt="88APIトークン集約プラットフォーム" height="60"/>
         <br/>
-        <strong>88APIトークン集約プラットフォーム</strong>
+        <strong>88API トークン集約プラットフォーム</strong>
       </a>
-      <p align="left">香港の企業が運営するマルチモデルAPIプラットフォームです。テキスト、画像、音声、動画のモデルを一つのAPIで利用できます。高品質な <strong>DeepSeek向け計算資源</strong>を提供し、主要な国際決済手段と請求書の発行に対応しています。企業向けにも安定したサービスを提供します。</p>
-      <p align="left">🎁 <a href="https://88api.net/sign-up?aff=5q8X">専用リンクから登録</a>すると、限定のボーナスクレジットを受け取れます。</p>
+      <p align="left">香港の企業が運営するマルチモデル API プラットフォーム。テキスト・画像・音声・動画を 1 つの API で統一利用でき、創作・配音・動画生成を幅広く支援します。高品質な <strong>DeepSeek 計算資源</strong>に加え、国際決済・請求書発行と企業向け安定稼働に対応。</p>
+      <p align="left">🎁 <a href="https://88api.net/sign-up?aff=5q8X">専用リンクから登録</a>で限定ボーナスクレジットを進呈。<strong>DeepSeek V4.1 Flash 公式 50% OFF</strong>、<strong>Nano Banana 2 / Seedance 2.0</strong> も低価格で利用可能。</p>
       <p align="left">
         公式サイト：<a href="https://88api.net/">88api.net</a><br/>
-        ドキュメント：<a href="https://88api.net/ja/docs/api/">88APIリファレンス</a>
+        ドキュメント：<a href="https://88api.net/ja/docs/api/">88API リファレンス</a>
       </p>
     </td>
+  </tr>
+</table>
+
+<table width="100%">
+  <tr>
     <td width="33.3%" align="center" valign="top">
       <a href="https://metaso.cn/minimax-h3/?s=Reveric">
         <img src=".github/images/metaso-banner.png" alt="METASO" height="60"/>
@@ -65,11 +87,24 @@ Revericを支援してくださるスポンサーの皆さまに感謝します�
         <br/>
         <strong>UCloud CompShare · MiniMax H3</strong>
       </a>
-      <p align="left">MiniMax H3 で動画を生成でき、<strong>768Pは 1 秒あたり 0.08 元から</strong>です。テキスト、開始・終了フレーム、マルチモーダル参照に対応し、最長 30 秒の動画を最大 4Kにアップスケールできます。API経由での利用、企業向けの高い同時処理能力、セルフサービスでの請求書発行に対応しています。</p>
+      <p align="left">MiniMax H3 で動画を生成でき、<strong>768P は 1 秒あたり 0.08 元から</strong>です。テキスト・開始/終了フレーム・マルチモーダル参照に対応し、最長 30 秒・最大 4K にアップスケール可能。API 利用、企業向け高同時処理、セルフサービス請求書発行に対応します。</p>
       <p align="left">🎁 <a href="https://www.compshare.cn/video-studio?ytag=GPU_YY_YX_git_reveric">Revericの専用リンクから登録</a>すると、無料クレジットを受け取れます。</p>
       <p align="left">
         公式サイト：<a href="https://www.compshare.cn/video-studio?ytag=GPU_YY_YX_git_reveric">compshare.cn</a><br/>
         ドキュメント：<a href="https://www.compshare.cn/docs/minimax-h3/api/minimax-h3-video-api">H3 動画APIドキュメント</a>
+      </p>
+    </td>
+    <td width="33.3%" align="center" valign="top">
+      <a href="https://91token.com/keys">
+        <img src=".github/images/token91-logo.png" alt="91Token" height="60"/>
+        <br/>
+        <strong>91Token · マルチモーダルモデル API</strong>
+      </a>
+      <p align="left"><strong>OpenAI・Claude・Gemini</strong> など世界の主要 AI モデルを統合したワンストップ API サービス基盤。画像・動画生成にも対応し、個人開発者から企業・チームまで手軽に AI を導入できます。</p>
+      <p align="left">🎁 <a href="https://91token.com/keys">91Token で API キーを作成</a>して、<strong>5 ドルの無料トライアルクレジット</strong>を受け取れます。</p>
+      <p align="left">
+        公式サイト：<a href="https://91token.com/">91token.com</a><br/>
+        キー管理：<a href="https://91token.com/keys">API キーを取得</a>
       </p>
     </td>
   </tr>
@@ -144,17 +179,13 @@ Revericを支援してくださるスポンサーの皆さまに感謝します�
 
 ## エンドツーエンドのワークフロー
 
-### 1. エージェント: 作品全体を任せる
+### 1. エージェント: 作品全体がそのまま作業場所
 
-エージェントは作品内のすべてのモジュールを操作できます。やりたいことを伝えると、対応するエディターで作業します。
+キャラクター設定や前の章を毎回チャットに貼り付ける必要はありません。やりたいことを伝えるだけで、エージェントがモジュールをまたいで直接作業します:
 
-- **小説**: 前の章や設定を読み、章を執筆・修正し、キャラクター、勢力、伏線を作成し、関係グラフを管理し、整合性をチェックします。
-- **脚本**: 原作小説から翻案し、エピソードとシーンに分割し、セリフとト書きを書きます。
-- **キャンバス**: 脚本から絵コンテのノードを配置し、プロンプトを書き、キャラクターのビジュアル、参考画像、動画クリップを生成します。
-- **3D Director Stage**: カメラを配置し、カットとカメラワークを計画し、フレームを書き出して構図を確認します。
-- **Editing Suite**: 自動編集とアセット処理: タイムラインへの素材の配置、クリップの分割・トリミング・並べ替え、字幕の追加、音声の抽出、素材の差し替え、アスペクト比の設定、プレビューのレンダリングとフレームの書き出しによる確認を行います。
-
-文体、視点、避けたいことを常に守るルールとして保存できます。スキルをインストールまたはインポートして、できることを増やすこともできます。
+- **オンデマンドの文脈参照**: 関連する章・人間関係・世界観設定を自動で取得し、長編作品の一貫性を保ちます。
+- **ルールとスキル拡張**: 文体や視点、避けたい表現を Rules として永続化でき、Skills の導入・インポートでワークフローも拡張できます。
+- **制御可能な共同制作**: 変更レビュー、バージョン比較、ロールバックに対応し、複雑な作業はサブエージェントと連携して実行できます。
 
 ![AI チャットとエージェント](.github/images/chat.png)
 
@@ -162,11 +193,10 @@ Revericを支援してくださるスポンサーの皆さまに感謝します�
 
 ### 2. 小説の執筆: 緻密な世界観構築と関係グラフ
 
-章、アウトライン、キャラクター、伏線、参考資料、世界観、地図、イラスト付きの資料が、つながった 1 つのワークスペースにまとまっており、そのすべてをエージェントが参照できます。ペース配分、何を残すか、最終的な本文は作者が決めます。
+章、アウトライン、キャラクター、勢力、伏線、地図、図鑑が 1 つのワークスペースでつながり、すべてエージェントに開放されています:
 
-- **章エディター**: ツリー形式のアウトライン ナビゲーション、自動保存、バージョンのスナップショット、ワンクリックの体裁整え。
-- **設定資料集**: キャラクター、勢力、能力、伏線、場所、地図。関係グラフで、キャラクター同士の関係の変化と重要な節目を追跡できます。
-- **AI との共同創作**: 加筆、推敲、書き直しの前に、エージェントに前の章や設定を読ませます。章を書き終えたら、重要な事実を抽出して整合性をチェックさせれば、設定との矛盾を防げます。
+- **執筆と履歴管理**: ツリー形式のアウトライン、自動保存、バージョンのスナップショット、ワンクリック体裁整形。
+- **設定と整合性チェック**: 関係グラフで変化を追跡し、章を書き終えたら事実抽出と整合性チェックで矛盾を防げます。
 
 ![小説エディター](.github/images/novel_editor.png)
 
@@ -174,10 +204,9 @@ Revericを支援してくださるスポンサーの皆さまに感謝します�
 
 ### 3. 脚本への翻案: プロフェッショナルな脚本執筆
 
-既存の小説から翻案した脚本を作成できます。エディターは映画・テレビの脚本の慣習に沿っており、柱 (シーン見出し)、ト書き、登場人物、括弧書き、セリフ、トランジション、字幕を扱えます:
+既存の小説から、柱・ト書き・登場人物・括弧書き・セリフ・トランジション・字幕など標準書式に沿った脚本を作成できます:
 
-- **標準的な書式**: 流れを止めることなく、柱、ト書き、登場人物、セリフ、トランジションの間をスムーズに移動できます。
-- **原作を並べて表示**: 左側で原作小説を読みながら、右側で脚本を書けます。エージェントは作品をまたいで原作を読み、シーン、セリフ、ト書きを抽出します。
+- **原作と並べて執筆**: 左側で原作小説を読みながら右側で脚本を書け、エージェントが作品をまたいで原作からシーンやセリフを抽出します。
 
 ![脚本エディター](.github/images/screenplay.png)
 
@@ -185,11 +214,9 @@ Revericを支援してくださるスポンサーの皆さまに感謝します�
 
 ### 4. 制作 · 無限キャンバス: ビジュアル絵コンテとマルチモーダル アセット
 
-脚本を映像と音声の言語に変換するための中心となる場所です。キャラクターのビジュアル、シーンの展開、絵コンテのセグメント、生成された画像・音声・動画が、無限キャンバス上にノードとして配置されます:
+キャラクター設定図、シーンの展開、絵コンテ、生成された画像・音声・動画を無限キャンバス上にノードとして連結します:
 
-- **ノード フロー**: 前後のショットの参照関係や画像プロンプトがひと目でわかります。
-- **エージェントによる生成**: エージェントに脚本を絵コンテに分解させ、プロンプトを書かせ、参考画像や動画クリップを一括生成させます。
-- **マルチモーダルな管理**: 参考画像、キャラクターのビジュアル、ショットのバッチを、ばらばらのフォルダーではなく 1 か所で管理できます。
+- **可視化されたノード フロー**: 前後ショットの参照関係とプロンプトがひと目でわかり、設定画やショット群を 1 か所で管理できます。
 
 ![無限キャンバス](.github/images/canvas.png)
 
@@ -197,12 +224,9 @@ Revericを支援してくださるスポンサーの皆さまに感謝します�
 
 ### 5. 制作 · 3D Director Stage: 空間での立ち位置とカメラの設置
 
-内蔵の 3D プリビズ エンジンで、撮影現場にいるように演出できます:
+内蔵 3D プリビズ エンジンで、キャラクターや小道具の配置、カメラワーク設計、タイムラインでのカット割りを行えます:
 
-- **セットの配置と立ち位置**: キャラクターや小道具を 3D 空間に配置し、視線や空間の構図を確認できます。
-- **カメラ設計**: クローズアップ、ロングショット、切り返しのアングルを設定し、ドリー、パン、ティルトの動きを計画できます。
-- **タイムラインでのプリビズ**: タイムライン上でシーン全体をカットし、構図のフレームやプリビズ アニメーションを動画生成の参考として書き出せます。
-- **演出をエージェントに任せる**: エージェントに脚本からカメラを配置させ、カットとカメラワークを計画させ、フレームを書き出して構図を確認させます。
+- **動画生成の構図リファレンス**: 構図フレームやプリビズ動画を書き出せるほか、エージェントに脚本からカメラを配置させフレームで構図を確認できます。
 
 ![3D Director Stage](.github/images/director.png)
 
@@ -210,12 +234,9 @@ Revericを支援してくださるスポンサーの皆さまに感謝します�
 
 ### 6. 制作 · Editing Suite: マルチトラックのタイムラインと最終書き出し
 
-ショートドラマやアニメ漫画のために作られた、マルチトラックのノンリニア エディターです:
+ショートドラマ・アニメ漫画向けの 6 トラック ノンリニア編集環境（動画、オーバーレイ、セリフ、効果音、BGM、字幕）:
 
-- **6 トラックのタイムライン**: メイン動画、オーバーレイ、キャラクターのセリフ、環境効果音、BGM、多言語字幕。
-- **精密な編集**: ブレードでの分割、リップル削除、スナップ。
-- **ワンクリックで書き出し**: 外部ソフトウェアを介さずに、完成した動画を直接書き出せます。
-- **編集をエージェントに任せる**: エージェントがキャンバスのアセットをタイムラインに配置し、分割、トリミング、字幕、音声を処理し、プレビューをレンダリングします。
+- **ワンクリック書き出しと自動編集**: 分割、リップル削除、スナップ、直接書き出しに対応。エージェントに素材配置・字幕・音声処理・プレビュー出力も任せられます。
 
 ![Editing Suite](.github/images/editing.png)
 
@@ -223,18 +244,27 @@ Revericを支援してくださるスポンサーの皆さまに感謝します�
 
 ## 対応モデル
 
-Reveric は、ローカルファーストで自分の API キーを使う (BYOK) アーキテクチャを採用しています。長編文学の執筆でもショートドラマの制作でも、モデルの選択はクリエイターが完全に自分で決められます。
+Reveric はローカルファーストかつ BYOK（Bring Your Own Key）設計を採用しており、公式プロバイダー、集約ゲートウェイ、ローカルモデル、カスタム互換エンドポイントに自由に接続できます:
+
+- **LLM と推論**: Anthropic (Claude 5 / 4.x)、OpenAI (GPT-6 / 5.x)、Google Gemini (4 / 3.x)、DeepSeek (V4 / V3)、Qwen、GLM、Kimi、Doubao、MiniMax、MiMo、Grok、ローカル ゲートウェイ。
+- **画像生成**: Seedream、Alibaba Wan / Qwen Image、GPT Image、Gemini Image、MiniMax、FLUX、Midjourney など。
+- **動画生成**: Seedance、HappyWan / Wan、Bach、MAGI-2、MiniMax H3 / Hailuo、Kling、Veo、Vidu、Runway、PixVerse など。
+- **音声・音楽生成**: Qwen Audio TTS、Seed Audio、IndexTTS、MOSS TTS、OpenAI TTS、MiMo Speech、MiniMax Music など。
+
+<details>
+<summary><strong>対応モデルの完全一覧を展開して表示</strong></summary>
 
 ### 1. LLM と推論モデル
 
-| プロバイダー / チャネル | 機能 | インターフェース プロトコル | 最適な用途 |
+| プロバイダー / チャネル | 主なモデル | インターフェース プロトコル | 最適な用途 |
 | :--- | :--- | :--- | :--- |
-| **Anthropic** | テキスト生成、対話、ツール呼び出し | 公式 API | 長編小説の執筆、繊細な文章、文学的なセリフ (Claude 3.5 Sonnet 推奨) |
-| **OpenAI** | テキスト生成、マルチモーダル、ツール呼び出し | 公式 API | プロットの構成、キャラクターの関係性、マルチエージェントの連携 (GPT-4o、o1、GPT-4 Turbo) |
-| **Google Gemini** | テキスト生成、長いコンテキスト、マルチモーダル | 公式 API | 小説全体の分析、絵コンテの参考資料の解析 (Gemini 1.5 Pro / Flash) |
-| **DeepSeek** | テキスト生成、深い推論 | OpenAI 互換 API | コスパの高い論理的推論、伏線の設計、どんでん返しの発見 (DeepSeek-V3 / R1) |
-| **中国の主要プロバイダー** | テキスト生成、中国語の理解 | OpenAI 互換 API | Zhipu GLM、Alibaba Qwen、Moonshot Kimi、MiniMax など |
-| **ローカル モデル / セルフホストのゲートウェイ** | オフライン推論、モデルの集約ルーティング | OpenAI / Anthropic 互換 | Ollama、LocalAI、AxonHub、OneAPI、NewAPI など |
+| **Anthropic** | Claude Opus 5 / Sonnet 5 / Fable 5, Claude 4.8 / 4.7 / 4.6 | 公式 API | 長編小説の執筆、繊細な文章、文学的なセリフ |
+| **OpenAI** | GPT-6 / GPT-6.3 Astra, GPT-5.6 / 5.4 | 公式 API | プロットの構成、キャラクターの関係性、複雑なエージェント連携 |
+| **Google Gemini** | Gemini 4 Carbon / Hydrogen / Neon / Argon, Gemini 3.8 / 3.5 / 3.1 | 公式 API | 小説全体の俯瞰分析、マルチモーダル絵コンテ・音声動画の理解 |
+| **DeepSeek** | DeepSeek V4.1 Flash / V4 Pro / V4 Flash / V3.2 | OpenAI 互換 API | コスパの高い論理的推論、伏線の設計、どんでん返しの構築 |
+| **中国の主要プロバイダー** | Qwen 3.8 / 3.7, GLM-5.3 / 5.2, Kimi K3 / K2.6, Doubao Seed 2.1, MiniMax M3 / M2.7, MiMo V2.6 | OpenAI 互換 API | 中国語の長編物語、マルチモーダル理解、高並列な制作ワークフロー |
+| **xAI** | Grok 4.7 / 4.6 / 4.5 | OpenAI 互換 API | アイデア発散、プロット構想、ビジュアル参照の理解 |
+| **ローカル モデル / セルフホストのゲートウェイ** | Ollama, LocalAI, AxonHub, OneAPI, NewAPI など | OpenAI / Anthropic 互換 | オフライン推論、モデルの集約ルーティング、カスタム接続 |
 
 ### 2. 画像生成モデル
 
@@ -263,6 +293,19 @@ Reveric は主要な動画生成モデルをショートドラマの制作と無
 | **Kuaishou Kling** | Kling v4.0、Kling v3.0 (Pro/Std/4K/Turbo)、Kling O3 / O1 | 4K 解像度、最長 30 秒 (v4.0)、最初 / 中間 / 最後のフレーム制御、画像・動画参照、複数のアスペクト比 | AtlasCloud / OpenRouter / 互換ゲートウェイ |
 | **その他の主要動画モデル** | Google Veo 3.1、Vidu Q4 Preview / Q3、Agnes Video 2.5、Grok Imagine Video 1.5、Runway Gen-4.5、PixVerse V6 / C1 | 2K-4K 生成、最初 / 最後のフレーム固定、複数画像参照、多彩なスタイルの動画生成 | Agnes AI / OpenRouter / AtlasCloud / 88API / 互換ゲートウェイ |
 | **ゲートウェイとカスタム リレー** | 上記すべてのモデルを統合して振り分け | 1 つのプロトコルで複数の動画モデルを利用でき、自動フェイルオーバーに対応 | OpenRouter、AtlasCloud、88API、91Token、PureFox、AxonHub、OneAPI |
+
+### 4. 音声・音楽生成モデル
+
+キャラクターのセリフ音声、ボイスクローン、効果音、BGM 生成に対応し、無限キャンバスと Editing Suite でそのまま活用できます:
+
+| モデル / ファミリー | 主なモデル | 主な機能 | 連携チャネル |
+| :--- | :--- | :--- | :--- |
+| **Alibaba Qwen Audio** | Qwen Audio 3.1 TTS (Plus / Next)、3.0 TTS Flash | キャラクター音声、指示によるトーン制御、複数音声参照 | Alibaba DashScope / 互換エンドポイント |
+| **ByteDance Seed Audio** | Seed Audio 1.5 / 1.0、Doubao TTS | 複数音声・画像参照による音声生成、キャラクター対話 | Volcengine Ark / 互換エンドポイント |
+| **IndexTTS / MOSS / MiMo / OpenAI** | IndexTTS 2.5 / 2、MOSS TTS 1.5 / 1.0、MiMo Speech、gpt-4o-mini-tts / tts-1 | 参照音声クローン、ボイスデザイン、標準 TTS 合成 | 公式 API / UCloud CompShare / OpenRouter / 互換ゲートウェイ |
+| **MiniMax Music** | Music 3.0 / 2.6 | ショートドラマ向け BGM・テーマ曲の生成 | MiniMax 公式 API / 集約ゲートウェイ |
+
+</details>
 
 ---
 

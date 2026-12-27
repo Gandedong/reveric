@@ -2,8 +2,8 @@
 // 关联文件:
 //   lib/shared/widgets/production/support.dart
 //   lib/shared/widgets/production/node_card.dart
-//   lib/shared/services/production/canvas_service.dart
-//   lib/shared/services/production/share_asset_orchestrator.dart
+//   lib/shared/providers/production_media.dart
+//   lib/shared/widgets/production/asset_thumbnail.dart
 //   lib/shared/components/reveric_dialog.dart
 //   lib/shared/localization/locale_keys.dart
 //   assets/translations/en/screenplay.json
@@ -17,7 +17,10 @@
 //   .agents/rules/design-system.md
 //   .agents/rules/file-access.md
 
-import 'package:reveric/shared/models/asset_purpose.dart';
+import '../../models/optional.dart';
+import '../../models/production/library_asset.dart';
+import '../../models/production/asset_content.dart';
+import '../../providers/production_media.dart';
 import 'platform_adapter.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
@@ -29,16 +32,14 @@ import '../../components/reveric_button.dart';
 import 'panel.dart';
 import '../../components/reveric_filter_chip.dart';
 import '../../components/reveric_more_menu_button.dart';
-import '../../database/app_database.dart';
+import '../../models/novel.dart';
 import '../../localization/app_localization.dart';
 import '../../localization/locale_keys.dart';
 import '../../logger/app_logger.dart';
-import '../../services/production/canvas_service.dart';
-import '../../services/production/ffmpeg_runner.dart' show MediaCancellation;
-import '../../services/production/share_asset_orchestrator.dart';
 import '../../theme/theme.dart';
 import 'library_menu_item.dart';
-import 'node_card.dart' show ProductionAssetThumb;
+import 'asset_thumbnail.dart';
+import 'asset_picker_grid.dart';
 import 'support.dart' show productionRun;
 
 final _log = AppLogger.forModule('Production');
@@ -59,91 +60,88 @@ const _mediaExtensions = {
 class ProductionAssetPicker extends HookConsumerWidget {
   const ProductionAssetPicker({
     super.key,
-    required this.service,
+    required this.work,
     required this.types,
     this.confirmLabel,
     this.addToCanvas,
   });
-  final ProductionCanvasService service;
+  final WorkRef work;
   final Set<String> types;
 
   /// 主按钮文案；默认「确认」。
   final String? confirmLabel;
-  final Future<void> Function(AssetRow)? addToCanvas;
+  final Future<void> Function(LibraryAsset)? addToCanvas;
 
   static const double _width = 860;
   static const double _gridHeight = 440;
-  static const double _cardHeight = 164;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = RevericTheme.colorsOf(context);
     final typo = RevericTheme.typographyOf(context);
     final showSources = addToCanvas != null;
-    final source = useState<String?>(service.novelId);
+    final source = useState<String?>(work.workId);
     final tab = useState<String?>(null);
-    final picked = useState<AssetRow?>(null);
+    final picked = useState<LibraryAsset?>(null);
     final importing = useState(false);
     final adding = useState(false);
     final sharedForPlacement = useState<String?>(null);
     final failure = useState<String?>(null);
-    final database = service.library.database;
-    final assets = useStream(
+    final queries = ref.watch(assetQueriesProvider(work.source));
+    final workTypes = useStream(
       useMemoized(
-        () => database.assetDao
-            .watchAssets(
-              novelId: showSources ? null : service.novelId,
-              inLibrary: true,
-            )
-            .map(
-              (rows) =>
-                  rows.where((asset) => types.contains(asset.type)).toList(),
-            ),
-        [database, service.novelId, showSources, types.join('|')],
+        () => showSources ? queries.watchLibraryWorkTypes(work.source) : null,
+        [queries, work.source, showSources],
       ),
+      preserveState: false,
     );
     final works = showSources
-        ? ref.watch(novelsProvider(localSource))
+        ? ref.watch(novelsProvider(work.source))
         : const AsyncData(<Novel>[]);
-    final rows = assets.data ?? const <AssetRow>[];
-    final visible = rows
-        .where(
-          (asset) =>
-              (!showSources || asset.novelId == source.value) &&
-              (tab.value == null || asset.type == tab.value),
-        )
-        .toList();
-    final owners = showSources
-        ? {
-            for (final asset in rows)
-              if (tab.value == null || asset.type == tab.value) asset.novelId,
-          }
-        : const <String?>{};
+    bool hasAssets(String id, String? type) {
+      final available = workTypes.data?[id];
+      return available != null &&
+          (type == null
+              ? available.any(types.contains)
+              : available.contains(type));
+    }
+
     final otherWorks = [
-      for (final work in works.value ?? const <Novel>[])
-        if (work.id != service.novelId && owners.contains(work.id)) work,
+      for (final other in works.value ?? const <Novel>[])
+        if (other.id != work.workId && hasAssets(other.id, tab.value)) other,
     ];
-    final loadFailed = assets.hasError || works.hasError;
+    final loadFailed = workTypes.hasError || works.hasError;
     useEffect(() {
       if (loadFailed) {
         _log.error(
           'asset picker failed to load sources',
-          error: assets.error ?? works.error,
-          stackTrace: assets.hasError ? assets.stackTrace : works.stackTrace,
+          error: workTypes.error ?? works.error,
+          stackTrace: workTypes.hasError
+              ? workTypes.stackTrace
+              : works.stackTrace,
         );
       }
       return null;
-    }, [assets.error, works.error]);
+    }, [workTypes.error, works.error]);
     final extensions = [for (final type in types) ...?_mediaExtensions[type]];
-    final selected = picked.value;
+    final selection = picked.value;
+    // 翻页和切换筛选不应丢失选中项。就地导入的素材未必已收进库。
+    final current = selection != null && selection.inLibrary
+        ? ref.watch(libraryAssetProvider(selection.ref)).value
+        : selection;
+    final selected =
+        current != null &&
+            current.novelId == selection?.novelId &&
+            current.inLibrary == selection?.inLibrary &&
+            types.contains(current.type)
+        ? current
+        : null;
     final busy = importing.value || adding.value;
 
-    bool needsSharing(AssetRow asset) =>
-        showSources &&
-        asset.novelId != null &&
-        asset.novelId != service.novelId;
+    bool needsSharing(LibraryAsset asset) =>
+        showSources && asset.novelId != null && asset.novelId != work.workId;
 
-    void chooseAsset(AssetRow? asset) {
+    void chooseAsset(LibraryAsset? asset) {
       picked.value = asset;
       failure.value = null;
     }
@@ -164,19 +162,19 @@ class ProductionAssetPicker extends HookConsumerWidget {
         chooseAsset(null);
         final activeSource = source.value;
         if (activeSource != null &&
-            activeSource != service.novelId &&
-            !rows.any(
-              (asset) =>
-                  asset.novelId == activeSource &&
-                  (type == null || asset.type == type),
-            )) {
-          source.value = service.novelId;
+            activeSource != work.workId &&
+            !hasAssets(activeSource, type)) {
+          source.value = work.workId;
         }
       }
     }
 
-    Future<void> confirm(AssetRow asset) async {
+    Future<void> confirm(LibraryAsset asset) async {
       final place = addToCanvas;
+      if (asset.ref.source != work.source ||
+          (place == null && !asset.visibleIn(work))) {
+        throw StateError('asset.work_mismatch');
+      }
       if (place == null) {
         Navigator.pop(context, asset);
         return;
@@ -190,11 +188,12 @@ class ProductionAssetPicker extends HookConsumerWidget {
       var ready = asset;
       try {
         if (share) {
-          ready = await ShareAssetOrchestrator().run(
-            library: service.library,
-            assetId: asset.id,
-            sourceNovelId: asset.novelId!,
-          );
+          ready = await ref
+              .read(assetCommandsProvider(work.source))
+              .share(
+                asset.ref,
+                owner: (source: work.source, workId: asset.novelId!),
+              );
           if (!context.mounted) {
             return;
           }
@@ -229,6 +228,7 @@ class ProductionAssetPicker extends HookConsumerWidget {
     Future<void> import() async {
       importing.value = true;
       try {
+        final commands = ref.read(assetCommandsProvider(work.source));
         final asset = await productionPlatform(context).withPickedMedia(
           label: context.t(LocaleKeys.productionAssets),
           extensions: extensions,
@@ -237,12 +237,12 @@ class ProductionAssetPicker extends HookConsumerWidget {
               return null;
             }
             final file = files.single;
-            return service.library.importFile(
-              file.file,
+            return commands.importMedia(
+              work.source,
+              work: work,
+              file: file.file,
               name: file.name,
-              novelId: service.novelId,
-              purpose: AssetPurpose.production_upload,
-              cancellation: MediaCancellation(),
+              addToLibrary: false,
             );
           },
         );
@@ -251,7 +251,7 @@ class ProductionAssetPicker extends HookConsumerWidget {
         }
         if (context.mounted && types.contains(asset.type)) {
           tab.value = null;
-          source.value = service.novelId;
+          source.value = work.workId;
           chooseAsset(asset);
         }
       } catch (error, stack) {
@@ -273,39 +273,28 @@ class ProductionAssetPicker extends HookConsumerWidget {
     }
 
     final touch = ProductionPlatformAdapter.maybeOf(context)?.touch == true;
+    final filter = AssetQueryFilter(
+      novelId: showSources ? source.value : work.workId,
+      sharedOnly: showSources && source.value == null,
+      includeShared: !showSources,
+      inLibraryOnly: true,
+      type: tab.value,
+      allowedTypes: types,
+    );
     final grid = loadFailed
         ? Center(child: Text(context.t(LocaleKeys.productionAssetLoadFailed)))
-        : !assets.hasData || (showSources && !works.hasValue)
+        : showSources && (!works.hasValue || !workTypes.hasData)
         ? const Center(child: CircularProgressIndicator())
-        : visible.isEmpty
-        ? Center(
-            child: Text(
-              context.t(LocaleKeys.mediaEmpty),
-              style: typo.ui.copyWith(color: colors.textMuted),
-            ),
-          )
-        : GridView.builder(
-            gridDelegate: showSources || touch
-                ? const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 160,
-                    mainAxisExtent: _cardHeight,
-                    mainAxisSpacing: RevericSpacing.md,
-                    crossAxisSpacing: RevericSpacing.md,
-                  )
-                : const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 5,
-                    mainAxisExtent: _cardHeight,
-                    mainAxisSpacing: RevericSpacing.md,
-                    crossAxisSpacing: RevericSpacing.md,
-                  ),
-            itemCount: visible.length,
-            itemBuilder: (context, index) {
-              final asset = visible[index];
+        : AssetPickerGrid(
+            key: ValueKey((work.source, filter)),
+            source: work.source,
+            filter: filter,
+            adaptiveColumns: showSources || touch,
+            itemBuilder: (asset) {
               final isSelected = selected?.id == asset.id;
               final foreign = needsSharing(asset);
               return _Card(
                 key: ValueKey(asset.id),
-                service: service,
                 asset: asset,
                 selected: isSelected,
                 onTap: busy || (isSelected && foreign)
@@ -319,24 +308,65 @@ class ProductionAssetPicker extends HookConsumerWidget {
           );
 
     final results = showSources
-        ? Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SizedBox(
-                width: 156,
-                child: _AssetSourceTree(
-                  currentWorkId: service.novelId,
-                  source: source.value,
-                  works: otherWorks,
-                  onChoose: busy ? null : chooseSource,
-                ),
-              ),
-              VerticalDivider(
-                width: RevericSpacing.x2l,
-                color: colors.borderSubtle,
-              ),
-              Expanded(child: grid),
-            ],
+        ? LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth < 480) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        spacing: RevericSpacing.xs,
+                        children: [
+                          RevericFilterChip(
+                            label: context.t(
+                              LocaleKeys.productionAssetCurrentWork,
+                            ),
+                            selected: source.value == work.workId,
+                            onTap: busy
+                                ? null
+                                : () => chooseSource(work.workId),
+                          ),
+                          RevericFilterChip(
+                            label: context.t(LocaleKeys.productionAssetShared),
+                            selected: source.value == null,
+                            onTap: busy ? null : () => chooseSource(null),
+                          ),
+                          for (final other in otherWorks)
+                            RevericFilterChip(
+                              label: other.title,
+                              selected: source.value == other.id,
+                              onTap: busy ? null : () => chooseSource(other.id),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: RevericSpacing.sm),
+                    Expanded(child: grid),
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(
+                    width: 156,
+                    child: _AssetSourceTree(
+                      currentWorkId: work.workId,
+                      source: source.value,
+                      works: otherWorks,
+                      onChoose: busy ? null : chooseSource,
+                    ),
+                  ),
+                  VerticalDivider(
+                    width: RevericSpacing.x2l,
+                    color: colors.borderSubtle,
+                  ),
+                  Expanded(child: grid),
+                ],
+              );
+            },
           )
         : grid;
     final filters = <Widget>[
@@ -356,57 +386,69 @@ class ProductionAssetPicker extends HookConsumerWidget {
     final dialog = ProductionPanel(
       width: _width,
       title: Text(context.t(LocaleKeys.productionAssets)),
-      content: SizedBox(
-        width: _width,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                if (types.length > 1)
-                  Expanded(
-                    child: touch
-                        ? SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: Row(
+      content: Padding(
+        padding: touch
+            ? const EdgeInsets.fromLTRB(
+                RevericSpacing.md,
+                RevericSpacing.sm,
+                RevericSpacing.md,
+                0,
+              )
+            : EdgeInsets.zero,
+        child: SizedBox(
+          width: touch ? double.infinity : _width,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  if (types.length > 1) ...[
+                    Expanded(
+                      child: touch
+                          ? SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                spacing: RevericSpacing.xs,
+                                children: filters,
+                              ),
+                            )
+                          : Wrap(
                               spacing: RevericSpacing.xs,
+                              runSpacing: RevericSpacing.xs,
                               children: filters,
                             ),
-                          )
-                        : Wrap(
-                            spacing: RevericSpacing.xs,
-                            runSpacing: RevericSpacing.xs,
-                            children: filters,
-                          ),
-                  )
-                else
-                  const Spacer(),
-                if (extensions.isNotEmpty)
-                  RevericButton.secondary(
-                    label: context.t(LocaleKeys.commonImport),
-                    icon: RevericIcons.upload,
-                    loading: importing.value,
-                    onPressed: busy ? null : import,
-                  ),
-              ],
-            ),
-            const SizedBox(height: RevericSpacing.lg),
-            if (touch)
-              Expanded(child: results)
-            else
-              SizedBox(height: _gridHeight, child: results),
-            if (failure.value case final failureKey? when showSources) ...[
-              const SizedBox(height: RevericSpacing.md),
-              Semantics(
-                liveRegion: true,
-                child: Text(
-                  context.t(failureKey),
-                  style: typo.uiSmall.copyWith(color: colors.error),
-                ),
+                    ),
+                    if (extensions.isNotEmpty)
+                      const SizedBox(width: RevericSpacing.sm),
+                  ] else
+                    const Spacer(),
+                  if (extensions.isNotEmpty)
+                    RevericButton.secondary(
+                      label: context.t(LocaleKeys.commonImport),
+                      icon: RevericIcons.upload,
+                      loading: importing.value,
+                      onPressed: busy ? null : import,
+                    ),
+                ],
               ),
+              const SizedBox(height: RevericSpacing.lg),
+              if (touch)
+                Expanded(child: results)
+              else
+                SizedBox(height: _gridHeight, child: results),
+              if (failure.value case final failureKey? when showSources) ...[
+                const SizedBox(height: RevericSpacing.md),
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    context.t(failureKey),
+                    style: typo.uiSmall.copyWith(color: colors.error),
+                  ),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
       actions: [
@@ -532,31 +574,33 @@ class _AssetSourceTree extends HookWidget {
 }
 
 /// 一张素材卡：缩略图、名称、类型 · 规格；在已选中的卡上再点一下直接选定。
-class _Card extends HookWidget {
+class _Card extends HookConsumerWidget {
   const _Card({
     super.key,
-    required this.service,
     required this.asset,
     required this.selected,
     required this.onTap,
     required this.canManage,
   });
-  final ProductionCanvasService service;
-  final AssetRow asset;
+  final LibraryAsset asset;
   final bool selected;
   final VoidCallback? onTap;
   final bool canManage;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final colors = RevericTheme.colorsOf(context);
     final typo = RevericTheme.typographyOf(context);
     final hovered = useState(false);
-    final spec = asset.width != null && asset.height != null
-        ? '${asset.width}×${asset.height}'
-        : asset.durationMs != null
-        ? '${(asset.durationMs! / 1000).toStringAsFixed(1)}s'
-        : null;
+    final spec = switch (asset.content) {
+      ImageAssetContent(:final width?, :final height?) ||
+      VideoAssetContent(:final width?, :final height?) => '$width×$height',
+      AudioAssetContent(:final durationMs?) ||
+      VideoAssetContent(
+        :final durationMs?,
+      ) => '${(durationMs / 1000).toStringAsFixed(1)}s',
+      _ => null,
+    };
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => hovered.value = true,
@@ -593,10 +637,7 @@ class _Card extends HookWidget {
                   children: [
                     ClipRRect(
                       borderRadius: BorderRadius.circular(RevericRadius.medium),
-                      child: ProductionAssetThumb(
-                        service: service,
-                        asset: asset,
-                      ),
+                      child: AssetLibraryThumbnail(asset: asset),
                     ),
                     if (hovered.value && canManage)
                       Positioned(
@@ -614,11 +655,20 @@ class _Card extends HookWidget {
                             entries: () => [
                               assetLibraryMenuItem(
                                 context,
-                                asset: asset,
+                                inLibrary: asset.inLibrary,
                                 onToggle: () => productionRun(
                                   context,
-                                  () => service.library.database.assetDao
-                                      .setInLibrary(asset.id, false),
+                                  () => ref
+                                      .read(
+                                        assetCommandsProvider(asset.ref.source),
+                                      )
+                                      .update(
+                                        asset.ref,
+                                        ownerId: asset.novelId,
+                                        inLibrary: const Optional.present(
+                                          false,
+                                        ),
+                                      ),
                                 ),
                               ),
                             ],

@@ -16,6 +16,7 @@
 //   .agents/rules/hooks.md
 //   .agents/rules/design-system.md
 
+import '../../services/production/inputs.dart';
 import '../../services/production/result_service.dart';
 import '../../models/provider_model.dart';
 import '../../models/ai_provider.dart';
@@ -28,6 +29,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import '../../components/reveric_select.dart';
 import '../../database/novel_content_database.dart';
 import '../../database/app_database.dart' show AssetMediaSummary, AssetRow;
+import '../../models/production/library_asset.dart';
 import '../../form/form.dart';
 import '../../localization/app_localization.dart';
 import '../../localization/locale_keys.dart';
@@ -42,6 +44,7 @@ import '../../providers/novel_providers.dart';
 import '../../providers/purefox_media_providers.dart';
 import '../../providers/video_tasks.dart';
 import '../../services/production/canvas_service.dart';
+import '../../services/production/video_generation.dart';
 import '../../services/production/prompt_preview.dart';
 import '../../services/production/generate_orchestrator.dart';
 import '../../theme/theme.dart';
@@ -77,39 +80,31 @@ Future<void> submitProductionVideo(
   CanvasNode node, {
   bool draft = false,
 }) async {
-  final operation = ProductionGenerateOrchestrator();
-  final preview = await operation.preview(service, node.id, draft: draft);
+  final preview = await service.videoGenerationQueries.preview(
+    node.id,
+    draft: draft,
+  );
   if (!context.mounted) {
     return;
   }
-  final tasks = await ref.read(videoTaskServiceProvider.future);
-  final needsStorage = await tasks.needsReferenceUpload(
-    providerId: preview.providerId,
-    modelId: preview.request.modelId,
-    assetIds: preview.inputs.map((input) => input.assetId),
+  final runtime = ref.read(videoTaskServiceProvider.future);
+  final commands = service.videoGenerationCommands(
+    () => runtime,
+    ref.read(productionResultServiceProvider),
   );
-  if (needsStorage &&
+  if (await commands.needsReferenceUpload(node.clipId!, preview) &&
       (!context.mounted ||
           !await ensureReferenceStorage(
             context,
             ref.read(referenceStorageServiceProvider),
             providerId: preview.providerId,
             modelId: preview.request.modelId,
-            inputs: preview.inputs
-                .map(
-                  (input) => VideoInput(
-                    role: input.role,
-                    assetId: input.assetId,
-                    mimeType: input.mimeType,
-                  ),
-                )
-                .toList(),
+            inputs: preview.inputs,
           ))) {
     return;
   }
-  await operation.submit(
-    service,
-    tasks,
+  await commands.submit(
+    node.clipId!,
     preview,
     acknowledgeReferenceUpload: true,
   );
@@ -163,18 +158,19 @@ class ProductionComposer extends HookConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final loaded = useFuture(
       useMemoized(() async {
-        final shot = node.clipId == null
-            ? null
-            : await service.shots.getShot(node.clipId!);
+        final shot = await service.inputQueries.draft(
+          service.inputTarget(node),
+        );
         return (
-          clip: shot!,
+          clip: shot,
           title: shot.title,
           episodeId: shot.episodeId,
           request: shotVideoRequest(shot),
           provider: shot.providerId,
-          inputs: await service.draftInputs(node.id),
+          inputs: shot.inputs,
         );
-      }, [node.id]),
+      }, [service, node.canvasId, node.id, node.clipId]),
+      preserveState: false,
     );
     // 本次提交是否出样片：只在输入框里生效，换节点即复位，不写进片段配置。
     final sample = useValueNotifier(false, [node.id]);
@@ -258,13 +254,18 @@ class _ComposerForm extends HookConsumerWidget {
       form,
       () => form.getValue<(String, String)>(ShotField.model),
     );
-    final providers = useAiProviders(service.library.database);
+    final providers = useGenerationProviders(service);
     final selectedProvider = providers.data
         ?.where((p) => p.id == modelSelection?.$1)
         .firstOrNull;
     final modelConfig = selectedProvider == null
         ? null
-        : resolveVideoModel(selectedProvider, modelSelection?.$2);
+        : videoModelOptions(selectedProvider, modelSelection?.$2);
+    final optionalAudio =
+        selectedProvider != null &&
+        modelConfig != null &&
+        supportsUnlistedVideoAudio(selectedProvider) &&
+        resolveVideoModel(selectedProvider, modelSelection?.$2) == null;
     final editingModes = selectedProvider == null || modelConfig == null
         ? const <VideoMode>[]
         : productionEditingModes(selectedProvider, modelConfig);
@@ -285,11 +286,7 @@ class _ComposerForm extends HookConsumerWidget {
     }, [modelSelection, editingModes.map((mode) => mode.name).join(',')]);
     final tasks = useStream(
       useMemoized(
-        () => service.library.database.generationTaskDao.watchSource(
-          novelId: service.novelId,
-          sourceType: 'production_clip',
-          sourceId: node.clipId!,
-        ),
+        () => service.videoGenerationQueries.watchSource(node.clipId!),
         [service, node.id, node.clipId],
       ),
       preserveState: false,
@@ -300,7 +297,9 @@ class _ComposerForm extends HookConsumerWidget {
     final sourceBusy = active != null;
     final colors = RevericTheme.colorsOf(context);
     final typo = RevericTheme.typographyOf(context);
-    final overlay = ref.watch(workingOverlayServiceProvider(path));
+    final overlay = ref.watch(
+      workOverlayServiceProvider((path: path, novelId: service.novelId)),
+    );
     String value(ShotField field) => form.getValue<String>(field) ?? '';
     String signature() =>
         '${value(ShotField.title)}|${prompt.source}|${inputs.value.map((i) => '${i.identity}:${i.roleName}:${i.sourceNodeId}:${i.voiceAssetId}').join('|')}|${form.getValue<(String, String)>(ShotField.model)}|${value(ShotField.mode)}|${value(ShotField.ratio)}|${value(ShotField.resolution)}|${value(ShotField.duration)}|${form.getValue<bool>(ShotField.generateAudio)}';
@@ -313,7 +312,10 @@ class _ComposerForm extends HookConsumerWidget {
       if (input.isPrompt) {
         return;
       }
-      final asset = await service.inputAsset(input);
+      final asset = await service.inputQueries.asset(
+        input,
+        canvasId: node.canvasId,
+      );
       if (context.mounted) {
         await previewProductionAsset(
           context,
@@ -349,16 +351,17 @@ class _ComposerForm extends HookConsumerWidget {
       final model = form.getValue<(String, String)>(ShotField.model)!;
       final signed = signature();
       try {
-        await service.save(
-          nodeId: node.id,
-          title: value(ShotField.title),
-          providerId: model.$1.isEmpty ? null : model.$1,
-          request: draftRequest(model.$2),
-          inputs: inputs.value,
-          overlay: overlay,
-        );
+        final savedClip = await service
+            .inputCommands(overlay)
+            .saveVideo(
+              service.inputTarget(node),
+              title: value(ShotField.title),
+              providerId: model.$1.isEmpty ? null : model.$1,
+              request: draftRequest(model.$2),
+              inputs: inputs.value,
+            );
         saved.value = signed;
-        external.sync((await service.shots.getShot(node.clipId!))!);
+        external.sync(savedClip);
         if (context.mounted) {
           error.value = null;
         }
@@ -480,7 +483,7 @@ class _ComposerForm extends HookConsumerWidget {
             })
             .toList();
 
-    Future<void> attach(AssetRow asset, {bool reference = false}) async {
+    Future<void> attach(LibraryAsset asset, {bool reference = false}) async {
       final matching = currentRoles()
           .where((r) => r.kind.name == asset.type)
           .toList();
@@ -546,7 +549,10 @@ class _ComposerForm extends HookConsumerWidget {
           .toList();
       final labels = <String, String>{};
       for (final input in candidates) {
-        labels[input.identity] = await service.inputName(input);
+        labels[input.identity] = await service.inputQueries.name(
+          input,
+          canvasId: node.canvasId,
+        );
       }
       if (!context.mounted) {
         return;
@@ -618,7 +624,11 @@ class _ComposerForm extends HookConsumerWidget {
       mode,
       supportsExtensionReferences: supportsExtensionReferences,
     );
-    final editSources = fixedEditWindow
+    final checkEditSource =
+        fixedEditWindow ||
+        (videoEdit &&
+            modelConfig?.capabilities.minEditSourceDurationMs != null);
+    final editSources = checkEditSource
         ? inputs.value
               .where(
                 (input) =>
@@ -630,13 +640,13 @@ class _ComposerForm extends HookConsumerWidget {
     final editAsset = useStream<AssetRow?>(
       useMemoized(
         () => editSources.length == 1
-            ? service
-                  .watchInputAsset(editSources.single)
+            ? service.inputQueries
+                  .watchAsset(editSources.single, canvasId: node.canvasId)
                   .map<AssetRow?>((asset) => asset)
             : const Stream<AssetRow?>.empty(),
         [
           service,
-          fixedEditWindow,
+          checkEditSource,
           editSources.map((input) => input.sourceIdentity).join('|'),
         ],
       ),
@@ -676,12 +686,13 @@ class _ComposerForm extends HookConsumerWidget {
         .join('|');
     final audioNames = useFuture(
       useMemoized(
-        () => service.audioInputNames(
+        () => service.voiceQueries.inputNames(
+          node.canvasId,
           inputs.value
               .where((i) => !i.isPrompt && allowed.contains(i.role))
               .toList(),
         ),
-        [service, audioKey, mode],
+        [service, node.canvasId, audioKey, mode],
       ),
     );
     String tooManyAudio() {
@@ -767,10 +778,14 @@ class _ComposerForm extends HookConsumerWidget {
         return context.t(LocaleKeys.productionGenerateReferenceMissing);
       }
       final sourceDuration = editAsset.data?.durationMs;
-      if (fixedEditWindow &&
-          sourceDuration != null &&
-          !videoEditSourceDurationAllowed(sourceDuration)) {
-        return context.t(LocaleKeys.productionVideoEditDuration);
+      if (checkEditSource && sourceDuration != null && modelConfig != null) {
+        final error = videoEditSourceDurationError(
+          modelConfig.capabilities,
+          sourceDuration,
+        );
+        if (error != null) {
+          return context.t(error);
+        }
       }
       try {
         VideoCapabilities.forProvider(provider).validateParameters(
@@ -795,7 +810,7 @@ class _ComposerForm extends HookConsumerWidget {
         if (e.field == 'references') {
           return context.t(
             productionReferenceErrorKey(
-              channel: resolveVideoModel(provider, model!.$2)!,
+              channel: videoModelOptions(provider, model!.$2)!,
               mode: mode,
               roles: roles,
             ),
@@ -945,6 +960,7 @@ class _ComposerForm extends HookConsumerWidget {
                         draftRequest(modelSelection!.$2),
                         inputs.value,
                         selectedProvider,
+                        canvasId: node.canvasId,
                       ),
                     ),
                   ],
@@ -957,6 +973,7 @@ class _ComposerForm extends HookConsumerWidget {
                     children: [
                       for (var i = 0; i < displayInputs.length; i++)
                         ProductionCharacterInput(
+                          canvasId: node.canvasId,
                           key: ValueKey(displayInputs[i].identity),
                           service: service,
                           input: displayInputs[i],
@@ -975,6 +992,7 @@ class _ComposerForm extends HookConsumerWidget {
                             },
                           ),
                           child: ProductionInputTile(
+                            canvasId: node.canvasId,
                             service: service,
                             input: displayInputs[i],
                             mode: mode,
@@ -1087,9 +1105,14 @@ class _ComposerForm extends HookConsumerWidget {
                         onStopWaiting:
                             active != null &&
                                 ProductionResultService.canStopVideoWait(active)
-                            ? () => ref
-                                  .read(productionResultServiceProvider)
-                                  .stopVideoWait(active.id)
+                            ? () => service
+                                  .videoGenerationCommands(
+                                    () => ref.read(
+                                      videoTaskServiceProvider.future,
+                                    ),
+                                    ref.read(productionResultServiceProvider),
+                                  )
+                                  .stopWaiting(node.clipId!, active.id)
                             : null,
                       );
                     },
@@ -1133,7 +1156,7 @@ class _ComposerForm extends HookConsumerWidget {
                                       for (final model in p.videoModels.where((
                                         m,
                                       ) {
-                                        final model = resolveVideoModel(p, m);
+                                        final model = videoModelOptions(p, m);
                                         return model != null &&
                                             (!mode.usesSourceVideo ||
                                                 model.capabilities.modes
@@ -1161,7 +1184,7 @@ class _ComposerForm extends HookConsumerWidget {
                                   final provider = providers.data!.firstWhere(
                                     (p) => p.id == v.$1,
                                   );
-                                  final next = resolveVideoModel(
+                                  final next = videoModelOptions(
                                     provider,
                                     v.$2,
                                   )!;
@@ -1183,7 +1206,9 @@ class _ComposerForm extends HookConsumerWidget {
                                           .contains(currentDuration)) {
                                     form.updateValue(
                                       ShotField.duration,
-                                      '${next.minDurationSeconds}',
+                                      resolveVideoModel(provider, v.$2) == null
+                                          ? '5'
+                                          : '${next.minDurationSeconds}',
                                     );
                                   }
                                   final ratios =
@@ -1230,8 +1255,14 @@ class _ComposerForm extends HookConsumerWidget {
                       sample: supportsDraft ? sample : null,
                       sampleResolution:
                           modelConfig?.capabilities.draft?.resolution,
-                      audio: modelConfig?.requiresAudio == true
+                      audio: optionalAudio || modelConfig?.requiresAudio == true
                           ? generateAudio ?? modelConfig?.requestDefaults.audio
+                          : null,
+                      onAudioDefault: optionalAudio
+                          ? () => form.updateValue<bool>(
+                              ShotField.generateAudio,
+                              null,
+                            )
                           : null,
                       onAudio: (value) {
                         form.updateValue(ShotField.generateAudio, value);

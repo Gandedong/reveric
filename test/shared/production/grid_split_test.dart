@@ -2,6 +2,7 @@
 // 关联文件:
 //   lib/shared/services/production/grid_split.dart
 //   lib/shared/services/production/grid_orchestrator.dart
+import 'package:reveric/shared/models/work_ref.dart';
 import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -89,17 +90,25 @@ void main() {
           final board = await canvas.ensureCanvas(episode);
           final source = await canvas.addMedia(board.id, asset.id);
           library.fail = fail;
-          final history = CanvasHistory(canvas.shots, board.id);
+          final history = CanvasHistory(canvas.shots, (
+            work: localWorkRef(canvas.novelId),
+            canvasId: board.id,
+          ));
           addTearDown(history.dispose);
-          final operation = GridOrchestrator().split(
-            history: history,
-            canvas: canvas,
-            sourceNodeId: source.id,
-            rows: 3,
-            cols: 5,
-            selected: {14, 1, 7},
-            place: (_) => (at: (x: 500, y: 100), moves: {}),
-          );
+          final operation = canvas
+              .gridCommands(history: history)
+              .split(
+                GridSelection(
+                  await canvas.gridQueries.source(
+                    source.id,
+                    target: history.target,
+                  ),
+                  rows: 3,
+                  cols: 5,
+                  selected: {14, 1, 7},
+                ),
+                place: (_) => (at: (x: 500, y: 100), moves: {}),
+              );
           if (fail) {
             await expectLater(operation, throwsStateError);
             expect((await canvas.content(board.id)).nodes.map((n) => n.id), [
@@ -178,8 +187,8 @@ void main() {
               throwsA(isA<StoryboardException>()),
             );
             expect((await canvas.content(board.id)).nodes, hasLength(3));
-            final stitched = await GridOrchestrator().stitch(
-              canvas: canvas,
+            final stitched = await canvas.gridCommands().stitch(
+              history.target,
               groupId: group.id,
               title: 'Composite',
               background: 0xff102030,
@@ -208,8 +217,8 @@ void main() {
             await canvas.groups.attachToSlot(group.id, unavailable.id, 0);
             final countBefore = (await canvas.content(board.id)).nodes.length;
             await expectLater(
-              GridOrchestrator().stitch(
-                canvas: canvas,
+              canvas.gridCommands().stitch(
+                history.target,
                 groupId: group.id,
                 title: 'Unavailable',
                 background: 0xff102030,

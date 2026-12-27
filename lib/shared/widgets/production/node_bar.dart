@@ -14,8 +14,10 @@
 //   .agents/rules/hooks.md
 //   .agents/rules/design-system.md
 
+import '../../services/production/generation_tasks.dart';
+import 'history_region.dart';
+import '../../providers/production_canvas.dart';
 import 'platform_adapter.dart';
-import 'package:drift/drift.dart' show BooleanExpressionOperators;
 import 'dart:io';
 import 'text_view.dart';
 import 'transcription_action.dart';
@@ -30,10 +32,13 @@ import '../../database/novel_content_database.dart';
 import '../../localization/app_localization.dart';
 import '../../localization/locale_keys.dart';
 import '../../models/video/request.dart' show VideoInputRole;
+import '../../models/optional.dart';
+import '../../models/work_ref.dart';
 import '../../providers/production_media.dart';
 import '../../providers/video_tasks.dart';
 import '../../services/production/canvas_service.dart';
 import '../../services/production/video_tool_orchestrator.dart';
+import '../../services/production/asset_queries.dart';
 import '../../theme/theme.dart';
 import 'library_menu_item.dart';
 import '../canvas/glass.dart';
@@ -137,49 +142,34 @@ class ProductionNodeBar extends HookConsumerWidget {
     final segment = clip?.sceneId != null;
     final director = node.type == canvasNodeTypeStaging;
     // 导演台节点看出边（它的导出结果），素材节点看入边（导出它的导演台）。
-    final db = service.db;
-    final linked =
-        useStream(
-          useMemoized(
-            () =>
-                (db.select(db.canvasEdges)..where(
-                      (t) =>
-                          t.deletedAt.equals(notDeletedSentinel) &
-                          t.type.equals(canvasEdgeTypeStagingOutput) &
-                          (director
-                              ? t.sourceNodeId.equals(node.id)
-                              : t.targetNodeId.equals(node.id)),
-                    ))
-                    .watch()
-                    .asyncMap((edges) async {
-                      final nodes = <CanvasNode>[];
-                      for (final edge in edges) {
-                        final other = await db.canvasDao.getNodeById(
-                          director ? edge.targetNodeId : edge.sourceNodeId,
-                        );
-                        if (other != null) {
-                          nodes.add(other);
-                        }
-                      }
-                      return nodes
-                        ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
-                    }),
-            [db, node.id, director],
-          ),
-        ).data ??
-        const <CanvasNode>[];
+    final queries = ProductionHistoryScope.queriesFor(context, service);
+    final target = service.canvasRef(node.canvasId);
+    final snapshot = useStream(
+      useMemoized(() => queries.watchSnapshot(target), [queries, target]),
+      preserveState: false,
+    ).data;
+    final byId = {
+      for (final other in snapshot?.nodes ?? const <CanvasNode>[])
+        other.id: other,
+    };
+    final linked = <CanvasNode>[
+      for (final edge in snapshot?.edges ?? const <ProductionConnection>[])
+        if (edge.type == canvasEdgeTypeStagingOutput &&
+            (director ? edge.sourceNodeId : edge.targetNodeId) == node.id)
+          ?byId[director ? edge.targetNodeId : edge.sourceNodeId],
+    ]..sort((a, b) => a.createdAt.compareTo(b.createdAt));
     // 调度还没保存过就没有可导出的内容。
     final saved =
         useStream(
           useMemoized(
             () => node.stagingId == null
                 ? Stream.value(false)
-                : (db.select(db.videoStagings)
-                        ..where((t) => t.id.equals(node.stagingId!)))
-                      .watchSingleOrNull()
+                : queries
+                      .watchStaging(target, node.stagingId!)
                       .map((row) => row?.document != null),
-            [db, node.stagingId],
+            [queries, target, node.stagingId],
           ),
+          preserveState: false,
         ).data ??
         false;
     final exporting = useState<bool?>(null);
@@ -198,34 +188,17 @@ class ProductionNodeBar extends HookConsumerWidget {
       useMemoized(
         () => node.clipId == null
             ? Stream.value(0)
-            : service.library.database.generationTaskDao
-                  .watchSource(
-                    novelId: service.novelId,
-                    sourceType: 'production_clip',
-                    sourceId: node.clipId!,
-                  )
-                  .map((tasks) => tasks.length),
+            : service.generationTasks.count(node.clipId!),
         [service, node.clipId],
       ),
+      preserveState: false,
     ).data;
     // 以这个节点的采用结果作为输入的下游节点。
-    final uses =
-        useStream(
-          useMemoized(
-            () => service.watchContent(node.canvasId).map((content) {
-              final byId = {for (final row in content.nodes) row.id: row};
-              return <(ProductionConnection, CanvasNode)>[
-                for (final edge in content.edges)
-                  if (edge.type == canvasEdgeTypeInput &&
-                      edge.sourceNodeId == node.id &&
-                      byId.containsKey(edge.targetNodeId))
-                    (edge, byId[edge.targetNodeId]!),
-              ];
-            }),
-            [service, node.id, node.canvasId],
-          ),
-        ).data ??
-        const <(ProductionConnection, CanvasNode)>[];
+    final uses = <(ProductionConnection, CanvasNode)>[
+      for (final edge in snapshot?.edges ?? const <ProductionConnection>[])
+        if (edge.type == canvasEdgeTypeInput && edge.sourceNodeId == node.id)
+          if (byId[edge.targetNodeId] case final target?) (edge, target),
+    ];
 
     // 独立素材节点直接引用资产，生成节点使用已采用的结果。
     final libraryAssetId =
@@ -292,12 +265,13 @@ class ProductionNodeBar extends HookConsumerWidget {
         if (libraryAsset != null && !libraryAsset.isProtectedBuiltin)
           assetLibraryMenuItem(
             context,
-            asset: libraryAsset,
+            inLibrary: libraryAsset.inLibrary,
             onToggle: () => productionRun(
               context,
-              () => service.library.database.assetDao.setInLibrary(
-                libraryAsset.id,
-                !libraryAsset.inLibrary,
+              () => service.assetCommands.update(
+                localAssetRef(libraryAsset.id),
+                ownerId: libraryAsset.novelId,
+                inLibrary: Optional.present(!libraryAsset.inLibrary),
               ),
             ),
           ),
@@ -347,33 +321,44 @@ class ProductionNodeBar extends HookConsumerWidget {
       });
       return null;
     }, [menuRequest?.n, menuReady]);
+    final mediaResource = useMemoized(() {
+      if (libraryAsset == null ||
+          (libraryAsset.type != 'audio' && libraryAsset.type != 'video')) {
+        return null;
+      }
+      return libraryAssetFromRow(libraryAsset, target.work.source).resource;
+    }, [libraryAsset, target.work.source]);
+    final VideoToolSource? videoSource =
+        sourceVideo?.path == null || mediaResource == null
+        ? null
+        : (
+            canvas: target,
+            nodeId: node.id,
+            clipId: node.clipId,
+            resource: mediaResource,
+          );
     // 探测不出来时不预先禁用，交给处理时报错。
     final hasAudio =
         useFuture(
           useMemoized(
-            () => sourceVideo?.path == null
+            () => videoSource == null
                 ? null
-                : service.library.probePath(sourceVideo!.path!),
-            [service, sourceVideo?.path],
+                : service.videoToolQueries.probe(videoSource),
+            [service, videoSource],
           ),
+          preserveState: false,
         ).data?.hasAudio ??
         true;
     final processing = useState(false);
     void process(
-      Future<CanvasNode> Function(
-        VideoToolOrchestrator tools,
-        ProductionNodePlacement? Function()? place,
-      )
+      Future<CanvasNode> Function(ProductionNodePlacement? Function()? place)
       action, {
       bool audio = false,
     }) => productionRun(context, () async {
       processing.value = true;
       final place = placeDerived;
       try {
-        await action(
-          VideoToolOrchestrator(),
-          place == null ? null : () => place(node.id, audio: audio),
-        );
+        await action(place == null ? null : () => place(node.id, audio: audio));
       } finally {
         if (context.mounted) {
           processing.value = false;
@@ -383,31 +368,28 @@ class ProductionNodeBar extends HookConsumerWidget {
     void deriveVideo(
       Future<CanvasNode> Function(String, {ProductionNodePlacement? placement})
       derive,
-    ) => process((_, place) async {
+    ) => process((place) async {
       final created = await derive(node.id, placement: place?.call());
       if (context.mounted) {
         onSelectNode(created);
       }
       return created;
     });
-    void captureFrame(VideoFramePosition position) => process(
-      (tools, place) => tools.frame(service, node.id, position, place: place),
+    void processVideo(VideoOperation operation) => process(
+      (place) => service.videoToolCommands.process(
+        videoSource!,
+        operation,
+        place: place,
+      ),
+      audio: operation is SeparateVideoAudio,
     );
     Future<void> trim() async {
       final range = await showProductionTrimDialog(
         context,
-        path: sourceVideo!.path!,
+        source: videoSource!,
       );
-      if (range != null) {
-        process(
-          (tools, place) => tools.trim(
-            service,
-            node.id,
-            range.start,
-            range.end,
-            place: place,
-          ),
-        );
+      if (range != null && context.mounted) {
+        processVideo(TrimVideo(range.start, range.end));
       }
     }
 
@@ -507,7 +489,7 @@ class ProductionNodeBar extends HookConsumerWidget {
           ProductionPanoramaActions(
             service: service,
             node: node,
-            assetId: libraryAsset.id,
+            asset: libraryAsset,
           )
         else
           for (final (index, group) in [
@@ -705,20 +687,19 @@ class ProductionNodeBar extends HookConsumerWidget {
                   node: node,
                   assetId: libraryAsset?.id,
                 ),
-              if (libraryAsset != null &&
-                  {'audio', 'video'}.contains(libraryAsset.type))
+              if (mediaResource != null)
                 ProductionTranscriptionAction(
-                  key: ValueKey(node.id),
-                  canvas: service,
+                  key: ValueKey((target, node.id, mediaResource)),
+                  target: target,
                   nodeId: node.id,
-                  assetId: libraryAsset.id,
+                  resource: mediaResource,
                   hasAudio: sourceVideo == null || hasAudio,
                 ),
-              if (sourceVideo != null) ...[
+              if (videoSource != null) ...[
                 _BarButton(
                   icon: RevericIcons.edit_outlined,
                   label: context.t(LocaleKeys.commonEdit),
-                  onTap: processing.value || sourceVideo.path == null
+                  onTap: processing.value
                       ? null
                       : () => deriveVideo(service.addVideoEdit),
                 ),
@@ -729,7 +710,7 @@ class ProductionNodeBar extends HookConsumerWidget {
                     RevericMenuItem(
                       icon: RevericIcons.arrow_forward,
                       label: context.t(LocaleKeys.productionVideoExtend),
-                      enabled: !processing.value && sourceVideo.path != null,
+                      enabled: !processing.value,
                       onTap: () => deriveVideo(service.addVideoExtension),
                     ),
                     RevericMenuItem(
@@ -739,10 +720,7 @@ class ProductionNodeBar extends HookConsumerWidget {
                           ? null
                           : context.t(LocaleKeys.productionVideoNoAudio),
                       enabled: hasAudio,
-                      onTap: () => process(
-                        (tools, place) =>
-                            tools.mute(service, node.id, place: place),
-                      ),
+                      onTap: () => processVideo(const MuteVideo()),
                     ),
                     RevericMenuItem(
                       icon: RevericIcons.scissors_outlined,
@@ -770,14 +748,7 @@ class ProductionNodeBar extends HookConsumerWidget {
                     label: context.t(LocaleKeys.productionSeparateAudio),
                     onTap: processing.value || !hasAudio
                         ? null
-                        : () => process(
-                            (tools, place) => tools.separateAudio(
-                              service,
-                              node.id,
-                              place: place,
-                            ),
-                            audio: true,
-                          ),
+                        : () => processVideo(const SeparateVideoAudio()),
                   ),
                 ),
                 menuButton(
@@ -796,15 +767,17 @@ class ProductionNodeBar extends HookConsumerWidget {
                             ? context.t(LocaleKeys.productionCaptureCurrentHint)
                             : null,
                         enabled: current != null,
-                        onTap: () => captureFrame((at: current, last: false)),
+                        onTap: () =>
+                            processVideo(CaptureVideoFrame(at: current)),
                       ),
                       RevericMenuItem(
                         label: context.t(LocaleKeys.productionCaptureFirst),
-                        onTap: () => captureFrame((at: null, last: false)),
+                        onTap: () => processVideo(const CaptureVideoFrame()),
                       ),
                       RevericMenuItem(
                         label: context.t(LocaleKeys.productionCaptureLast),
-                        onTap: () => captureFrame((at: null, last: true)),
+                        onTap: () =>
+                            processVideo(const CaptureVideoFrame(last: true)),
                       ),
                     ];
                   },

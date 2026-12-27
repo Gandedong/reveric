@@ -1,4 +1,4 @@
-// 职责: 串行保存全景截图并登记资产与派生节点，保留已完成的部分结果。
+// 职责: 按作品、画布和素材版本读取全景、保存视角并串行登记截图与派生节点。
 // 关联文件:
 //   lib/shared/providers/production_panorama.dart
 //   lib/shared/widgets/production/panorama/capture.dart
@@ -14,12 +14,14 @@ import '../../database/novel_content_database.dart';
 import '../../logger/app_logger.dart';
 import '../../models/asset_purpose.dart';
 import '../../models/production/panorama.dart';
-import '../../models/video/request.dart';
+import '../../models/work_ref.dart';
 import '../../widgets/production/panorama/capture.dart';
 import '../../widgets/production/panorama/texture.dart';
 import 'canvas_service.dart';
 import 'ffmpeg_runner.dart';
-import 'node_source.dart';
+import 'asset_queries.dart';
+import 'asset_resources.dart';
+import 'derived_placement.dart';
 import '../../models/production/view_presets.dart';
 import '../../models/production/media.dart';
 import '../../database/app_database.dart' show AssetRow;
@@ -61,18 +63,142 @@ bool isProductionPanoramaSource(CanvasNode node) =>
             ImageGenerationPreset.fromStyle(node.style).method ==
                 ImageGenerationMethod.panorama));
 
-class PanoramaService {
+typedef PanoramaTarget = ({
+  CanvasRef canvas,
+  String nodeId,
+  String? clipId,
+  AssetResourceRef resource,
+});
+typedef PanoramaSource = ({
+  PanoramaTarget target,
+  CanvasNode node,
+  String episodeId,
+});
+
+PanoramaTarget panoramaTarget(WorkRef work, CanvasNode node, AssetRow asset) =>
+    (
+      canvas: (work: work, canvasId: node.canvasId),
+      nodeId: node.id,
+      clipId: node.clipId,
+      resource: libraryAssetFromRow(asset, work.source).resource,
+    );
+
+abstract interface class PanoramaQueries {
+  Future<PanoramaSource> source(WorkRef work, String nodeId);
+  Future<PanoramaTexture> texture(PanoramaTarget target);
+}
+
+abstract interface class PanoramaCommands {
+  Future<void> setView(
+    PanoramaTarget target,
+    PanoramaView? view, {
+    bool onlyIfActive = false,
+  });
+  Future<PanoramaCaptureResult> capture(
+    PanoramaTarget target,
+    List<PanoramaCaptureRequest> requests, {
+    MediaCancellation? cancellation,
+    bool arrangeSiblings = false,
+  });
+}
+
+abstract interface class PanoramaAccess
+    implements PanoramaQueries, PanoramaCommands {}
+
+class PanoramaService implements PanoramaAccess {
   PanoramaService(this.canvas, {this.render = PanoramaCapture.render});
   final ProductionCanvasService canvas;
   final PanoramaRender render;
   bool _capturing = false;
-  Future<PanoramaCaptureResult> capture(
-    String nodeId,
-    List<PanoramaCaptureRequest> requests, {
-    ProductionNodeSource? inputSource,
-    MediaCancellation? cancellation,
-    ProductionNodePlacement? placement,
+
+  @override
+  Future<PanoramaSource> source(WorkRef work, String nodeId) async {
+    if (work != localWorkRef(canvas.novelId)) {
+      throw StateError('production_canvas.work_mismatch');
+    }
+    final (:node, :episodeId, :clip) = await canvas.requireNodeScope(nodeId);
+    if (node.type != canvasNodeTypeMedia && node.type != canvasNodeTypeImage) {
+      throw const StoryboardException('invalid_reference');
+    }
+    if (node.clipId != null && clip?.episodeId != episodeId) {
+      throw const StoryboardException('invalid_reference');
+    }
+    final assetId = node.mediaAssetId ?? clip?.adoptedAssetId;
+    if (assetId == null) {
+      throw const StoryboardException('invalid_reference');
+    }
+    final asset = await canvas.requireAsset(
+      assetId,
+      type: 'image',
+      checkFile: false,
+    );
+    return (
+      target: panoramaTarget(work, node, asset),
+      node: node,
+      episodeId: episodeId,
+    );
+  }
+
+  Future<CanvasNode> _check(PanoramaTarget target) async {
+    final current = await source(target.canvas.work, target.nodeId);
+    if (current.target != target) {
+      throw const StoryboardException('request_conflict');
+    }
+    return current.node;
+  }
+
+  @override
+  Future<void> setView(
+    PanoramaTarget target,
+    PanoramaView? view, {
+    bool onlyIfActive = false,
   }) async {
+    if (target.canvas.work != localWorkRef(canvas.novelId)) {
+      throw StateError('production_canvas.work_mismatch');
+    }
+    await canvas.setPanoramaView(
+      target.nodeId,
+      view,
+      onlyIfActive: onlyIfActive,
+      expectedCanvasId: target.canvas.canvasId,
+      expectedClipId: target.clipId,
+      checkClipId: true,
+      expectedAssetId: target.resource.asset.assetId,
+      expectedAssetVersion: target.resource.version,
+    );
+  }
+
+  Future<PanoramaTexture> _openTexture(PanoramaTarget target) async {
+    final handle = LocalAssetResources(
+      canvas.library,
+    ).open(target.resource, work: target.canvas.work);
+    try {
+      final file = await handle.file;
+      return await PanoramaTextures.acquire(
+        file.path,
+        resource: target.resource,
+      );
+    } finally {
+      await handle.release();
+    }
+  }
+
+  @override
+  Future<PanoramaTexture> texture(PanoramaTarget target) async {
+    if (!isProductionPanoramaSource(await _check(target))) {
+      throw const StoryboardException('invalid_reference');
+    }
+    return _openTexture(target);
+  }
+
+  @override
+  Future<PanoramaCaptureResult> capture(
+    PanoramaTarget target,
+    List<PanoramaCaptureRequest> requests, {
+    MediaCancellation? cancellation,
+    bool arrangeSiblings = false,
+  }) async {
+    final nodeId = target.nodeId;
     if (_capturing || requests.isEmpty || requests.length > 4) {
       throw StateError('Invalid or active capture');
     }
@@ -90,24 +216,31 @@ class PanoramaService {
     _capturing = true;
     try {
       checkCancelled();
-      if (!isProductionPanoramaSource(await canvas.requireNode(nodeId))) {
+      final source = await _check(target);
+      if (!isProductionPanoramaSource(source)) {
         throw const StoryboardException('invalid_reference');
       }
-      final source = inputSource?.node ?? await canvas.requireNode(nodeId);
-      final asset =
-          inputSource?.asset ??
-          await canvas.inputAsset(
-            ProductionInput.node(nodeId, VideoInputRole.reference_image),
-          );
       final size = panoramaCaptureSize(
         (await canvas.shots.requireSettings()).ratio,
       );
-      final nodes = await canvas.db.canvasDao.getNodesByCanvas(source.canvasId);
+      final placement = arrangeSiblings
+          ? await defaultProductionDerivedPlacement(
+              canvas,
+              nodeId,
+              ui.Size(
+                requests.length == 1 ? 300 : 640,
+                requests.length <= 2 ? 300 : 640,
+              ),
+            )
+          : null;
       final origin =
-          placement?.at ?? panoramaGroupOrigin(source, nodes, requests.length);
-      final texture = await PanoramaTextures.acquire(
-        inputSource?.path ?? canvas.library.resolve(asset),
-      );
+          placement?.at ??
+          panoramaGroupOrigin(
+            source,
+            await canvas.db.canvasDao.getNodesByCanvas(source.canvasId),
+            requests.length,
+          );
+      final texture = await _openTexture(target);
       try {
         final temporary = await Directory.systemTemp.createTemp(
           'reveric_panorama_capture_',
@@ -130,6 +263,20 @@ class PanoramaService {
               ).writeAsBytes(bytes, flush: true);
               checkCancelled();
               stage = PanoramaCaptureStage.register;
+              // 已加载的图可在退出预览后继续取景；原图归属或版本变化时不可再登记截图。
+              final asset = await canvas.requireAsset(
+                target.resource.asset.assetId,
+                type: 'image',
+                checkFile: false,
+              );
+              if (libraryAssetFromRow(
+                    asset,
+                    target.canvas.work.source,
+                  ).resource !=
+                  target.resource) {
+                throw const StoryboardException('request_conflict');
+              }
+              checkCancelled();
               final saved = await canvas.library.importFile(
                 file,
                 name: '${request.name}.png',
@@ -144,6 +291,7 @@ class PanoramaService {
                 nodeId,
                 saved.id,
                 title: request.name,
+                expectedCanvasId: target.canvas.canvasId,
                 placement: (
                   at: (
                     x: origin.x + (index % 2) * 340,
